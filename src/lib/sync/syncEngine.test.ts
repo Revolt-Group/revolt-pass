@@ -9,7 +9,6 @@ import {
   pullRemoteVault,
 } from './syncEngine';
 import {
-  saveLocalVault,
   saveUserConfig,
   clearLocalData,
   closeDb,
@@ -148,6 +147,68 @@ describe('Sync Engine Unit Tests', () => {
       const merged = mergeTwoVaultItems(active, deleted);
       expect(merged.deleted_at).toBe(2500);
       expect(merged.updated_at).toBe(2500);
+    });
+
+    it('does not collide different polymorphic item types sharing issuer and account', () => {
+      const items: VaultItem[] = [
+        {
+          id: 'gh-totp',
+          type: 'totp',
+          issuer: 'GitHub',
+          account: 'user@example.com',
+          secret: 'JBSWY3DPEHPK3PXP',
+          digits: 6,
+          period: 30,
+          algorithm: 'SHA1',
+          created_at: 1000,
+          updated_at: 1000,
+        },
+        {
+          id: 'gh-login',
+          type: 'login',
+          issuer: 'GitHub',
+          account: 'user@example.com',
+          secret: '',
+          digits: 6,
+          period: 30,
+          algorithm: 'SHA1',
+          login_data: {
+            username: 'user@example.com',
+            password: 'StrongPassword!2026',
+          },
+          created_at: 1000,
+          updated_at: 1000,
+        },
+        {
+          id: 'note-1',
+          type: 'note',
+          issuer: 'SSH Backup',
+          account: 'Nota Segura',
+          secret: '',
+          digits: 6,
+          period: 30,
+          algorithm: 'SHA1',
+          note_data: { title: 'SSH Backup', content_markdown: 'Note 1' },
+          created_at: 1000,
+          updated_at: 1000,
+        },
+        {
+          id: 'note-2',
+          type: 'note',
+          issuer: 'SSH Backup',
+          account: 'Nota Segura',
+          secret: '',
+          digits: 6,
+          period: 30,
+          algorithm: 'SHA1',
+          note_data: { title: 'SSH Backup', content_markdown: 'Note 2' },
+          created_at: 1000,
+          updated_at: 1000,
+        },
+      ];
+
+      const deduped = deduplicateVaultItems(items);
+      expect(deduped).toHaveLength(4);
     });
   });
 

@@ -4,7 +4,7 @@
 | Metadata | Detail |
 | :--- | :--- |
 | **Document Identifier** | `RP-ADR-004` |
-| **Version** | `2.0.0-PROD (v2.5 Architecture Ready)` |
+| **Version** | `2.5.0-PROD` |
 | **Status** | Approved / Living Architecture Decision Record |
 | **Format Standard** | Nygard / MADR (Markdown Architectural Decision Records) |
 | **License** | GNU AGPLv3 + Revolt Group Trademark Policy |
@@ -30,6 +30,8 @@
 - [ADR-015: Adoption of Argon2id KDF (WASM) and Proactive Alerts (Web Push / BYOK Email)](#adr-015-adoption-of-argon2id-kdf-wasm-and-proactive-alerts-web-push--byok-email)
 - [ADR-016: Polymorphic Secrets Suite & Per-Item Envelope Key Wrapping (`item_key`)](#adr-016-polymorphic-secrets-suite--per-item-envelope-key-wrapping-item_key)
 - [ADR-017: Cloudflare D1 Rolling Historical Snapshots with OCC Rollback and Physical Emergency Kit](#adr-017-cloudflare-d1-rolling-historical-snapshots-with-occ-rollback-and-physical-emergency-kit)
+- [ADR-018: Browser Extension Manifest V3 with Cross-Origin Isolation (eTLD+1), 2-Minute Ephemeral Auto-Lock, and Non-Silent Service Worker Termination Recovery](#adr-018-browser-extension-manifest-v3-with-cross-origin-isolation-etld1-2-minute-ephemeral-auto-lock-and-non-silent-service-worker-termination-recovery)
+- [ADR-019: Duress Password & Plausible Deniability Decoy Vault with Constant-Size (16 KiB) Chaff Indistinguishability](#adr-019-duress-password--plausible-deniability-decoy-vault-with-constant-size-16-kib-chaff-indistinguishability)
 
 ---
 
@@ -459,3 +461,34 @@ Furthermore, any recovery mechanism had to strictly adhere to two foundational r
 1. Create the `vault_snapshots` table in Cloudflare D1 and implement `GET /api/vault/snapshots` and `POST /api/vault/restore/:vault_version` with monotonic OCC versioning (`version = current.version + 1`).
 2. Enforce a strict rolling window of **5 versions per user** to comfortably operate within Cloudflare D1 Free Tier limits.
 3. Provide a **100% Offline Client-Side Emergency Kit** with vector SVG QR rendering and handwritten air-gapped Master Password storage.
+
+---
+
+## ADR-018: Browser Extension Manifest V3 with Cross-Origin Isolation (eTLD+1), 2-Minute Ephemeral Auto-Lock, and Non-Silent Service Worker Termination Recovery
+
+### Status
+**Accepted**
+
+### Context and Problem Statement
+Under Manifest V3 (MV3), browsers forcibly terminate idle background Service Workers after ~5 minutes, wiping all volatile RAM state. Additionally, browser credential managers face severe risks of credential exfiltration via cross-origin iframes, homograph phishing domains, or deceptive subdomain prefixes (`github.com.attacker.org`).
+
+### Decision
+1. **Strict Registrable Domain (`eTLD+1`) & Cross-Origin Isolation:** `src/lib/extension/domainMatcher.ts` enforces HTTPS/localhost origins, extracts `eTLD+1` across multi-part ccSLDs (`.gob.ar`, `.co.uk`, etc.), and rejects any request where the sender frame origin diverges from the top-level tab origin (`all_frames: false`).
+2. **Deterministic 2-Minute Auto-Lock (`chrome.alarms`):** `Mv3SessionManager` schedules `revolt_pass_mv3_autolock` with `delayInMinutes: 2`, purging `MasterKey` from RAM prior to browser SW suspension.
+3. **Non-Silent SW Termination Recovery:** Upon unlocking in RAM, a non-sensitive boolean marker is set in `chrome.storage.session`. If the browser terminates the Service Worker while unlocked, the next access detects `masterKey === null` paired with the active session marker and explicitly returns `LOCKED_REAUTH_REQUIRED` (`SW_TERMINATED_REAUTH_REQUIRED`), prompting clean reauthentication rather than failing silently.
+4. **Standalone Popup Unlock & Post-Submit 2FA Continuation:** The extension popup provides an independent unlock workflow decoupled from open PWA tabs, and automatically injects or copies the 6-digit TOTP code upon login form submission (`autofillEngine.ts`).
+
+---
+
+## ADR-019: Duress Password & Plausible Deniability Decoy Vault with Constant-Size (16 KiB) Chaff Indistinguishability
+
+### Status
+**Accepted**
+
+### Context and Problem Statement
+Under physical coercion or forced device inspection, refusing to unlock a vault can endanger the user's personal safety. However, naive hidden-vault designs that only allocate a secondary storage record when enabled immediately betray the existence of a hidden vault under forensic inspection.
+
+### Decision
+1. **Constant-Size Padded Envelope (16 KiB + 16B GCM Tag = 16,400 bytes):** Both active decoy vaults (`createDuressVaultEnvelope`) and unconfigured slots (`generateChaffDuressEnvelope`) pad plaintext to exactly `16,384 bytes` with CSPRNG noise prior to AES-256-GCM encryption.
+2. **Default Cryptographic Chaff (IND-CCA2):** Every installation initializes a 16,400-byte chaff envelope encrypted with a discarded ephemeral key. Because AES-256-GCM output is computationally indistinguishable from uniform random noise (~7.98 bits/byte Shannon entropy) and shares identical IV (12B), Salt (16B), and Ciphertext (16,400B) dimensions, it is mathematically impossible to determine whether a Duress Password has been configured.
+3. **Decoy Session Isolation & Silent Coercion Alert:** Unlocking with the Duress Password loads realistic decoy accounts into volatile memory, prevents destructive overwrites of the primary vault in IndexedDB/D1 (`isDuressSessionRef`), and silently dispatches a background coercion alert (`triggerSilentDuressAuditAlert` with `keepalive: true`) without altering any UI indicator.

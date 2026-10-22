@@ -13,6 +13,7 @@ import {
   Edit3,
   Plus,
   QrCode,
+  Share2,
 } from 'lucide-react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { motion, AnimatePresence } from 'motion/react';
@@ -32,6 +33,7 @@ interface TotpCardProps {
   onDelete: (id: string) => void;
   onToggleRecoveryCode: (id: string, codeIndex: number) => void;
   onEdit?: (item: VaultItem) => void;
+  onShare?: (item: VaultItem) => void;
 }
 
 export function TotpCard({
@@ -41,6 +43,7 @@ export function TotpCard({
   onDelete,
   onToggleRecoveryCode,
   onEdit,
+  onShare,
 }: TotpCardProps) {
   const { t } = useTranslation();
   const [token, setToken] = useState<string>('------');
@@ -169,6 +172,16 @@ export function TotpCard({
             <QrCode className="w-3.5 h-3.5 text-blue-400" />
             {t('accountQr.viewButton') || 'Ver Código QR'}
           </DropdownMenu.Item>
+
+          {onShare && !item.shared_meta?.is_received && (
+            <DropdownMenu.Item
+              onClick={() => onShare(item)}
+              className="flex items-center gap-2 px-2.5 py-1.5 rounded-md hover:bg-white/[0.06] hover:text-white cursor-pointer outline-none transition-colors"
+            >
+              <Share2 className="w-3.5 h-3.5 text-indigo-400" />
+              <span>Compartir con...</span>
+            </DropdownMenu.Item>
+          )}
 
           <DropdownMenu.Item
             onClick={handleCopyBase32}
@@ -313,9 +326,17 @@ export function TotpCard({
           <div className="flex items-center gap-2.5 min-w-0">
             <BrandIcon issuer={item.issuer} iconUrl={item.icon_url} size={36} className="shrink-0" />
             <div className="min-w-0">
-              <h3 className="font-semibold text-sm text-white tracking-tight truncate">
-                {item.issuer}
-              </h3>
+              <div className="flex items-center gap-1.5">
+                <h3 className="font-semibold text-sm text-white tracking-tight truncate">
+                  {item.issuer}
+                </h3>
+                {item.shared_meta?.is_received && (
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-medium bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 shrink-0">
+                    <Share2 className="w-2.5 h-2.5" />
+                    @{item.shared_meta.owner_username}
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-zinc-400 truncate" title={item.account}>
                 {item.account}
               </p>

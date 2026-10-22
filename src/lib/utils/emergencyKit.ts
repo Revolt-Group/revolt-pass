@@ -14,11 +14,23 @@ export interface EmergencyKitParams {
   instanceUrl?: string;
   vaultVersion?: number;
   kdfAlgorithm?: string;
+  lastBackupAt?: number | null;
   createdAt?: number;
 }
 
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export function generateEmergencyKitHtml(params: EmergencyKitParams): string {
-  const instanceUrl = params.instanceUrl || (typeof window !== 'undefined' ? window.location.origin : 'https://pass.revoltgroup.com.ar');
+  const instanceUrl =
+    params.instanceUrl ||
+    (typeof window !== 'undefined' ? window.location.origin : 'https://localhost');
   const qrSvg = generateQrSvgString(instanceUrl, { size: 140, margin: 2 });
   const formattedDate = new Date(params.createdAt || Date.now()).toLocaleDateString('es-ES', {
     year: 'numeric',
@@ -27,6 +39,23 @@ export function generateEmergencyKitHtml(params: EmergencyKitParams): string {
     hour: '2-digit',
     minute: '2-digit',
   });
+
+  const rawBackupTs =
+    params.lastBackupAt ??
+    (typeof localStorage !== 'undefined' && localStorage.getItem('revolt_last_backup')
+      ? Number(localStorage.getItem('revolt_last_backup'))
+      : null);
+  const formattedLastBackup = rawBackupTs
+    ? new Date(rawBackupTs).toLocaleDateString('es-ES', {
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+      })
+    : 'Sin respaldos registrados';
+
+  const safeInstanceUrl = escapeHtml(instanceUrl);
+  const safeUsername = escapeHtml(params.username);
+  const safeUserId = escapeHtml(params.userId);
 
   return `<!DOCTYPE html>
 <html lang="es">
@@ -233,6 +262,7 @@ export function generateEmergencyKitHtml(params: EmergencyKitParams): string {
     </div>
     <div class="doc-meta">
       <div><strong>Emisión:</strong> ${formattedDate}</div>
+      <div><strong>Último Respaldo:</strong> ${escapeHtml(formattedLastBackup)}</div>
       <div><strong>Versión Bóveda:</strong> v${params.vaultVersion || 1}</div>
       <div><strong>Cifrado:</strong> AES-256-GCM · ${params.kdfAlgorithm === 'argon2id' ? 'Argon2id 64MB' : 'PBKDF2 600K'}</div>
     </div>
@@ -247,15 +277,15 @@ export function generateEmergencyKitHtml(params: EmergencyKitParams): string {
     <div>
       <div class="field-group">
         <div class="field-label">Dominio / URL de la Instancia</div>
-        <div class="field-value">${instanceUrl}</div>
+        <div class="field-value">${safeInstanceUrl}</div>
       </div>
       <div class="field-group">
         <div class="field-label">Nombre de Usuario</div>
-        <div class="field-value">${params.username}</div>
+        <div class="field-value">${safeUsername}</div>
       </div>
       <div class="field-group">
         <div class="field-label">Identificador de Usuario (User ID)</div>
-        <div class="field-value" style="font-size: 11px;">${params.userId}</div>
+        <div class="field-value" style="font-size: 11px;">${safeUserId}</div>
       </div>
     </div>
     <div class="qr-container">

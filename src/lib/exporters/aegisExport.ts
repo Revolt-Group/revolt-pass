@@ -1,4 +1,5 @@
 import type { VaultItem } from '../../types/vault';
+import { getEffectiveTotpSecret } from './otpauthExport';
 
 export interface AegisExportFormat {
   version: number;
@@ -26,9 +27,13 @@ export interface AegisExportFormat {
 }
 
 /**
- * Exports vault items to an unencrypted JSON format fully compatible with Aegis Authenticator.
+ * Exports active TOTP-capable vault items to an unencrypted JSON format fully compatible with Aegis Authenticator.
  */
 export function exportVaultToAegis(items: VaultItem[]): string {
+  const validItems = items.filter(
+    (item) => !item.deleted_at && getEffectiveTotpSecret(item).length > 0
+  );
+
   const aegisDoc: AegisExportFormat = {
     version: 1,
     header: {
@@ -37,15 +42,15 @@ export function exportVaultToAegis(items: VaultItem[]): string {
     },
     db: {
       version: 1,
-      entries: items.map((item) => ({
+      entries: validItems.map((item) => ({
         type: 'totp',
         uuid: item.id,
-        name: item.account,
+        name: item.account || item.login_data?.username || '',
         issuer: item.issuer,
         note: item.notes || '',
         favorite: !!item.pinned,
         info: {
-          secret: item.secret.replace(/\s+/g, ''),
+          secret: getEffectiveTotpSecret(item),
           algo: item.algorithm || 'SHA1',
           digits: item.digits || 6,
           period: item.period || 30,

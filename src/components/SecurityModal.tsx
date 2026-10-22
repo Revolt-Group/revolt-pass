@@ -35,11 +35,21 @@ import {
   History,
   Printer,
   RotateCcw,
+  Share2,
+  Copy,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTranslation } from '../i18n/index.ts';
 
-import type { LocalUserConfig, SessionInfo, PasskeyInfo, AuditLogItem, VaultItem, VaultSnapshotInfo } from '../types/vault';
+import type {
+  LocalUserConfig,
+  SessionInfo,
+  PasskeyInfo,
+  AuditLogItem,
+  VaultItem,
+  VaultSnapshotInfo,
+  SharedItemRecord,
+} from '../types/vault';
 import type { ApiResponse } from '../worker/types';
 import {
   registerPasskey,
@@ -52,6 +62,18 @@ import { checkPasswordPwned } from '../lib/security/pwnedCheck';
 import { deriveMasterKey, generateSalt } from '../lib/crypto/kdf';
 import { encryptVault } from '../lib/crypto/vault';
 import { pullRemoteVault } from '../lib/sync/syncEngine';
+import {
+  ensureUserECDHKeys,
+  fetchSentSharedItems,
+  fetchReceivedSharedItems,
+  revokeSharedItem,
+  rejectSharedItem,
+} from '../lib/sync/sharingClient';
+import {
+  createDuressVaultEnvelope,
+  resetToChaffDuressEnvelope,
+  saveLocalDuressEnvelope,
+} from '../lib/security/duressVault';
 
 interface SecurityModalProps {
   isOpen: boolean;
@@ -66,6 +88,7 @@ interface SecurityModalProps {
   onOpenEmergencyKit?: () => void;
   onVaultRestored?: (items: VaultItem[], newVersion: number) => void;
   onSelectAccount?: (item: VaultItem) => void;
+  onSharedItemsChanged?: () => void;
 }
 
 export function SecurityModal({
@@ -81,9 +104,12 @@ export function SecurityModal({
   onOpenEmergencyKit,
   onVaultRestored,
   onSelectAccount,
+  onSharedItemsChanged,
 }: SecurityModalProps) {
   const { t, lang } = useTranslation();
-  const [activeTab, setActiveTab] = useState<'health' | 'sessions' | 'passkeys' | 'notifications' | 'audit' | 'snapshots'>('health');
+  const [activeTab, setActiveTab] = useState<
+    'health' | 'sessions' | 'passkeys' | 'notifications' | 'audit' | 'snapshots' | 'sharing'
+  >('health');
 
 
   // Vault Hygiene & Diagnostics
@@ -109,6 +135,190 @@ export function SecurityModal({
   const [leakInput, setLeakInput] = useState('');
   const [isCheckingLeak, setIsCheckingLeak] = useState(false);
   const [leakResult, setLeakResult] = useState<{ checked: boolean; compromised: boolean; count: number } | null>(null);
+  const [isAuditingVaultLeaks, setIsAuditingVaultLeaks] = useState(false);
+  const [vaultLeakAuditResults, setVaultLeakAuditResults] = useState<
+    Array<{ item: VaultItem; count: number }> | null
+  >(null);
+
+  // ECDH P-384 Secure Sharing State (Milestone v2.5 / ADR-014)
+  const [ownEcdhFingerprint, setOwnEcdhFingerprint] = useState<string>('');
+  const [sentSharedItems, setSentSharedItems] = useState<SharedItemRecord[]>([]);
+  const [receivedSharedItems, setReceivedSharedItems] = useState<
+    Array<{ record: SharedItemRecord; item?: VaultItem }>
+  >([]);
+  const [isLoadingShared, setIsLoadingShared] = useState(false);
+  const [revokingShareId, setRevokingShareId] = useState<string | null>(null);
+  const [showRevocationRotationNotice, setShowRevocationRotationNotice] = useState(false);
+
+  // Duress Password & Plausible Deniability State (Milestone v2.4 / ADR-019)
+  const [duressPasswordInput, setDuressPasswordInput] = useState('');
+  const [duressWebhookInput, setDuressWebhookInput] = useState('');
+  const [duressSilentAlert, setDuressSilentAlert] = useState(true);
+  const [isSavingDuress, setIsSavingDuress] = useState(false);
+
+  const handleConfigureDuressVault = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (duressPasswordInput.trim().length < 8) {
+      toast.error(
+        lang === 'es'
+          ? 'La contraseña bajo coacción debe tener al menos 8 caracteres.'
+          : 'Duress password must be at least 8 characters long.'
+      );
+      return;
+    }
+    setIsSavingDuress(true);
+    try {
+      const envelope = await createDuressVaultEnvelope(duressPasswordInput, {
+        silentAlert: duressSilentAlert,
+        emergencyWebhookUrl: duressWebhookInput.trim() || undefined,
+      });
+      saveLocalDuressEnvelope(envelope);
+      setDuressPasswordInput('');
+      toast.success(
+        lang === 'es'
+          ? 'Bóveda señuelo bajo coacción cifrada y activada (indistinguible en reposo).'
+          : 'Duress decoy vault encrypted and armed (indistinguishable at rest).'
+      );
+    } catch (err: unknown) {
+      toast.error(
+        err instanceof Error ? err.message : 'Error al configurar bóveda señuelo'
+      );
+    } finally {
+      setIsSavingDuress(false);
+    }
+  };
+
+  const handleResetDuressToChaff = async () => {
+    setIsSavingDuress(true);
+    try {
+      await resetToChaffDuressEnvelope();
+      setDuressPasswordInput('');
+      toast.success(
+        lang === 'es'
+          ? 'Ranura reemplazada con ruido criptográfico uniforme (Chaff de 16 KiB).'
+          : 'Slot replaced with uniform cryptographic chaff (16 KiB).'
+      );
+    } finally {
+      setIsSavingDuress(false);
+    }
+  };
+
+  const loadSharingData = useCallback(async () => {
+    if (!userConfig || !masterKey) return;
+    setIsLoadingShared(true);
+    try {
+      const ecdhMaterial = await ensureUserECDHKeys(userConfig, masterKey);
+      setOwnEcdhFingerprint(ecdhMaterial.fingerprint);
+      if (ecdhMaterial.updatedConfig !== userConfig) {
+        onConfigUpdated(ecdhMaterial.updatedConfig);
+      }
+
+      const [sent, receivedRes] = await Promise.all([
+        fetchSentSharedItems(ecdhMaterial.updatedConfig),
+        fetchReceivedSharedItems(ecdhMaterial.updatedConfig, masterKey),
+      ]);
+      setSentSharedItems(sent);
+      const decMap = new Map<string, VaultItem>();
+      for (const dec of receivedRes.decryptedItems) {
+        if (dec.shared_meta?.shared_item_id) {
+          decMap.set(dec.shared_meta.shared_item_id, dec);
+        }
+      }
+      setReceivedSharedItems(
+        receivedRes.records.map((rec) => ({
+          record: rec,
+          item: decMap.get(rec.id),
+        }))
+      );
+    } catch (err) {
+      console.error('Failed to load ECDH shared items:', err);
+    } finally {
+      setIsLoadingShared(false);
+    }
+  }, [userConfig, masterKey, onConfigUpdated]);
+
+  useEffect(() => {
+    if (isOpen && activeTab === 'sharing') {
+      loadSharingData();
+    }
+  }, [isOpen, activeTab, loadSharingData]);
+
+  const handleRevokeSentShare = async (sharedItemId: string) => {
+    if (!userConfig) return;
+    setRevokingShareId(sharedItemId);
+    try {
+      await revokeSharedItem(userConfig, sharedItemId);
+      setSentSharedItems((prev) => prev.filter((s) => s.id !== sharedItemId));
+      setShowRevocationRotationNotice(true);
+      toast.success(
+        lang === 'en'
+          ? 'Access revoked. If the secret was critical, rotate it on the target service.'
+          : 'Acceso revocado. Si el contenido era sensible, rotá el secreto en el servicio original.'
+      );
+      onSharedItemsChanged?.();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Error al revocar acceso');
+    } finally {
+      setRevokingShareId(null);
+    }
+  };
+
+  const handleRejectReceivedShare = async (sharedItemId: string) => {
+    if (!userConfig) return;
+    setRevokingShareId(sharedItemId);
+    try {
+      await rejectSharedItem(userConfig, sharedItemId);
+      setReceivedSharedItems((prev) => prev.filter((r) => r.record.id !== sharedItemId));
+      toast.success(
+        lang === 'en' ? 'Shared item rejected' : 'Ítem compartido rechazado'
+      );
+      onSharedItemsChanged?.();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Error al rechazar ítem');
+    } finally {
+      setRevokingShareId(null);
+    }
+  };
+
+  const loginItemsWithPassword = useMemo(
+    () =>
+      items.filter(
+        (it) =>
+          !it.deleted_at &&
+          (it.type || 'totp') === 'login' &&
+          Boolean(it.login_data?.password?.trim())
+      ),
+    [items]
+  );
+
+  const handleAuditVaultPasswords = async () => {
+    if (loginItemsWithPassword.length === 0) return;
+    setIsAuditingVaultLeaks(true);
+    setVaultLeakAuditResults(null);
+    try {
+      const cache = new Map<string, { compromised: boolean; count: number }>();
+      const compromisedList: Array<{ item: VaultItem; count: number }> = [];
+
+      for (const item of loginItemsWithPassword) {
+        const pwd = item.login_data?.password || '';
+        if (!pwd) continue;
+        let res = cache.get(pwd);
+        if (!res) {
+          res = await checkPasswordPwned(pwd);
+          cache.set(pwd, res);
+        }
+        if (res.compromised) {
+          compromisedList.push({ item, count: res.count });
+        }
+      }
+      setVaultLeakAuditResults(compromisedList);
+    } catch (err) {
+      console.error('Failed to audit vault passwords:', err);
+      toast.error(t('toasts.leakCheckError'));
+    } finally {
+      setIsAuditingVaultLeaks(false);
+    }
+  };
 
   const handleCheckLeak = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -1310,6 +1520,18 @@ export function SecurityModal({
               <History className="w-3.5 h-3.5 text-blue-400" />
               <span>{t('security.tabSnapshots')}</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('sharing')}
+              className={`flex-1 py-1.5 rounded-md font-medium flex items-center justify-center gap-2 transition-all ${
+                activeTab === 'sharing'
+                  ? 'bg-[#16181d] text-white border border-white/[0.08] shadow-sm'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <Share2 className="w-3.5 h-3.5 text-indigo-400" />
+              <span>{lang === 'en' ? 'Shared' : 'Compartidos'}</span>
+            </button>
 
           </div>
 
@@ -1516,15 +1738,100 @@ export function SecurityModal({
 
                 {/* k-Anonymity Leak Checker (HaveIBeenPwned) */}
                 <div className="p-3.5 rounded-xl bg-[#08090a] border border-white/[0.08] space-y-3">
-                  <div>
-                    <h4 className="text-xs font-semibold text-zinc-200 flex items-center gap-2">
-                      <Shield className="w-3.5 h-3.5 text-sky-400" />
-                      <span>{t('hygiene.leakCheckerTitle')}</span>
-                    </h4>
-                    <p className="text-[11px] text-zinc-400 mt-0.5">
-                      {t('hygiene.leakCheckerSubtitle')}
-                    </p>
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-xs font-semibold text-zinc-200 flex items-center gap-2">
+                        <Shield className="w-3.5 h-3.5 text-sky-400" />
+                        <span>{t('hygiene.leakCheckerTitle')}</span>
+                      </h4>
+                      <p className="text-[11px] text-zinc-400 mt-0.5">
+                        {t('hygiene.leakCheckerSubtitle')}
+                      </p>
+                    </div>
+                    {loginItemsWithPassword.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleAuditVaultPasswords}
+                        disabled={isAuditingVaultLeaks}
+                        className="py-1.5 px-3 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 font-medium text-[11px] transition-all flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+                      >
+                        {isAuditingVaultLeaks ? (
+                          <>
+                            <RefreshCw className="w-3 h-3 animate-spin" />
+                            <span>{t('hygiene.leakChecking')}</span>
+                          </>
+                        ) : (
+                          <>
+                            <ShieldCheck className="w-3.5 h-3.5" />
+                            <span>
+                              {lang === 'es'
+                                ? `Auditar bóveda (${loginItemsWithPassword.length})`
+                                : `Audit vault (${loginItemsWithPassword.length})`}
+                            </span>
+                          </>
+                        )}
+                      </button>
+                    )}
                   </div>
+
+                  {vaultLeakAuditResults !== null && (
+                    <div
+                      className={`p-2.5 rounded-lg border text-xs space-y-2 ${
+                        vaultLeakAuditResults.length > 0
+                          ? 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+                          : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                      }`}
+                    >
+                      {vaultLeakAuditResults.length === 0 ? (
+                        <div className="flex items-center gap-2">
+                          <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
+                          <span className="text-[11px]">
+                            {lang === 'es'
+                              ? `¡Ninguna de tus ${loginItemsWithPassword.length} contraseñas guardadas aparece en filtraciones públicas!`
+                              : `None of your ${loginItemsWithPassword.length} saved passwords appear in public breaches!`}
+                          </span>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="flex items-center gap-2 font-semibold">
+                            <AlertOctagon className="w-4 h-4 shrink-0 text-rose-400" />
+                            <span className="text-[11px]">
+                              {lang === 'es'
+                                ? `Se detectaron ${vaultLeakAuditResults.length} credenciales expuestas en filtraciones:`
+                                : `Detected ${vaultLeakAuditResults.length} credentials exposed in breaches:`}
+                            </span>
+                          </div>
+                          <div className="space-y-1 pl-6">
+                            {vaultLeakAuditResults.map(({ item, count }) => (
+                              <div
+                                key={item.id}
+                                className="flex items-center justify-between gap-2 text-[11px] bg-black/30 px-2.5 py-1.5 rounded border border-rose-500/20"
+                              >
+                                <span className="truncate">
+                                  <strong className="text-white">{item.issuer}</strong> ({item.account}){' '}
+                                  <span className="text-rose-400/90 font-mono">
+                                    · {count.toLocaleString()} hits
+                                  </span>
+                                </span>
+                                {onSelectAccount && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      onClose();
+                                      onSelectAccount(item);
+                                    }}
+                                    className="px-2 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 text-[10px] font-medium shrink-0"
+                                  >
+                                    {t('hygiene.actionViewAccount')}
+                                  </button>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
 
                   <form onSubmit={handleCheckLeak} className="flex gap-2">
                     <input
@@ -1579,6 +1886,88 @@ export function SecurityModal({
                   <div className="text-[10px] text-zinc-500 leading-relaxed bg-[#16181d]/30 p-2 rounded border border-white/[0.04]">
                     {t('hygiene.leakNotice')}
                   </div>
+                </div>
+
+                {/* Duress Password & Plausible Deniability Decoy Vault (Milestone v2.4 / ADR-019) */}
+                <div className="p-3.5 rounded-xl bg-[#08090a] border border-white/[0.08] space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h4 className="text-xs font-semibold text-zinc-200 flex items-center gap-2">
+                        <Key className="w-3.5 h-3.5 text-amber-400" />
+                        <span>
+                          {lang === 'es'
+                            ? 'Contraseña bajo Coacción & Bóveda Señuelo (Negación Plausible)'
+                            : 'Duress Password & Decoy Vault (Plausible Deniability)'}
+                        </span>
+                      </h4>
+                      <p className="text-[11px] text-zinc-400 mt-0.5 leading-relaxed">
+                        {lang === 'es'
+                          ? 'Si te fuerzan físicamente a desbloquear Revolt Pass, ingresá esta contraseña alternativa para abrir una bóveda señuelo creíble sin exponer tus secretos reales. El sobre cifrado tiene tamaño constante de 16 KiB (IND-CCA2), haciendo matemáticamente imposible detectar su existencia.'
+                          : 'If physically coerced to unlock Revolt Pass, enter this alternate password to open a believable decoy vault without exposing your real secrets. The constant 16 KiB AES-256-GCM envelope makes its existence mathematically undetectable.'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <form onSubmit={handleConfigureDuressVault} className="space-y-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="password"
+                        value={duressPasswordInput}
+                        onChange={(e) => setDuressPasswordInput(e.target.value)}
+                        placeholder={
+                          lang === 'es'
+                            ? 'Nueva contraseña bajo coacción (mín. 8 caract.)'
+                            : 'New duress password (min. 8 chars)'
+                        }
+                        className="bg-[#16181d] border border-white/[0.1] rounded-lg px-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-amber-500/50"
+                      />
+                      <input
+                        type="url"
+                        value={duressWebhookInput}
+                        onChange={(e) => setDuressWebhookInput(e.target.value)}
+                        placeholder={
+                          lang === 'es'
+                            ? 'Webhook HTTPS de alerta silente (opcional)'
+                            : 'Silent alert HTTPS webhook (optional)'
+                        }
+                        className="bg-[#16181d] border border-white/[0.1] rounded-lg px-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-amber-500/50"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="flex items-center gap-2 text-[11px] text-zinc-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={duressSilentAlert}
+                          onChange={(e) => setDuressSilentAlert(e.target.checked)}
+                          className="rounded border-white/20 bg-zinc-900"
+                        />
+                        <span>
+                          {lang === 'es'
+                            ? 'Emitir alerta de auditoría silente al activar bajo coacción'
+                            : 'Dispatch silent audit alert when unlocked under duress'}
+                        </span>
+                      </label>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={handleResetDuressToChaff}
+                          disabled={isSavingDuress}
+                          className="py-1.5 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300 border border-white/[0.1] text-[11px] font-medium transition-all disabled:opacity-50"
+                        >
+                          {lang === 'es' ? 'Regenerar Chaff' : 'Regenerate Chaff'}
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={isSavingDuress || duressPasswordInput.trim().length < 8}
+                          className="py-1.5 px-3.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 text-[11px] font-medium transition-all disabled:opacity-50"
+                        >
+                          {lang === 'es' ? 'Armar Bóveda Señuelo' : 'Arm Decoy Vault'}
+                        </button>
+                      </div>
+                    </div>
+                  </form>
                 </div>
               </div>
             )}
@@ -2491,6 +2880,220 @@ export function SecurityModal({
                     ))}
                   </div>
                 )}
+              </div>
+            )}
+
+            {/* TAB 6: SECURE ITEM SHARING (ECDH P-384 / ADR-014) */}
+            {activeTab === 'sharing' && (
+              <div className="space-y-4">
+                {/* Own ECDH Public Key Fingerprint Card */}
+                <div className="p-3.5 rounded-xl bg-[#08090a] border border-indigo-500/20 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <ShieldCheck className="w-4 h-4 text-indigo-400" />
+                      <h4 className="text-xs font-semibold text-zinc-100">
+                        {lang === 'en'
+                          ? 'Your ECDH P-384 Public Key Fingerprint'
+                          : 'Tu Huella de Clave Pública ECDH P-384'}
+                      </h4>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={loadSharingData}
+                      disabled={isLoadingShared}
+                      className="p-1.5 rounded-lg bg-[#16181d] hover:bg-white/[0.08] text-zinc-400 hover:text-zinc-200 border border-white/[0.08] transition-colors"
+                      title="Actualizar compartidos"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${isLoadingShared ? 'animate-spin' : ''}`} />
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-zinc-400">
+                    {lang === 'en'
+                      ? 'Share this SHA-256 fingerprint with teammates to verify your identity out-of-band (mitigates VEC-NEW-01).'
+                      : 'Comparte esta huella SHA-256 con tu equipo para verificar tu identidad fuera de banda (mitiga VEC-NEW-01).'}
+                  </p>
+                  {ownEcdhFingerprint ? (
+                    <div className="flex items-center justify-between gap-2 rounded-lg bg-[#12141a] border border-white/[0.08] px-3 py-2">
+                      <code className="font-mono text-[11px] text-indigo-300 tracking-wider break-all select-all">
+                        {ownEcdhFingerprint}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard.writeText(ownEcdhFingerprint);
+                          toast.success(
+                            lang === 'en' ? 'Fingerprint copied' : 'Huella ECDH copiada'
+                          );
+                        }}
+                        className="p-1.5 rounded-md text-zinc-400 hover:text-white hover:bg-white/[0.06] shrink-0"
+                        title="Copiar huella"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-zinc-500 font-mono">
+                      {isLoadingShared
+                        ? 'Derivando huella criptográfica P-384...'
+                        : 'Inicia sesión en la nube para activar tu par de claves ECDH P-384.'}
+                    </div>
+                  )}
+                </div>
+
+                {/* Post-Revocation Rotation Advisory */}
+                {showRevocationRotationNotice && (
+                  <div className="p-3 rounded-xl bg-amber-950/30 border border-amber-500/30 flex items-start gap-2.5 text-xs text-amber-200">
+                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-semibold">
+                        {lang === 'en'
+                          ? 'Access revoked — Secret rotation recommended'
+                          : 'Acceso revocado — Se recomienda rotar el secreto'}
+                      </p>
+                      <p className="text-[11px] text-amber-300/80 mt-0.5">
+                        {lang === 'en'
+                          ? 'The recipient will no longer receive updates or sync this item. Under Zero-Knowledge architecture, if the secret was critical, rotate the password or 2FA seed on the original service.'
+                          : 'El destinatario ya no recibirá actualizaciones ni sincronizará este ítem. Bajo arquitectura Zero-Knowledge, si el contenido era sensible, rotá el secreto o contraseña en el servicio original.'}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {/* Section 1: Items You Shared (Owner) */}
+                <div className="space-y-2">
+                  <h4 className="text-xs font-semibold text-zinc-200 flex items-center justify-between">
+                    <span>
+                      {lang === 'en'
+                        ? `Items Shared by You (${sentSharedItems.length})`
+                        : `Ítems que compartiste (${sentSharedItems.length})`}
+                    </span>
+                  </h4>
+                  {sentSharedItems.length === 0 ? (
+                    <div className="p-4 rounded-xl bg-[#08090a] border border-white/[0.04] text-center text-xs text-zinc-500">
+                      {lang === 'en'
+                        ? 'You have not shared any secrets with other accounts yet.'
+                        : 'Aún no has compartido ningún secreto con otros usuarios.'}
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {sentSharedItems.map((sent) => {
+                        const sourceItem = items.find((i) => i.id === sent.source_item_id);
+                        const label =
+                          sourceItem?.name ||
+                          sourceItem?.issuer ||
+                          sent.source_item_id ||
+                          'Secreto compartido';
+                        return (
+                          <div
+                            key={sent.id}
+                            className="p-3 rounded-xl bg-[#08090a] border border-white/[0.06] flex items-center justify-between gap-3"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="text-xs font-semibold text-zinc-100 truncate">
+                                  {label}
+                                </span>
+                                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+                                  @{sent.recipient_username}
+                                </span>
+                                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.06] text-zinc-400">
+                                  {sent.permissions === 'write'
+                                    ? lang === 'en'
+                                      ? 'Read & Write'
+                                      : 'Lectura/Escritura'
+                                    : lang === 'en'
+                                      ? 'Read only'
+                                      : 'Solo lectura'}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-zinc-500 font-mono mt-0.5">
+                                {formatTimestamp(sent.created_at)}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={revokingShareId === sent.id}
+                              onClick={() => handleRevokeSentShare(sent.id)}
+                              className="px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/20 text-[11px] font-medium shrink-0 transition-colors disabled:opacity-50"
+                            >
+                              {revokingShareId === sent.id
+                                ? '...'
+                                : lang === 'en'
+                                  ? 'Revoke'
+                                  : 'Revocar'}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Section 2: Items Shared With You (Recipient) */}
+                <div className="space-y-2 pt-2 border-t border-white/[0.06]">
+                  <h4 className="text-xs font-semibold text-zinc-200">
+                    {lang === 'en'
+                      ? `Items Received (${receivedSharedItems.length})`
+                      : `Ítems recibidos (${receivedSharedItems.length})`}
+                  </h4>
+                  {receivedSharedItems.length === 0 ? (
+                    <div className="p-4 rounded-xl bg-[#08090a] border border-white/[0.04] text-center text-xs text-zinc-500">
+                      {lang === 'en'
+                        ? 'No secrets have been shared with your account.'
+                        : 'Ningún usuario ha compartido secretos contigo todavía.'}
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {receivedSharedItems.map(({ record, item }) => {
+                        const label =
+                          item?.name ||
+                          item?.issuer ||
+                          (lang === 'en' ? 'Encrypted Shared Secret' : 'Secreto compartido cifrado');
+                        return (
+                          <div
+                            key={record.id}
+                            className="p-3 rounded-xl bg-[#08090a] border border-white/[0.06] flex items-center justify-between gap-3"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="text-xs font-semibold text-zinc-100 truncate">
+                                  {label}
+                                </span>
+                                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                                  {lang === 'en' ? 'from' : 'de'} @{record.owner_username}
+                                </span>
+                                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.06] text-zinc-400">
+                                  {record.permissions === 'write'
+                                    ? lang === 'en'
+                                      ? 'Read & Write'
+                                      : 'Lectura/Escritura'
+                                    : lang === 'en'
+                                      ? 'Read only'
+                                      : 'Solo lectura'}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-zinc-500 font-mono mt-0.5">
+                                {formatTimestamp(record.created_at)}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={revokingShareId === record.id}
+                              onClick={() => handleRejectReceivedShare(record.id)}
+                              className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-rose-500/20 text-zinc-300 hover:text-rose-300 border border-white/[0.08] text-[11px] font-medium shrink-0 transition-colors disabled:opacity-50"
+                            >
+                              {revokingShareId === record.id
+                                ? '...'
+                                : lang === 'en'
+                                  ? 'Reject'
+                                  : 'Rechazar'}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </div>

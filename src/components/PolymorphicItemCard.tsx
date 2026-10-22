@@ -18,6 +18,7 @@ import {
   Clock,
   Shield,
   Key,
+  Share2,
 } from 'lucide-react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { toast } from 'sonner';
@@ -37,6 +38,7 @@ interface PolymorphicItemCardProps {
   onPurge?: (id: string) => void;
   onToggleRecoveryCode?: (id: string, codeIndex: number) => void;
   onEdit?: (item: VaultItem) => void;
+  onShare?: (item: VaultItem) => void;
 }
 
 export function PolymorphicItemCard({
@@ -48,6 +50,7 @@ export function PolymorphicItemCard({
   onPurge,
   onToggleRecoveryCode,
   onEdit,
+  onShare,
 }: PolymorphicItemCardProps) {
   const [showPassword, setShowPassword] = useState(false);
   const [showCvv, setShowCvv] = useState(false);
@@ -97,6 +100,7 @@ export function PolymorphicItemCard({
         onDelete={onDelete}
         onToggleRecoveryCode={onToggleRecoveryCode || (() => {})}
         onEdit={onEdit}
+        onShare={onShare}
       />
     );
   }
@@ -200,6 +204,12 @@ export function PolymorphicItemCard({
               {item.pinned && (
                 <Pin className="w-3 h-3 text-amber-400 fill-amber-400 shrink-0" />
               )}
+              {item.shared_meta?.is_received && (
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-medium bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 shrink-0">
+                  <Share2 className="w-2.5 h-2.5" />
+                  @{item.shared_meta.owner_username}
+                </span>
+              )}
             </div>
             <p className="text-xs text-zinc-400 truncate">{item.account}</p>
           </div>
@@ -236,6 +246,15 @@ export function PolymorphicItemCard({
                   <span>Editar secreto</span>
                 </DropdownMenu.Item>
               )}
+              {onShare && !item.shared_meta?.is_received && (
+                <DropdownMenu.Item
+                  onClick={() => onShare(item)}
+                  className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/[0.08] hover:text-white cursor-pointer outline-none"
+                >
+                  <Share2 className="w-3.5 h-3.5 text-indigo-400" />
+                  <span>Compartir con...</span>
+                </DropdownMenu.Item>
+              )}
               {item.login_data?.password_history && item.login_data.password_history.length > 0 && (
                 <DropdownMenu.Item
                   onClick={() => setShowHistory(!showHistory)}
@@ -265,10 +284,37 @@ export function PolymorphicItemCard({
       {/* LOGIN ITEM */}
       {item.type === 'login' && (
         <div className="space-y-2 pt-1">
+          {/* Username quick copy */}
+          {(item.login_data?.username || item.account) && (
+            <div className="flex items-center justify-between bg-[#08090a]/60 border border-white/[0.04] rounded-lg px-2.5 py-1 text-xs">
+              <span className="text-zinc-400 truncate">
+                {item.login_data?.username || item.account}
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  copyValue(
+                    item.login_data?.username || item.account,
+                    'username',
+                    'Usuario copiado'
+                  )
+                }
+                className="p-1 rounded text-zinc-500 hover:text-zinc-300 transition-colors shrink-0"
+                title="Copiar usuario"
+              >
+                {copiedField === 'username' ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </div>
+          )}
+
           {/* Password field with copy and reveal */}
           {item.login_data?.password && (
             <div className="flex items-center justify-between bg-[#08090a] border border-white/[0.06] rounded-lg px-2.5 py-1.5 text-xs">
-              <span className="font-mono text-zinc-300 tracking-wider">
+              <span className="font-mono text-zinc-300 tracking-wider truncate">
                 {showPassword ? item.login_data.password : '••••••••••••'}
               </span>
               <div className="flex items-center gap-1 shrink-0">
@@ -281,7 +327,13 @@ export function PolymorphicItemCard({
                 </button>
                 <button
                   type="button"
-                  onClick={() => copyValue(item.login_data!.password!, 'password', 'Contraseña copiada (se borrará en 45s)')}
+                  onClick={() =>
+                    copyValue(
+                      item.login_data?.password || '',
+                      'password',
+                      'Contraseña copiada (se borrará en 45s)'
+                    )
+                  }
                   className="p-1 rounded text-zinc-500 hover:text-zinc-300 transition-colors"
                 >
                   {copiedField === 'password' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
@@ -357,7 +409,13 @@ export function PolymorphicItemCard({
             {item.card_data?.card_number && (
               <button
                 type="button"
-                onClick={() => copyValue(item.card_data!.card_number!, 'cardNumber', 'Número de tarjeta copiado')}
+                onClick={() =>
+                  copyValue(
+                    item.card_data?.card_number || '',
+                    'cardNumber',
+                    'Número de tarjeta copiado'
+                  )
+                }
                 className="p-1 text-zinc-500 hover:text-zinc-300"
               >
                 {copiedField === 'cardNumber' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
@@ -386,7 +444,13 @@ export function PolymorphicItemCard({
                 </button>
                 <button
                   type="button"
-                  onClick={() => copyValue(item.card_data!.cvv!, 'cvv', 'CVV copiado (se borrará en 45s)')}
+                  onClick={() =>
+                    copyValue(
+                      item.card_data?.cvv || '',
+                      'cvv',
+                      'CVV copiado (se borrará en 45s)'
+                    )
+                  }
                   className="p-0.5 text-zinc-500 hover:text-zinc-300"
                 >
                   {copiedField === 'cvv' ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
@@ -399,9 +463,29 @@ export function PolymorphicItemCard({
 
       {/* SECURE NOTE ITEM */}
       {item.type === 'note' && (
-        <div className="pt-1">
-          <div className="bg-[#08090a] border border-white/[0.06] rounded-lg p-2.5 text-xs text-zinc-300 font-mono max-h-24 overflow-y-auto leading-relaxed whitespace-pre-wrap">
+        <div className="pt-1 space-y-1.5">
+          <div className="relative bg-[#08090a] border border-white/[0.06] rounded-lg p-2.5 pr-8 text-xs text-zinc-300 font-mono max-h-24 overflow-y-auto leading-relaxed whitespace-pre-wrap">
             {item.note_data?.content_markdown || item.notes || 'Nota sin contenido'}
+            {(item.note_data?.content_markdown || item.notes) && (
+              <button
+                type="button"
+                onClick={() =>
+                  copyValue(
+                    item.note_data?.content_markdown || item.notes || '',
+                    'note',
+                    'Contenido de nota copiado (se borrará en 45s)'
+                  )
+                }
+                className="absolute top-2 right-2 p-1 rounded bg-[#16181d] border border-white/[0.08] text-zinc-400 hover:text-white transition-colors"
+                title="Copiar nota"
+              >
+                {copiedField === 'note' ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -430,19 +514,56 @@ export function PolymorphicItemCard({
               {copiedField === 'ssh' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
             </button>
           </div>
-          {item.server_key_data?.public_key && (
-            <div className="flex items-center justify-between text-[11px] text-zinc-500 px-1">
-              <span>Clave pública configurada</span>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500 px-1">
+            {item.server_key_data?.public_key && (
               <button
                 type="button"
-                onClick={() => copyValue(item.server_key_data!.public_key!, 'pubkey', 'Clave pública SSH copiada')}
+                onClick={() =>
+                  copyValue(
+                    item.server_key_data?.public_key || '',
+                    'pubkey',
+                    'Clave pública SSH copiada'
+                  )
+                }
                 className="text-purple-400 hover:underline flex items-center gap-1"
               >
                 <Key className="w-3 h-3" />
                 <span>Copiar clave pública</span>
               </button>
-            </div>
-          )}
+            )}
+            {item.server_key_data?.private_key && (
+              <button
+                type="button"
+                onClick={() =>
+                  copyValue(
+                    item.server_key_data?.private_key || '',
+                    'privkey',
+                    'Clave privada SSH copiada (se borrará en 45s)'
+                  )
+                }
+                className="text-amber-400 hover:underline flex items-center gap-1"
+              >
+                <Key className="w-3 h-3" />
+                <span>Copiar clave privada</span>
+              </button>
+            )}
+            {item.server_key_data?.api_token && (
+              <button
+                type="button"
+                onClick={() =>
+                  copyValue(
+                    item.server_key_data?.api_token || '',
+                    'apitoken',
+                    'Token API copiado (se borrará en 45s)'
+                  )
+                }
+                className="text-emerald-400 hover:underline flex items-center gap-1"
+              >
+                <Copy className="w-3 h-3" />
+                <span>Copiar API Token</span>
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -452,13 +573,51 @@ export function PolymorphicItemCard({
           {item.identity_data?.id_number && (
             <div className="flex items-center justify-between bg-[#08090a] border border-white/[0.06] rounded-lg px-2.5 py-1">
               <span>DNI / Cédula:</span>
-              <span className="font-mono text-zinc-200 font-medium">{item.identity_data.id_number}</span>
+              <div className="flex items-center gap-1.5">
+                <span className="font-mono text-zinc-200 font-medium">{item.identity_data.id_number}</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    copyValue(
+                      item.identity_data?.id_number || '',
+                      'idNumber',
+                      'Documento copiado'
+                    )
+                  }
+                  className="p-0.5 text-zinc-500 hover:text-zinc-300"
+                >
+                  {copiedField === 'idNumber' ? (
+                    <Check className="w-3 h-3 text-emerald-400" />
+                  ) : (
+                    <Copy className="w-3 h-3" />
+                  )}
+                </button>
+              </div>
             </div>
           )}
           {item.identity_data?.passport_number && (
             <div className="flex items-center justify-between px-1 text-[11px]">
               <span>Pasaporte:</span>
-              <span className="font-mono text-zinc-300">{item.identity_data.passport_number}</span>
+              <div className="flex items-center gap-1.5">
+                <span className="font-mono text-zinc-300">{item.identity_data.passport_number}</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    copyValue(
+                      item.identity_data?.passport_number || '',
+                      'passportNumber',
+                      'Pasaporte copiado'
+                    )
+                  }
+                  className="p-0.5 text-zinc-500 hover:text-zinc-300"
+                >
+                  {copiedField === 'passportNumber' ? (
+                    <Check className="w-3 h-3 text-emerald-400" />
+                  ) : (
+                    <Copy className="w-3 h-3" />
+                  )}
+                </button>
+              </div>
             </div>
           )}
         </div>

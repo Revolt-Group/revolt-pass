@@ -1,6 +1,28 @@
 import { sanitizeBase32, isValidBase32 } from '../crypto/base32';
 import type { ImportedAccount, ImportResult } from './types';
 
+interface TwoFasService {
+  name?: string;
+  secret?: string;
+  otp?: {
+    secret?: string;
+    link?: string;
+    account?: string;
+    issuer?: string;
+    algorithm?: string;
+    digits?: number;
+    period?: number;
+    tokenType?: string;
+  };
+}
+
+interface TwoFasPayload {
+  servicesEncrypted?: unknown;
+  passcode?: unknown;
+  services?: TwoFasService[];
+  items?: TwoFasService[];
+}
+
 /**
  * Parses 2FAS Authenticator export (.2fas or JSON).
  */
@@ -8,9 +30,9 @@ export function parseTwoFasExport(jsonContent: string): ImportResult {
   const warnings: string[] = [];
   const accounts: ImportedAccount[] = [];
 
-  let parsed: any;
+  let parsed: TwoFasPayload;
   try {
-    parsed = JSON.parse(jsonContent);
+    parsed = JSON.parse(jsonContent) as TwoFasPayload;
   } catch {
     return {
       platform: '2fas',

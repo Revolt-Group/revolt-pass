@@ -49,6 +49,7 @@ export function evaluateVaultHygiene(
   now: number = Date.now()
 ): VaultHealthScore {
   const issues: HygieneIssue[] = [];
+  const activeItems = items.filter((item) => !item.deleted_at);
 
   // 1. Evaluate Backup Freshness
   let daysSinceLastBackup: number | null = null;
@@ -77,20 +78,34 @@ export function evaluateVaultHygiene(
     }
   }
 
-  // 2. Evaluate Duplicated Secrets
+  // 2. Evaluate Duplicated TOTP Secrets & Reused Login Passwords
   const secretMap = new Map<string, VaultItem[]>();
-  for (const item of items) {
-    const normalizedSecret = (item.secret || '').replace(/\s|-/g, '').toUpperCase();
-    if (!normalizedSecret) continue;
-    const existing = secretMap.get(normalizedSecret) || [];
-    existing.push(item);
-    secretMap.set(normalizedSecret, existing);
+  const passwordMap = new Map<string, VaultItem[]>();
+
+  for (const item of activeItems) {
+    const rawSecret = item.secret || item.login_data?.totp_seed || '';
+    const normalizedSecret = rawSecret.replace(/\s|-/g, '').toUpperCase();
+    if (normalizedSecret) {
+      const existing = secretMap.get(normalizedSecret) || [];
+      existing.push(item);
+      secretMap.set(normalizedSecret, existing);
+    }
+
+    if ((item.type || 'totp') === 'login' && item.login_data?.password) {
+      const pwd = item.login_data.password;
+      const existingPwd = passwordMap.get(pwd) || [];
+      existingPwd.push(item);
+      passwordMap.set(pwd, existingPwd);
+    }
   }
 
   let duplicateSecretsCount = 0;
+  let duplicateGroupsCount = 0;
+
   secretMap.forEach((matchedItems, secret) => {
     if (matchedItems.length > 1) {
       duplicateSecretsCount += matchedItems.length;
+      duplicateGroupsCount += 1;
       const names = matchedItems.map((i) => i.issuer || i.account).join(', ');
       issues.push({
         id: `issue-duplicate-${secret.slice(0, 6)}`,
@@ -106,10 +121,30 @@ export function evaluateVaultHygiene(
     }
   });
 
-  // 3. Evaluate Weak Secrets (< 16 Base32 characters = < 80 bits entropy)
+  passwordMap.forEach((matchedItems) => {
+    if (matchedItems.length > 1) {
+      duplicateSecretsCount += matchedItems.length;
+      duplicateGroupsCount += 1;
+      const names = matchedItems.map((i) => i.issuer || i.account).join(', ');
+      issues.push({
+        id: `issue-duplicate-pwd-${matchedItems[0].id}`,
+        severity: 'warning',
+        category: 'duplicate_secret',
+        itemId: matchedItems[0].id,
+        itemTitle: matchedItems[0].issuer,
+        titleKey: 'hygiene.issues.duplicateSecretTitle',
+        descKey: 'hygiene.issues.duplicateSecretDesc',
+        descParams: { count: matchedItems.length, names },
+        actionType: 'open_item',
+      });
+    }
+  });
+
+  // 3. Evaluate Weak Secrets (< 16 Base32 characters = < 80 bits entropy) & Weak Login Passwords (< 10 chars)
   let weakSecretsCount = 0;
-  for (const item of items) {
-    const cleanSecret = (item.secret || '').replace(/\s|-/g, '');
+  for (const item of activeItems) {
+    const rawSecret = item.secret || item.login_data?.totp_seed || '';
+    const cleanSecret = rawSecret.replace(/\s|-/g, '');
     if (cleanSecret.length > 0 && cleanSecret.length < 16) {
       weakSecretsCount += 1;
       issues.push({
@@ -123,12 +158,38 @@ export function evaluateVaultHygiene(
         descParams: { issuer: item.issuer || item.account, length: cleanSecret.length },
         actionType: 'open_item',
       });
+    } else if (
+      (item.type || 'totp') === 'login' &&
+      item.login_data?.password &&
+      item.login_data.password.length > 0 &&
+      item.login_data.password.length < 10
+    ) {
+      weakSecretsCount += 1;
+      issues.push({
+        id: `issue-weak-pwd-${item.id}`,
+        severity: 'warning',
+        category: 'weak_secret',
+        itemId: item.id,
+        itemTitle: item.issuer || item.account,
+        titleKey: 'hygiene.issues.weakSecretTitle',
+        descKey: 'hygiene.issues.weakSecretDesc',
+        descParams: {
+          issuer: item.issuer || item.account,
+          length: item.login_data.password.length,
+        },
+        actionType: 'open_item',
+      });
     }
   }
 
-  // 4. Evaluate Recovery Codes
+  // 4. Evaluate Recovery Codes (only for TOTP items or Login items with 2FA enabled)
   let noRecoveryCodesCount = 0;
-  for (const item of items) {
+  for (const item of activeItems) {
+    const itemType = item.type || 'totp';
+    const has2fa =
+      itemType === 'totp' || Boolean(item.login_data?.totp_seed) || Boolean(item.secret);
+    if (!has2fa) continue;
+
     if (!item.recovery_codes || item.recovery_codes.length === 0) {
       noRecoveryCodesCount += 1;
       issues.push({
@@ -161,16 +222,12 @@ export function evaluateVaultHygiene(
   let score = 100;
 
   // Deduct for backup
-  if (!lastBackupAt || (now - lastBackupAt > THIRTY_DAYS_MS)) {
+  if (!lastBackupAt || now - lastBackupAt > THIRTY_DAYS_MS) {
     score -= 20;
   }
 
-  // Deduct for duplicate secrets (-15 per duplicate group)
-  secretMap.forEach((matchedItems) => {
-    if (matchedItems.length > 1) {
-      score -= 15;
-    }
-  });
+  // Deduct for duplicate secrets/passwords (-15 per duplicate group)
+  score -= duplicateGroupsCount * 15;
 
   // Deduct for weak secrets (-10 each)
   score -= weakSecretsCount * 10;
@@ -195,7 +252,7 @@ export function evaluateVaultHygiene(
   return {
     score,
     grade,
-    totalAccounts: items.length,
+    totalAccounts: activeItems.length,
     issues,
     stats: {
       duplicateSecretsCount,

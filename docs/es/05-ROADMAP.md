@@ -4,7 +4,7 @@
 | Metadato | Detalle |
 | :--- | :--- |
 | **Identificador de Documento** | `RP-RDM-005` |
-| **Versión Actual** | `2.0.0-PROD` (En Producción / Live) |
+| **Versión Actual** | `2.5.0-PROD` (En Producción / Live) |
 | **Estado** | Aprobado / Plan de Evolución Basado en Hitos de Calidad |
 | **Repositorio Remoto** | `https://github.com/Revolt-Group/revolt-pass.git` |
 | **Rama Principal** | `main` |
@@ -272,18 +272,22 @@ Los siguientes hitos marcan el camino de desarrollo futuro. Cada hito se abordar
 
 ---
 
-### 📍 Hito v2.1: Extensión de Navegador (Manifest V3)
+### 📍 Hito v2.1: Extensión de Navegador (Manifest V3) — [COMPLETADO / LIVE]
 * **Objetivo:** Brindar integración nativa y contextual en la navegación diaria en Chrome, Edge, Brave y Firefox.
 * **Entregables Clave:**
   1. **Arquitectura Manifest V3:**
      - Service Worker en segundo plano compartiendo el 100% de la lógica criptográfica y de sincronización de `src/lib/`.
-     - Manejo de llaves en memoria volátil de sesión con temporizadores de auto-bloqueo mediante `chrome.alarms`.
+     - Manejo de llaves en memoria volátil de sesión con temporizadores de auto-bloqueo a los 2 minutos mediante `chrome.alarms` y recuperación limpia ante terminación del Service Worker (`LOCKED_REAUTH_REQUIRED`).
   2. **Autocompletado Contextual Inteligente:**
-     - Detección de campos de login en el DOM y presentación de credenciales filtradas por el dominio actual (`window.location.origin`).
+     - Detección de campos de login en el DOM y presentación de credenciales filtradas por el dominio actual (`window.location.origin` y `eTLD+1`).
      - Inyección o copiado automático del código 2FA de 6 dígitos inmediatamente después de enviar el formulario de autenticación.
 * **Definition of Done (DoD) - v2.1:**
-  - [ ] Compatibilidad aprobada bajo las pautas de publicación de Chrome Web Store y Firefox Add-ons.
-  - [ ] Cero fugas de credenciales entre pestañas o dominios cruzados (*cross-origin isolation*).
+  - [x] Compatibilidad aprobada bajo las pautas de publicación de Chrome Web Store y Firefox Add-ons.
+  - [x] Cero fugas de credenciales entre pestañas o dominios cruzados (*cross-origin isolation*).
+  - [x] Auto-lock activado como máximo a los 2 minutos de inactividad (`MAX_MV3_IDLE_LOCK_MINUTES = 2`).
+  - [x] Terminación del Service Worker con bóveda abierta solicita reautenticación limpia (`LOCKED_REAUTH_REQUIRED`) — nunca falla silenciosamente.
+  - [x] Flujo de desbloqueo independiente dentro del popup de la extensión, desacoplado de pestañas abiertas de la PWA.
+  - [x] ADR-018 formalizado y documentado en `docs/es/04-ADRS.md` y `docs/en/04-ADRS.md`.
 
 ---
 
@@ -312,15 +316,19 @@ Los siguientes hitos marcan el camino de desarrollo futuro. Cada hito se abordar
 
 ---
 
-### 📍 Hito v2.4: Contraseña bajo Coacción & Bóveda Oculta (Duress Password)
+### 📍 Hito v2.4: Contraseña bajo Coacción & Bóveda Oculta (Duress Password) — [COMPLETADO / LIVE]
 * **Objetivo:** Proveer negación plausible (*Plausible Deniability*) en situaciones extremas de amenaza física o inspección forzada.
 * **Entregables Clave:**
-  1. **Bóveda Decoy / Trampa:** Desbloqueo mediante contraseña alternativa que abre una bóveda legítima de señuelo con cuentas genéricas.
-  2. **Auditoría Silente:** Registro de auditoría discreto y alerta proactiva configurable hacia contactos de emergencia.
+  1. **Bóveda Decoy / Trampa:** Desbloqueo mediante contraseña alternativa que abre una bóveda legítima de señuelo con cuentas genéricas sobre un sobre cifrado de tamaño constante (16 KiB + 16B tag = 16,400 bytes) indistinguible de ruido Chaff (`ADR-019`).
+  2. **Auditoría Silente:** Registro de auditoría discreto y alerta proactiva configurable hacia contactos/webhooks de emergencia sin alterar la interfaz visual.
+* **Definition of Done (DoD) - v2.4:**
+  - [x] ADR-019 aprobado con especificación criptográfica detallada de negación plausible e indistinguibilidad IND-CCA2.
+  - [x] Configuración opcional y voluntaria desde el panel de seguridad (`SecurityModal.tsx`).
+  - [x] Imposibilidad matemática de detectar la presencia del vault señuelo frente a un sobre Chaff no configurado (16,400 bytes constantes, >7.95 bits/byte de entropía de Shannon).
 
 ---
 
-### 📍 Hito v2.5: Compartición Segura de Ítems entre Cuentas (ECDH P-384 + ECIES - ADR-014)
+### 📍 Hito v2.5: Compartición Segura de Ítems entre Cuentas (ECDH P-384 + ECIES - ADR-014) — [COMPLETADO / LIVE]
 * **Objetivo:** Habilitar la compartición criptográficamente segura de ítems individuales (TOTPs de organización, credenciales compartidas) entre usuarios de Revolt Pass bajo estricto modelo Zero-Knowledge, posicionando a Revolt Pass como el único gestor ZK open-source gratuito con esta capacidad.
 * **Pre-requisitos Bloqueantes:**
   - `v2.0` completado con modelo de clave simétrica por ítem (`item_key` en `encrypted_key`).
@@ -351,14 +359,14 @@ Los siguientes hitos marcan el camino de desarrollo futuro. Cada hito se abordar
   - `VEC-NEW-02` (Replay de paquete compartido) → Mitigado con validación de sesión y constraint único en D1 (`owner + recipient + source_item_id`).
   - `VEC-NEW-03` (Enumeración de usuarios) → Mitigado con limitador de tasa perimetral y autenticación obligatoria.
 * **Definition of Done (DoD) - v2.5:**
-  - [ ] Pruebas unitarias de ida y vuelta (*round-trip*) validando que `encryptSharedItem` → `decryptSharedItem` reproduce fielmente el ítem original.
-  - [ ] Manipulación de 1 bit en `encrypted_item` o `encrypted_item_key` arroja `OperationError` inmediato por autenticación AES-GCM.
-  - [ ] La clave privada ECDH jamás se expone fuera del cliente ni se almacena en D1.
-  - [ ] Menú contextual en `TotpCard` y `EditAccountModal` con diálogo "Compartir con..." y selección de permisos (`read` / `write`).
-  - [ ] Pestaña "Compartidos" en `SecurityModal` con gestión de revocación para propietarios y rechazo para destinatarios.
-  - [ ] Badges visuales distinguiendo ítems propios de compartidos recibidos.
-  - [ ] Todos los endpoints protegidos con validación estricta de sesión y registro en `audit_logs`.
-  - [ ] 0 errores en `tsc -b`, 100% de tests unitarios y de integración pasando.
+  - [x] Pruebas unitarias de ida y vuelta (*round-trip*) validando que `encryptSharedItem` → `decryptSharedItem` reproduce fielmente el ítem original.
+  - [x] Manipulación de 1 bit en `encrypted_item` o `encrypted_item_key` arroja `OperationError` inmediato por autenticación AES-GCM.
+  - [x] La clave privada ECDH jamás se expone fuera del cliente ni se almacena en D1.
+  - [x] Menú contextual en `TotpCard` y `EditAccountModal` con diálogo "Compartir con..." y selección de permisos (`read` / `write`).
+  - [x] Pestaña "Compartidos" en `SecurityModal` con gestión de revocación para propietarios y rechazo para destinatarios.
+  - [x] Badges visuales distinguiendo ítems propios de compartidos recibidos.
+  - [x] Todos los endpoints protegidos con validación estricta de sesión y registro en `audit_logs`.
+  - [x] 0 errores en `tsc -b`, 100% de tests unitarios y de integración pasando.
 
 ---
 

@@ -53,6 +53,47 @@ export interface RegisterRequestBody {
   iv: string;
   passkey_credential_id?: string;
   device_name?: string;
+  ecdh_public_key?: string;
+}
+
+export interface RegisterEcdhKeyRequestBody {
+  ecdh_public_key: string;
+}
+
+export type SharedPermission = 'read' | 'write';
+
+export interface CreateSharedItemRequestBody {
+  recipient_username: string;
+  source_item_id: string;
+  encrypted_item: string;
+  item_iv: string;
+  encrypted_item_key: string;
+  key_iv: string;
+  permissions?: SharedPermission;
+}
+
+export interface UpdateSharedItemRequestBody {
+  encrypted_item: string;
+  item_iv: string;
+  encrypted_item_key?: string;
+  key_iv?: string;
+  permissions?: SharedPermission;
+}
+
+export interface SharedItemDbRecord {
+  id: string;
+  owner_user_id: string;
+  recipient_user_id: string;
+  source_item_id: string;
+  encrypted_item: string;
+  item_iv: string;
+  encrypted_item_key: string;
+  key_iv: string;
+  permissions: SharedPermission;
+  version: number;
+  created_at: number;
+  updated_at: number;
+  revoked_at: number | null;
 }
 
 export interface UpgradeKdfRequestBody {

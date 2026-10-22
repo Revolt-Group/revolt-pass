@@ -64,6 +64,18 @@ import { BackupModal } from './components/BackupModal.tsx';
 import { EditAccountModal } from './components/EditAccountModal.tsx';
 import { SecurityModal } from './components/SecurityModal.tsx';
 import { EmergencyKitModal } from './components/EmergencyKitModal.tsx';
+import { ShareItemModal } from './components/ShareItemModal.tsx';
+import {
+  fetchReceivedSharedItems,
+  rejectSharedItem,
+  updateSharedVaultItem,
+} from './lib/sync/sharingClient.ts';
+import {
+  loadLocalDuressEnvelope,
+  resetToChaffDuressEnvelope,
+  triggerSilentDuressAuditAlert,
+  tryUnlockDuressEnvelope,
+} from './lib/security/duressVault.ts';
 
 import type { VaultItem, VaultItemType, LocalUserConfig, SyncStatus } from './types/vault.ts';
 import type { ApiResponse } from './worker/types.ts';
@@ -96,6 +108,15 @@ export function App() {
   const [isSecurityOpen, setIsSecurityOpen] = useState(false);
   const [isEmergencyKitOpen, setIsEmergencyKitOpen] = useState(false);
   const [createInitialType, setCreateInitialType] = useState<VaultItemType>('login');
+  const [sharingItem, setSharingItem] = useState<VaultItem | null>(null);
+  const [isShareModalOpen, setIsShareModalOpen] = useState(false);
+  const [receivedSharedItems, setReceivedSharedItems] = useState<VaultItem[]>([]);
+  const isDuressSessionRef = useRef(false);
+
+  const displayItems = useMemo(
+    () => [...items, ...receivedSharedItems],
+    [items, receivedSharedItems]
+  );
 
   // Authentication Forms
   const [loginUsername, setLoginUsername] = useState('');
@@ -294,6 +315,11 @@ export function App() {
       const webauthn = await checkWebAuthnSupport();
       if (isMounted) setHasPasskeySupport(webauthn.hasPlatformAuthenticator);
 
+      // Ensure an indistinguishable 16 KiB chaff envelope exists by default (ADR-019)
+      if (!loadLocalDuressEnvelope()) {
+        resetToChaffDuressEnvelope().catch(() => {});
+      }
+
       // 2. Synchronize time drift with server in the background
       syncTimeWithServer().catch(() => {});
 
@@ -373,6 +399,7 @@ export function App() {
     });
 
     autoLock.start(() => {
+      isDuressSessionRef.current = false;
       setMasterKey(null);
       setScreen('locked');
       toast.info('Sesión bloqueada por inactividad. Claves purgadas de memoria RAM.');
@@ -390,6 +417,7 @@ export function App() {
     if (screen !== 'unlocked' || !masterKey) return;
 
     const triggerBackgroundSync = () => {
+      if (isDuressSessionRef.current) return;
       if (document.visibilityState === 'visible') {
         pullRemoteVault('', masterKey).then((res) => {
           if (res.pulled && res.items) {
@@ -867,12 +895,40 @@ export function App() {
         throw new Error('No se encontró ninguna bóveda local almacenada.');
       }
 
-      // 3. Decrypt vault with AES-GCM-256
-      const decryptedItems = await decryptVault(
-        localVault.encrypted_blob,
-        localVault.iv,
-        key
-      );
+      // 3. Decrypt vault with AES-GCM-256 (or check Plausible Deniability Duress Envelope on failure)
+      let decryptedItems: VaultItem[];
+      try {
+        decryptedItems = await decryptVault(
+          localVault.encrypted_blob,
+          localVault.iv,
+          key
+        );
+      } catch (primaryErr) {
+        const duressAttempt = await tryUnlockDuressEnvelope(
+          unlockPassword,
+          loadLocalDuressEnvelope()
+        );
+        if (duressAttempt.matched && duressAttempt.masterKey) {
+          isDuressSessionRef.current = true;
+          setMasterKey(duressAttempt.masterKey);
+          setItems(duressAttempt.items);
+          setVaultVersion(localVault.version);
+          setUnlockPassword('');
+          setScreen('unlocked');
+          toast.success(t('toasts.vaultUnlocked'));
+          if (duressAttempt.silentAlert) {
+            void triggerSilentDuressAuditAlert({
+              userId: userConfig.user_id,
+              sessionToken: userConfig.session_token,
+              emergencyWebhookUrl: duressAttempt.emergencyWebhookUrl,
+            });
+          }
+          return;
+        }
+        throw primaryErr;
+      }
+
+      isDuressSessionRef.current = false;
 
       const cleanItems = deduplicateVaultItems(decryptedItems);
 
@@ -1126,16 +1182,42 @@ export function App() {
   // 7. Manual Vault Lock (Strict RAM Purge)
   // -------------------------------------------------------------------------
   const handleLockVault = useCallback(() => {
+    isDuressSessionRef.current = false;
     setMasterKey(null);
+    setReceivedSharedItems([]);
     setScreen('locked');
     toast.info(t('toasts.lockedManual'));
   }, [t]);
+
+  const refreshSharedItems = useCallback(async () => {
+    if (isDuressSessionRef.current) return;
+    if (!userConfig || !masterKey || !userConfig.session_token) return;
+    try {
+      const res = await fetchReceivedSharedItems(userConfig, masterKey);
+      setReceivedSharedItems(res.decryptedItems);
+      if (res.updatedConfig !== userConfig) {
+        setUserConfig(res.updatedConfig);
+      }
+    } catch {
+      // Non-fatal background sync of ECDH shared items
+    }
+  }, [userConfig, masterKey]);
+
+  useEffect(() => {
+    if (screen === 'unlocked' && masterKey && userConfig?.session_token) {
+      refreshSharedItems();
+    }
+  }, [screen, masterKey, userConfig?.session_token, refreshSharedItems]);
 
   // -------------------------------------------------------------------------
   // 8. Account Persistence & Updates
   // -------------------------------------------------------------------------
   const persistVaultChanges = async (newItems: VaultItem[]) => {
     if (!masterKey || !userConfig) return;
+    if (isDuressSessionRef.current) {
+      setItems(newItems);
+      return;
+    }
 
     const newVersion = vaultVersion + 1;
     setVaultVersion(newVersion);
@@ -1179,6 +1261,30 @@ export function App() {
   };
 
   const handleSaveItem = async (savedItem: VaultItem) => {
+    // Check if this is a received shared item
+    const receivedMatch = receivedSharedItems.find((it) => it.id === savedItem.id);
+    if (receivedMatch?.shared_meta?.is_received) {
+      if (receivedMatch.shared_meta.permissions !== 'write') {
+        toast.error('Este ítem compartido es de solo lectura');
+        return;
+      }
+      if (!userConfig || !masterKey) return;
+      try {
+        await updateSharedVaultItem({
+          userConfig,
+          sharedItemId: receivedMatch.shared_meta.shared_item_id,
+          updatedItem: { ...savedItem, shared_meta: receivedMatch.shared_meta },
+          otherPartyUsername: receivedMatch.shared_meta.owner_username,
+          masterKey,
+        });
+        await refreshSharedItems();
+        toast.success(t('toasts.accountUpdated', { issuer: savedItem.issuer }));
+      } catch (err: unknown) {
+        toast.error(err instanceof Error ? err.message : 'Error al actualizar ítem compartido');
+      }
+      return;
+    }
+
     const isExisting = items.some((it) => it.id === savedItem.id);
     if (isExisting) {
       await handleUpdateAccount(savedItem);
@@ -1192,6 +1298,11 @@ export function App() {
     setIsEditModalOpen(true);
   };
 
+  const handleOpenShareItem = (item: VaultItem) => {
+    setSharingItem(item);
+    setIsShareModalOpen(true);
+  };
+
   const handleTogglePin = async (id: string) => {
     startTransition(async () => {
       const updated = items.map((item) =>
@@ -1202,6 +1313,19 @@ export function App() {
   };
 
   const handleMoveToTrash = async (id: string) => {
+    const receivedMatch = receivedSharedItems.find((it) => it.id === id);
+    if (receivedMatch?.shared_meta?.is_received) {
+      if (!userConfig) return;
+      try {
+        await rejectSharedItem(userConfig, receivedMatch.shared_meta.shared_item_id);
+        setReceivedSharedItems((prev) => prev.filter((it) => it.id !== id));
+        toast.info('Ítem compartido rechazado y removido de tu vista');
+      } catch (err: unknown) {
+        toast.error(err instanceof Error ? err.message : 'Error al rechazar ítem compartido');
+      }
+      return;
+    }
+
     startTransition(async () => {
       const updated = items.map((item) =>
         item.id === id ? moveToTrash(item) : item
@@ -2027,7 +2151,7 @@ export function App() {
       {/* Main Content Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 md:py-8 overflow-x-hidden">
         <VaultList
-          items={items}
+          items={displayItems}
           onTogglePin={handleTogglePin}
           onDelete={handleMoveToTrash}
           onRestore={handleRestoreFromTrash}
@@ -2040,6 +2164,7 @@ export function App() {
             setIsEditModalOpen(true);
           }}
           onEditAccount={handleOpenEditAccount}
+          onShareItem={handleOpenShareItem}
         />
       </main>
 
@@ -2062,6 +2187,22 @@ export function App() {
         onSave={handleSaveItem}
         initialType={createInitialType}
         onOpenQrScanner={() => setIsQrModalOpen(true)}
+        onShare={handleOpenShareItem}
+      />
+
+      <ShareItemModal
+        isOpen={isShareModalOpen}
+        item={sharingItem}
+        userConfig={userConfig}
+        masterKey={masterKey}
+        onClose={() => {
+          setIsShareModalOpen(false);
+          setSharingItem(null);
+        }}
+        onSharedSuccess={(recipient) => {
+          toast.success(`Secreto compartido con @${recipient}`);
+        }}
+        onUserConfigUpdated={(cfg) => setUserConfig(cfg)}
       />
 
       <PasswordGeneratorModal
@@ -2104,6 +2245,7 @@ export function App() {
             setEditingItem(account);
             setIsEditModalOpen(true);
           }}
+          onSharedItemsChanged={refreshSharedItems}
         />
       )}
 
@@ -2113,14 +2255,18 @@ export function App() {
         userId={userConfig?.user_id || ''}
         username={userConfig?.username || ''}
         vaultVersion={vaultVersion}
-        kdfAlgorithm="argon2id"
+        kdfAlgorithm={userConfig?.kdf_algorithm || 'argon2id'}
       />
 
       <CommandPalette
         isOpen={isCmdPaletteOpen}
         onClose={() => setIsCmdPaletteOpen(false)}
-        items={items}
-        onOpenAddAccount={() => setIsQrModalOpen(true)}
+        items={displayItems}
+        onOpenAddAccount={() => {
+          setEditingItem(null);
+          setCreateInitialType('totp');
+          setIsEditModalOpen(true);
+        }}
         onOpenGenerator={() => setIsGeneratorOpen(true)}
         onTriggerSync={() => {
           if (masterKey) pushLocalVault('', masterKey);

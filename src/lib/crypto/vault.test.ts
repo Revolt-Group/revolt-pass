@@ -411,7 +411,7 @@ describe('Trash Bin Lifecycle & Auto-Purge (Milestone v2.0)', () => {
       digits: 6,
       period: 30,
       algorithm: 'SHA1',
-      created_at: now - twentyDaysMs(now),
+      created_at: now - twentyDaysMs(),
       updated_at: now - tenDaysMs,
       deleted_at: now - tenDaysMs, // Deleted 10 days ago (retained)
     };
@@ -425,13 +425,13 @@ describe('Trash Bin Lifecycle & Auto-Purge (Milestone v2.0)', () => {
       digits: 6,
       period: 30,
       algorithm: 'SHA1',
-      created_at: now - fortyDaysMs(now),
+      created_at: now - fortyDaysMs(),
       updated_at: now - thirtyOneDaysMs,
       deleted_at: now - thirtyOneDaysMs, // Deleted 31 days ago (purged!)
     };
 
-    function twentyDaysMs(_: number) { return 20 * 24 * 60 * 60 * 1000; }
-    function fortyDaysMs(_: number) { return 40 * 24 * 60 * 60 * 1000; }
+    function twentyDaysMs() { return 20 * 24 * 60 * 60 * 1000; }
+    function fortyDaysMs() { return 40 * 24 * 60 * 60 * 1000; }
 
     expect(isTrashExpired(activeItem, undefined, now)).toBe(false);
     expect(isTrashExpired(freshTrashItem, undefined, now)).toBe(false);

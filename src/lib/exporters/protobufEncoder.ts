@@ -64,11 +64,12 @@ export function encodeOtpParameters(item: VaultItem): Uint8Array {
   const fields: Uint8Array[] = [];
 
   // Field 1: secret (raw bytes decoded from Base32)
-  const secretBytes = decodeBase32(item.secret);
+  const rawSecret = (item.secret || item.login_data?.totp_seed || '').replace(/\s+/g, '');
+  const secretBytes = decodeBase32(rawSecret);
   fields.push(encodeLengthDelimited(1, secretBytes));
 
   // Field 2: name (account identifier in Google Auth)
-  const fullName = item.account || item.issuer || 'Cuenta';
+  const fullName = item.account || item.login_data?.username || item.issuer || 'Cuenta';
   fields.push(encodeLengthDelimited(2, textEncoder.encode(fullName)));
 
   // Field 3: issuer
@@ -150,7 +151,7 @@ export function encodeMigrationPayload(
 }
 
 /**
- * Partitions vault accounts into readable batches for QR code rendering.
+ * Partitions active TOTP-capable vault accounts into readable batches for QR code rendering.
  * By default, 7 accounts per QR yields a low-density QR code that any smartphone camera
  * can focus and read in milliseconds.
  */
@@ -158,10 +159,15 @@ export function chunkAccountsForMigration(
   accounts: VaultItem[],
   maxPerBatch: number = 7
 ): VaultItem[][] {
-  if (accounts.length === 0) return [];
+  const validAccounts = accounts.filter(
+    (item) =>
+      !item.deleted_at &&
+      (item.secret || item.login_data?.totp_seed || '').replace(/\s+/g, '').length > 0
+  );
+  if (validAccounts.length === 0) return [];
   const chunks: VaultItem[][] = [];
-  for (let i = 0; i < accounts.length; i += maxPerBatch) {
-    chunks.push(accounts.slice(i, i + maxPerBatch));
+  for (let i = 0; i < validAccounts.length; i += maxPerBatch) {
+    chunks.push(validAccounts.slice(i, i + maxPerBatch));
   }
   return chunks;
 }
@@ -171,11 +177,13 @@ export function chunkAccountsForMigration(
  */
 export function buildOtpAuthUri(item: VaultItem): string {
   const issuerPart = item.issuer ? encodeURIComponent(item.issuer) : '';
-  const accountPart = encodeURIComponent(item.account);
+  const accountLabel = item.account || item.login_data?.username || '';
+  const accountPart = encodeURIComponent(accountLabel);
   const label = issuerPart ? `${issuerPart}:${accountPart}` : accountPart;
 
   const params = new URLSearchParams();
-  params.set('secret', item.secret.replace(/\s+/g, '').toUpperCase());
+  const rawSecret = (item.secret || item.login_data?.totp_seed || '').replace(/\s+/g, '');
+  params.set('secret', rawSecret.toUpperCase());
 
   if (item.issuer) {
     params.set('issuer', item.issuer);

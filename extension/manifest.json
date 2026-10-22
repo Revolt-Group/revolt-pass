@@ -1,0 +1,43 @@
+{
+  "manifest_version": 3,
+  "name": "Revolt Pass — Zero-Knowledge Vault & 2FA",
+  "short_name": "Revolt Pass",
+  "version": "2.1.0",
+  "description": "Extensión Zero-Knowledge de contraseñas, llaves SSH y códigos 2FA TOTP con aislamiento de origen cruzado (eTLD+1) y auto-lock efímero.",
+  "permissions": [
+    "alarms",
+    "storage",
+    "activeTab",
+    "clipboardWrite"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Revolt Pass Vault",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-192.png",
+      "48": "icons/icon-192.png",
+      "128": "icons/icon-512.png"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"],
+      "js": ["contentScript.js"],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "extension@revoltpass.org",
+      "strict_min_version": "115.0"
+    }
+  }
+}

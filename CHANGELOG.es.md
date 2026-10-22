@@ -7,6 +7,37 @@ y este proyecto se rige por [Control Semántico de Versiones (SemVer)](https://s
 
 ---
 
+## [2.5.0] - 2026-10-21
+
+### Añadido
+- **Compartición Segura de Ítems entre Cuentas (ECDH P-384 + ECIES — Hito v2.5 / ADR-014):**
+  - Módulo criptográfico `src/lib/crypto/sharing.ts` basado íntegramente en la Web Crypto API nativa: generación de pares `ECDH P-384` (`generateUserECDHKeyPair`), huellas criptográficas `SHA-256` (`computeECDHPublicKeyFingerprint`), derivación `HKDF-SHA256` (`deriveWrappingKey` con contexto `"revolt-pass-shared-item-v1"`) y encapsulamiento `AES-256-GCM` (`encryptSharedItem` / `decryptSharedItem`).
+  - Evolución de esquema en Cloudflare D1 (`schema.sql`): columna `ecdh_public_key` en `users` y tabla `shared_items` con restricción única `uq_shared_owner_recipient_item` e índices de rendimiento.
+  - 6 endpoints REST autenticados y auditados en `src/worker/api.ts`: `POST /api/users/me/ecdh-key`, `GET /api/users/:username/public-key` (con limitador de tasa perimetral), `POST /api/shared-items`, `GET /api/shared-items`, `GET /api/shared-items/sent`, `PUT /api/shared-items/:id` y `DELETE /api/shared-items/:id` (revocación por el propietario y `?action=reject` para rechazo por el destinatario).
+  - Cliente de sincronización `src/lib/sync/sharingClient.ts` con descifrado de ítems compartidos recibidos estrictamente en memoria RAM volátil (sin persistencia en texto plano en IndexedDB).
+  - Interfaz de usuario completa: modal `ShareItemModal.tsx` con verificación visual de fingerprint `SHA-256` (mitigación `VEC-NEW-01`) y selector de permisos (`read` / `write`), pestaña `"Compartidos"` en `SecurityModal.tsx` con revocación/rechazo y aviso de rotación de secreto, y distintivos `@username` en `TotpCard.tsx` y `PolymorphicItemCard.tsx`.
+- **Extensión para Navegadores Web Manifest V3 (Hito v2.1 / ADR-018):**
+  - Aislamiento estricto por dominio registrable (`eTLD+1`) en `src/lib/extension/domainMatcher.ts` con soporte de ccSLDs compuestos (`.gob.ar`, `.co.uk`, etc.), bloqueo de orígenes no seguros (`HTTP`) y rechazo de dominios de phishing homógrafos o subdominios engañosos.
+  - Gestor de sesión efímera `Mv3SessionManager` (`src/lib/extension/mv3SessionManager.ts`) con temporizador de auto-lock determinístico a los **2 minutos** (`chrome.alarms`), bloqueo de peticiones desde iframes de origen cruzado (`CROSS_ORIGIN_MISMATCH`) y recuperación explícita no silenciosa (`LOCKED_REAUTH_REQUIRED`) si el navegador suspende el Service Worker con la bóveda desbloqueada.
+  - Motor de detección e inyección DOM (`src/lib/extension/autofillEngine.ts`) con continuación 2FA post-submit de 60 segundos y artefactos listos para Chrome/Edge/Brave/Firefox en `extension/` (`manifest.json`, `background.ts`, `contentScript.ts`, `popup.html`, `popup.ts`).
+- **Contraseña bajo Coacción & Bóveda Señuelo con Negación Plausible (Hito v2.4 / ADR-019):**
+  - Módulo `src/lib/security/duressVault.ts` con sobres cifrados `AES-256-GCM` de tamaño fijo constante (`16,400 bytes` = `16 KiB` de payload rellenado con CSPRNG + tag GCM de `16 bytes`).
+  - Inicialización automática de un sobre *Chaff* indistinguible (>7.95 bits/byte de entropía de Shannon) en toda instalación por defecto, haciendo matemáticamente imposible detectar la existencia de una segunda bóveda.
+  - Desbloqueo transparente en `src/App.tsx` con aislamiento de sesión señuelo (`isDuressSessionRef`), alerta de auditoría silente (`triggerSilentDuressAuditAlert` con `keepalive: true`) y panel de configuración opcional en `SecurityModal.tsx`.
+- **Auditoría Masiva de Brechas en un Clic (`SecurityModal.tsx`):**
+  - Botón de auditoría integral en la pestaña de Higiene que verifica todas las contraseñas de la bóveda contra HaveIBeenPwned mediante k-Anonymity con agrupación por prefijo SHA-1 de 5 caracteres.
+
+### Corregido
+- **Estabilización Integral del Motor Polimórfico (v2.0.1):**
+  - Validación polimórfica completa para los 6 tipos de ítems en `src/lib/security/backup.ts` (`validateItemsSchema`), corrigiendo el rechazo de backups cifrados con tarjetas, notas, claves SSH, identidades o logins sin semilla TOTP.
+  - Preservación de cargas polimórficas (`login_data`, `card_data`, `note_data`, `server_key_data`, `identity_data`, `folder_id`, `encrypted_key`) y claves de deduplicación específicas por tipo en `src/lib/importers/reconcile.ts` y `src/lib/sync/syncEngine.ts`.
+  - Soporte de `login_data.totp_seed` en todos los exportadores (`otpauthExport.ts`, `aegisExport.ts`, `bitwardenExport.ts`, `protobufEncoder.ts`) y mapeo de `login_data` en los importadores universales (`bitwarden.ts`, `onePassword.ts`, `protonPass.ts`, `lastPass.ts`).
+  - Detección de entropía débil y reutilización de contraseñas (`weak_password` / `reused_password`) en `src/lib/security/vaultHygiene.ts`.
+  - Acciones contextuales para los 6 tipos de ítems en `CommandPalette.tsx` y resolución dinámica de `window.location.origin` en `EmergencyKitModal.tsx`.
+  - Suite de pruebas expandida a **203/203 pruebas aprobadas en 28 archivos de test**.
+
+---
+
 ## [2.0.1] - 2026-09-08
 
 ### Añadido

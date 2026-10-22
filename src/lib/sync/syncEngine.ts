@@ -89,32 +89,58 @@ export function mergeTwoVaultItems(a: VaultItem, b: VaultItem): VaultItem {
     tags,
     pinned: primary.pinned || secondary.pinned,
     icon_url: primary.icon_url || secondary.icon_url,
+    folder_id: primary.folder_id ?? secondary.folder_id,
+    encrypted_key: primary.encrypted_key ?? secondary.encrypted_key,
+    login_data: primary.login_data ?? secondary.login_data,
+    card_data: primary.card_data ?? secondary.card_data,
+    note_data: primary.note_data ?? secondary.note_data,
+    server_key_data: primary.server_key_data ?? secondary.server_key_data,
+    identity_data: primary.identity_data ?? secondary.identity_data,
     created_at: Math.min(primary.created_at || Date.now(), secondary.created_at || Date.now()),
     updated_at: Math.max(aTime, bTime),
   };
 }
 
 /**
- * Deduplicates an array of VaultItems by ID, sanitized TOTP secret, or (issuer + account).
- * Merges duplicate entries so no recovery codes, notes, or tags are lost.
+ * Deduplicates an array of VaultItems by ID, sanitized TOTP secret, or (issuer + account) within the same item type.
+ * Merges duplicate entries so no recovery codes, notes, tags, or polymorphic payloads are lost.
  */
 export function deduplicateVaultItems(items: VaultItem[]): VaultItem[] {
   const result: VaultItem[] = [];
 
   for (const item of items) {
+    const itemType = item.type || 'totp';
     const itemSecret = item.secret ? sanitizeBase32(item.secret) : '';
     const itemKey = `${(item.issuer || '').trim().toLowerCase()}:::${(item.account || '').trim().toLowerCase()}`;
 
     const existingIndex = result.findIndex((existing) => {
-      // 1. Direct ID match
+      // 1. Direct ID match (always same entity across devices, including soft-delete transitions)
       if (existing.id === item.id) return true;
-      // 2. Exact TOTP secret match (must be at least 8 chars)
-      if (itemSecret && itemSecret.length >= 8 && existing.secret) {
-        if (sanitizeBase32(existing.secret) === itemSecret) return true;
+
+      // Never merge different IDs across different item types or across active/trash states
+      const existingType = existing.type || 'totp';
+      if (existingType !== itemType) return false;
+      if (Boolean(existing.deleted_at) !== Boolean(item.deleted_at)) return false;
+
+      if (itemType === 'totp') {
+        // 2. Exact TOTP secret match (must be at least 8 chars)
+        if (itemSecret && itemSecret.length >= 8 && existing.secret) {
+          if (sanitizeBase32(existing.secret) === itemSecret) return true;
+        }
+        // 3. Exact Issuer + Account match for TOTP (if both non-empty)
+        const existingKey = `${(existing.issuer || '').trim().toLowerCase()}:::${(existing.account || '').trim().toLowerCase()}`;
+        if (itemKey !== ':::' && existingKey === itemKey) return true;
+      } else if (itemType === 'login') {
+        const existingKey = `${(existing.issuer || '').trim().toLowerCase()}:::${(existing.account || '').trim().toLowerCase()}`;
+        if (
+          itemKey !== ':::' &&
+          existingKey === itemKey &&
+          (existing.login_data?.password || '') === (item.login_data?.password || '')
+        ) {
+          return true;
+        }
       }
-      // 3. Exact Issuer + Account match (if both non-empty)
-      const existingKey = `${(existing.issuer || '').trim().toLowerCase()}:::${(existing.account || '').trim().toLowerCase()}`;
-      if (itemKey !== ':::' && existingKey === itemKey) return true;
+
       return false;
     });
 

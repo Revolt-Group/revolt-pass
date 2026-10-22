@@ -8,6 +8,10 @@ import type {
   Env,
   ApiResponse,
   RegisterRequestBody,
+  RegisterEcdhKeyRequestBody,
+  CreateSharedItemRequestBody,
+  UpdateSharedItemRequestBody,
+  SharedItemDbRecord,
   VaultUpdateRequestBody,
   SessionItem,
   PasskeyRecord,
@@ -573,6 +577,14 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
             `INSERT INTO passkeys (id, user_id, name, device_name, created_at, is_revoked)
              VALUES (?, ?, ?, ?, unixepoch(), 0)`
           ).bind(passkey_credential_id, userId, 'Windows Hello / Dispositivo Principal', resolvedDeviceName)
+        );
+      }
+
+      if (body.ecdh_public_key && body.ecdh_public_key.trim()) {
+        batchStatements.push(
+          env.DB.prepare(
+            'UPDATE users SET ecdh_public_key = ? WHERE id = ?'
+          ).bind(body.ecdh_public_key.trim(), userId)
         );
       }
 
@@ -2069,6 +2081,574 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
         data: { message: 'Correo de prueba enviado exitosamente' },
         timestamp: Date.now(),
       }, 200, {}, env);
+    }
+
+    // -----------------------------------------------------------------------
+    // POST /api/users/me/ecdh-key: Register or update own ECDH P-384 public key (v2.5 / ADR-014)
+    // -----------------------------------------------------------------------
+    if (request.method === 'POST' && (path === '/api/users/me/ecdh-key' || path === '/api/v1/users/me/ecdh-key')) {
+      const userId = request.headers.get('X-User-Id');
+      const sessionToken = request.headers.get('X-Session-Token');
+      if (!userId || !sessionToken) {
+        return errorResponse('UNAUTHORIZED', 'Cabeceras X-User-Id y X-Session-Token requeridas', 401, undefined, env);
+      }
+
+      const sessionError = await checkSessionValidity(request, env, userId);
+      if (sessionError) return sessionError;
+
+      let body: RegisterEcdhKeyRequestBody;
+      try {
+        body = (await request.json()) as RegisterEcdhKeyRequestBody;
+      } catch {
+        return errorResponse('INVALID_JSON_BODY', 'El cuerpo de la solicitud no es un JSON válido', 400, undefined, env);
+      }
+
+      const ecdhPublicKey = body.ecdh_public_key?.trim();
+      if (!ecdhPublicKey) {
+        return errorResponse('MISSING_ECDH_PUBLIC_KEY', 'El campo ecdh_public_key es obligatorio', 400, undefined, env);
+      }
+
+      const resolvedDeviceName = parseDeviceName(request.headers.get('User-Agent'));
+
+      await env.DB.batch([
+        env.DB.prepare(
+          'UPDATE users SET ecdh_public_key = ?, updated_at = unixepoch() WHERE id = ?'
+        ).bind(ecdhPublicKey, userId),
+        env.DB.prepare(
+          `INSERT INTO audit_logs (user_id, event_type, device_name, ip_country, metadata, created_at)
+           VALUES (?, 'ECDH_KEY_REGISTERED', ?, ?, ?, unixepoch())`
+        ).bind(
+          userId,
+          resolvedDeviceName,
+          getIpCountry(request) || null,
+          JSON.stringify({ key_length: ecdhPublicKey.length })
+        ),
+      ]);
+
+      return jsonResponse({
+        success: true,
+        data: {
+          user_id: userId,
+          ecdh_public_key: ecdhPublicKey,
+        },
+        timestamp: Date.now(),
+      }, 200, {}, env);
+    }
+
+    // -----------------------------------------------------------------------
+    // GET /api/users/:username/public-key: Retrieve recipient ECDH public key (v2.5 / ADR-014)
+    // Requires active session token and rate limiting (VEC-NEW-03 mitigation)
+    // -----------------------------------------------------------------------
+    const pubKeyMatch = path.match(/^\/api(?:\/v1)?\/users\/([^/]+)\/public-key$/);
+    if (request.method === 'GET' && pubKeyMatch) {
+      const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+      const rateLimitError = await applyRateLimit(`pubkey:${ip}`, env);
+      if (rateLimitError) return rateLimitError;
+
+      const userId = request.headers.get('X-User-Id');
+      const sessionToken = request.headers.get('X-Session-Token');
+      if (!userId || !sessionToken) {
+        return errorResponse('UNAUTHORIZED', 'Autenticación de sesión requerida para consultar claves públicas', 401, undefined, env);
+      }
+
+      const sessionError = await checkSessionValidity(request, env, userId);
+      if (sessionError) return sessionError;
+
+      const targetUsername = decodeURIComponent(pubKeyMatch[1]).trim().toLowerCase();
+      if (!targetUsername) {
+        return errorResponse('MISSING_USERNAME', 'Nombre de usuario requerido', 400, undefined, env);
+      }
+
+      const targetUser = await env.DB.prepare(
+        'SELECT id, username, ecdh_public_key FROM users WHERE username = ? COLLATE NOCASE'
+      )
+        .bind(targetUsername)
+        .first<{ id: string; username: string; ecdh_public_key: string | null }>();
+
+      if (!targetUser) {
+        return errorResponse('USER_NOT_FOUND', `Usuario "${targetUsername}" no encontrado`, 404, undefined, env);
+      }
+
+      if (!targetUser.ecdh_public_key) {
+        return errorResponse(
+          'ECDH_PUBLIC_KEY_NOT_FOUND',
+          `El usuario "@${targetUser.username}" aún no tiene una clave pública ECDH configurada`,
+          404,
+          undefined,
+          env
+        );
+      }
+
+      return jsonResponse({
+        success: true,
+        data: {
+          user_id: targetUser.id,
+          username: targetUser.username,
+          ecdh_public_key: targetUser.ecdh_public_key,
+        },
+        timestamp: Date.now(),
+      }, 200, {}, env);
+    }
+
+    // -----------------------------------------------------------------------
+    // POST /api/shared-items: Share an item with another user (v2.5 / ADR-014)
+    // -----------------------------------------------------------------------
+    if (request.method === 'POST' && (path === '/api/shared-items' || path === '/api/v1/shared-items')) {
+      const userId = request.headers.get('X-User-Id');
+      const sessionToken = request.headers.get('X-Session-Token');
+      if (!userId || !sessionToken) {
+        return errorResponse('UNAUTHORIZED', 'Cabeceras X-User-Id y X-Session-Token requeridas', 401, undefined, env);
+      }
+
+      const sessionError = await checkSessionValidity(request, env, userId);
+      if (sessionError) return sessionError;
+
+      let body: CreateSharedItemRequestBody;
+      try {
+        body = (await request.json()) as CreateSharedItemRequestBody;
+      } catch {
+        return errorResponse('INVALID_JSON_BODY', 'El cuerpo de la solicitud no es un JSON válido', 400, undefined, env);
+      }
+
+      const {
+        recipient_username,
+        source_item_id,
+        encrypted_item,
+        item_iv,
+        encrypted_item_key,
+        key_iv,
+        permissions = 'read',
+      } = body;
+
+      if (
+        !recipient_username ||
+        !source_item_id ||
+        !encrypted_item ||
+        !item_iv ||
+        !encrypted_item_key ||
+        !key_iv
+      ) {
+        return errorResponse(
+          'MISSING_REQUIRED_FIELDS',
+          'Todos los campos del paquete cifrado son obligatorios',
+          400,
+          undefined,
+          env
+        );
+      }
+
+      if (permissions !== 'read' && permissions !== 'write') {
+        return errorResponse('INVALID_PERMISSIONS', 'El campo permissions debe ser "read" o "write"', 400, undefined, env);
+      }
+
+      const cleanRecipient = recipient_username.trim().toLowerCase();
+      const recipientUser = await env.DB.prepare(
+        'SELECT id, username FROM users WHERE username = ? COLLATE NOCASE'
+      )
+        .bind(cleanRecipient)
+        .first<{ id: string; username: string }>();
+
+      if (!recipientUser) {
+        return errorResponse('RECIPIENT_NOT_FOUND', `El destinatario "${cleanRecipient}" no existe`, 404, undefined, env);
+      }
+
+      if (recipientUser.id === userId) {
+        return errorResponse('CANNOT_SHARE_WITH_SELF', 'No puedes compartir un ítem contigo mismo', 400, undefined, env);
+      }
+
+      const ownerUser = await env.DB.prepare('SELECT id, username FROM users WHERE id = ?')
+        .bind(userId)
+        .first<{ id: string; username: string }>();
+
+      // Check if an active or previously revoked share already exists for (owner, recipient, source_item_id)
+      const existingShare = await env.DB.prepare(
+        `SELECT id, version, revoked_at FROM shared_items
+         WHERE owner_user_id = ? AND recipient_user_id = ? AND source_item_id = ?`
+      )
+        .bind(userId, recipientUser.id, source_item_id)
+        .first<{ id: string; version: number; revoked_at: number | null }>();
+
+      const resolvedDeviceName = parseDeviceName(request.headers.get('User-Agent'));
+      const ipCountry = getIpCountry(request) || null;
+      const nowEpoch = Math.floor(Date.now() / 1000);
+
+      if (existingShare && existingShare.revoked_at === null) {
+        return errorResponse(
+          'SHARED_ITEM_ALREADY_EXISTS',
+          `Este ítem ya se encuentra compartido activamente con @${recipientUser.username}`,
+          409,
+          undefined,
+          env
+        );
+      }
+
+      let sharedItemId: string;
+      let newVersion = 1;
+
+      if (existingShare && existingShare.revoked_at !== null) {
+        sharedItemId = existingShare.id;
+        newVersion = existingShare.version + 1;
+        await env.DB.batch([
+          env.DB.prepare(
+            `UPDATE shared_items
+             SET encrypted_item = ?, item_iv = ?, encrypted_item_key = ?, key_iv = ?,
+                 permissions = ?, version = ?, updated_at = unixepoch(), revoked_at = NULL
+             WHERE id = ?`
+          ).bind(
+            encrypted_item,
+            item_iv,
+            encrypted_item_key,
+            key_iv,
+            permissions,
+            newVersion,
+            sharedItemId
+          ),
+          env.DB.prepare(
+            `INSERT INTO audit_logs (user_id, event_type, device_name, ip_country, metadata, created_at)
+             VALUES (?, 'SHARED_ITEM_CREATED', ?, ?, ?, unixepoch())`
+          ).bind(
+            userId,
+            resolvedDeviceName,
+            ipCountry,
+            JSON.stringify({
+              shared_item_id: sharedItemId,
+              recipient_username: recipientUser.username,
+              source_item_id,
+              permissions,
+            })
+          ),
+          env.DB.prepare(
+            `INSERT INTO audit_logs (user_id, event_type, device_name, ip_country, metadata, created_at)
+             VALUES (?, 'SHARED_ITEM_RECEIVED', ?, ?, ?, unixepoch())`
+          ).bind(
+            recipientUser.id,
+            resolvedDeviceName,
+            ipCountry,
+            JSON.stringify({
+              shared_item_id: sharedItemId,
+              owner_username: ownerUser?.username || userId,
+              permissions,
+            })
+          ),
+        ]);
+      } else {
+        sharedItemId = `shi_${crypto.randomUUID()}`;
+        await env.DB.batch([
+          env.DB.prepare(
+            `INSERT INTO shared_items (
+               id, owner_user_id, recipient_user_id, source_item_id,
+               encrypted_item, item_iv, encrypted_item_key, key_iv,
+               permissions, version, created_at, updated_at, revoked_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, unixepoch(), unixepoch(), NULL)`
+          ).bind(
+            sharedItemId,
+            userId,
+            recipientUser.id,
+            source_item_id,
+            encrypted_item,
+            item_iv,
+            encrypted_item_key,
+            key_iv,
+            permissions
+          ),
+          env.DB.prepare(
+            `INSERT INTO audit_logs (user_id, event_type, device_name, ip_country, metadata, created_at)
+             VALUES (?, 'SHARED_ITEM_CREATED', ?, ?, ?, unixepoch())`
+          ).bind(
+            userId,
+            resolvedDeviceName,
+            ipCountry,
+            JSON.stringify({
+              shared_item_id: sharedItemId,
+              recipient_username: recipientUser.username,
+              source_item_id,
+              permissions,
+            })
+          ),
+          env.DB.prepare(
+            `INSERT INTO audit_logs (user_id, event_type, device_name, ip_country, metadata, created_at)
+             VALUES (?, 'SHARED_ITEM_RECEIVED', ?, ?, ?, unixepoch())`
+          ).bind(
+            recipientUser.id,
+            resolvedDeviceName,
+            ipCountry,
+            JSON.stringify({
+              shared_item_id: sharedItemId,
+              owner_username: ownerUser?.username || userId,
+              permissions,
+            })
+          ),
+        ]);
+      }
+
+      return jsonResponse({
+        success: true,
+        data: {
+          shared_item_id: sharedItemId,
+          recipient_username: recipientUser.username,
+          permissions,
+          version: newVersion,
+          created_at: nowEpoch,
+        },
+        timestamp: Date.now(),
+      }, 201, {}, env);
+    }
+
+    // -----------------------------------------------------------------------
+    // GET /api/shared-items: List active shared items received by current user (v2.5)
+    // -----------------------------------------------------------------------
+    if (request.method === 'GET' && (path === '/api/shared-items' || path === '/api/v1/shared-items')) {
+      const userId = request.headers.get('X-User-Id');
+      const sessionToken = request.headers.get('X-Session-Token');
+      if (!userId || !sessionToken) {
+        return errorResponse('UNAUTHORIZED', 'Cabeceras X-User-Id y X-Session-Token requeridas', 401, undefined, env);
+      }
+
+      const sessionError = await checkSessionValidity(request, env, userId);
+      if (sessionError) return sessionError;
+
+      const { results } = await env.DB.prepare(
+        `SELECT s.id, s.owner_user_id, s.recipient_user_id, s.source_item_id,
+                s.encrypted_item, s.item_iv, s.encrypted_item_key, s.key_iv,
+                s.permissions, s.version, s.created_at, s.updated_at, s.revoked_at,
+                u.username AS owner_username, u.ecdh_public_key AS owner_ecdh_public_key
+         FROM shared_items s
+         JOIN users u ON u.id = s.owner_user_id
+         WHERE s.recipient_user_id = ? AND s.revoked_at IS NULL
+         ORDER BY s.created_at DESC`
+      )
+        .bind(userId)
+        .all<SharedItemDbRecord & { owner_username: string; owner_ecdh_public_key?: string }>();
+
+      return jsonResponse({
+        success: true,
+        data: {
+          received: (results || []).map((r) => ({
+            id: r.id,
+            owner_username: r.owner_username,
+            owner_ecdh_public_key: r.owner_ecdh_public_key || undefined,
+            source_item_id: r.source_item_id,
+            encrypted_item: r.encrypted_item,
+            item_iv: r.item_iv,
+            encrypted_item_key: r.encrypted_item_key,
+            key_iv: r.key_iv,
+            permissions: r.permissions,
+            version: r.version,
+            created_at: r.created_at,
+            updated_at: r.updated_at,
+          })),
+        },
+        timestamp: Date.now(),
+      }, 200, {}, env);
+    }
+
+    // -----------------------------------------------------------------------
+    // GET /api/shared-items/sent: List active shared items sent by current user (v2.5)
+    // -----------------------------------------------------------------------
+    if (request.method === 'GET' && (path === '/api/shared-items/sent' || path === '/api/v1/shared-items/sent')) {
+      const userId = request.headers.get('X-User-Id');
+      const sessionToken = request.headers.get('X-Session-Token');
+      if (!userId || !sessionToken) {
+        return errorResponse('UNAUTHORIZED', 'Cabeceras X-User-Id y X-Session-Token requeridas', 401, undefined, env);
+      }
+
+      const sessionError = await checkSessionValidity(request, env, userId);
+      if (sessionError) return sessionError;
+
+      const { results } = await env.DB.prepare(
+        `SELECT s.id, s.owner_user_id, s.recipient_user_id, s.source_item_id,
+                s.encrypted_item, s.item_iv, s.encrypted_item_key, s.key_iv,
+                s.permissions, s.version, s.created_at, s.updated_at, s.revoked_at,
+                u.username AS recipient_username, u.ecdh_public_key AS recipient_ecdh_public_key
+         FROM shared_items s
+         JOIN users u ON u.id = s.recipient_user_id
+         WHERE s.owner_user_id = ? AND s.revoked_at IS NULL
+         ORDER BY s.created_at DESC`
+      )
+        .bind(userId)
+        .all<SharedItemDbRecord & { recipient_username: string; recipient_ecdh_public_key?: string }>();
+
+      return jsonResponse({
+        success: true,
+        data: {
+          sent: (results || []).map((r) => ({
+            id: r.id,
+            recipient_username: r.recipient_username,
+            recipient_ecdh_public_key: r.recipient_ecdh_public_key || undefined,
+            source_item_id: r.source_item_id,
+            encrypted_item: r.encrypted_item,
+            item_iv: r.item_iv,
+            encrypted_item_key: r.encrypted_item_key,
+            key_iv: r.key_iv,
+            permissions: r.permissions,
+            version: r.version,
+            created_at: r.created_at,
+            updated_at: r.updated_at,
+          })),
+        },
+        timestamp: Date.now(),
+      }, 200, {}, env);
+    }
+
+    // -----------------------------------------------------------------------
+    // PUT / DELETE /api/shared-items/:id: Update or revoke/reject a shared item (v2.5)
+    // -----------------------------------------------------------------------
+    const sharedItemMatch = path.match(/^\/api(?:\/v1)?\/shared-items\/([^/]+)$/);
+    if (sharedItemMatch && sharedItemMatch[1] !== 'sent') {
+      const sharedItemId = decodeURIComponent(sharedItemMatch[1]);
+      const userId = request.headers.get('X-User-Id');
+      const sessionToken = request.headers.get('X-Session-Token');
+      if (!userId || !sessionToken) {
+        return errorResponse('UNAUTHORIZED', 'Cabeceras X-User-Id y X-Session-Token requeridas', 401, undefined, env);
+      }
+
+      const sessionError = await checkSessionValidity(request, env, userId);
+      if (sessionError) return sessionError;
+
+      const existing = await env.DB.prepare(
+        `SELECT id, owner_user_id, recipient_user_id, source_item_id,
+                encrypted_item, item_iv, encrypted_item_key, key_iv,
+                permissions, version, created_at, updated_at, revoked_at
+         FROM shared_items WHERE id = ? AND revoked_at IS NULL`
+      )
+        .bind(sharedItemId)
+        .first<SharedItemDbRecord>();
+
+      if (!existing) {
+        return errorResponse('SHARED_ITEM_NOT_FOUND', 'El ítem compartido no existe o ya fue revocado', 404, undefined, env);
+      }
+
+      const resolvedDeviceName = parseDeviceName(request.headers.get('User-Agent'));
+      const ipCountry = getIpCountry(request) || null;
+
+      if (request.method === 'PUT') {
+        const isOwner = existing.owner_user_id === userId;
+        const isWritableRecipient = existing.recipient_user_id === userId && existing.permissions === 'write';
+        if (!isOwner && !isWritableRecipient) {
+          return errorResponse(
+            'FORBIDDEN',
+            'No tienes permisos de escritura sobre este ítem compartido',
+            403,
+            undefined,
+            env
+          );
+        }
+
+        let body: UpdateSharedItemRequestBody;
+        try {
+          body = (await request.json()) as UpdateSharedItemRequestBody;
+        } catch {
+          return errorResponse('INVALID_JSON_BODY', 'El cuerpo de la solicitud no es un JSON válido', 400, undefined, env);
+        }
+
+        if (!body.encrypted_item || !body.item_iv) {
+          return errorResponse('MISSING_REQUIRED_FIELDS', 'encrypted_item e item_iv son obligatorios', 400, undefined, env);
+        }
+
+        const nextEncryptedKey = body.encrypted_item_key || existing.encrypted_item_key;
+        const nextKeyIv = body.key_iv || existing.key_iv;
+        const nextPermissions = isOwner && (body.permissions === 'read' || body.permissions === 'write')
+          ? body.permissions
+          : existing.permissions;
+        const nextVersion = existing.version + 1;
+
+        await env.DB.batch([
+          env.DB.prepare(
+            `UPDATE shared_items
+             SET encrypted_item = ?, item_iv = ?, encrypted_item_key = ?, key_iv = ?,
+                 permissions = ?, version = ?, updated_at = unixepoch()
+             WHERE id = ?`
+          ).bind(
+            body.encrypted_item,
+            body.item_iv,
+            nextEncryptedKey,
+            nextKeyIv,
+            nextPermissions,
+            nextVersion,
+            sharedItemId
+          ),
+          env.DB.prepare(
+            `INSERT INTO audit_logs (user_id, event_type, device_name, ip_country, metadata, created_at)
+             VALUES (?, 'SHARED_ITEM_UPDATED', ?, ?, ?, unixepoch())`
+          ).bind(
+            userId,
+            resolvedDeviceName,
+            ipCountry,
+            JSON.stringify({ shared_item_id: sharedItemId, version: nextVersion })
+          ),
+        ]);
+
+        return jsonResponse({
+          success: true,
+          data: {
+            shared_item_id: sharedItemId,
+            version: nextVersion,
+            permissions: nextPermissions,
+          },
+          timestamp: Date.now(),
+        }, 200, {}, env);
+      }
+
+      if (request.method === 'DELETE') {
+        const actionParam = url.searchParams.get('action');
+        const isOwner = existing.owner_user_id === userId;
+        const isRecipientRejecting = actionParam === 'reject' && existing.recipient_user_id === userId;
+
+        if (!isOwner && !isRecipientRejecting) {
+          return errorResponse(
+            'FORBIDDEN',
+            'Solo el propietario del ítem puede revocar el acceso compartido',
+            403,
+            undefined,
+            env
+          );
+        }
+
+        const eventType = isOwner ? 'SHARED_ITEM_REVOKED' : 'SHARED_ITEM_REJECTED';
+
+        await env.DB.batch([
+          env.DB.prepare(
+            'UPDATE shared_items SET revoked_at = unixepoch(), updated_at = unixepoch() WHERE id = ?'
+          ).bind(sharedItemId),
+          env.DB.prepare(
+            `INSERT INTO audit_logs (user_id, event_type, device_name, ip_country, metadata, created_at)
+             VALUES (?, ?, ?, ?, ?, unixepoch())`
+          ).bind(
+             existing.owner_user_id,
+            eventType,
+            resolvedDeviceName,
+            ipCountry,
+            JSON.stringify({
+              shared_item_id: sharedItemId,
+              source_item_id: existing.source_item_id,
+              by_user_id: userId,
+            })
+          ),
+          env.DB.prepare(
+            `INSERT INTO audit_logs (user_id, event_type, device_name, ip_country, metadata, created_at)
+             VALUES (?, ?, ?, ?, ?, unixepoch())`
+          ).bind(
+            existing.recipient_user_id,
+            eventType,
+            resolvedDeviceName,
+            ipCountry,
+            JSON.stringify({
+              shared_item_id: sharedItemId,
+              source_item_id: existing.source_item_id,
+              by_user_id: userId,
+            })
+          ),
+        ]);
+
+        return jsonResponse({
+          success: true,
+          data: {
+            revoked_shared_item_id: sharedItemId,
+            action: isOwner ? 'revoked' : 'rejected',
+          },
+          timestamp: Date.now(),
+        }, 200, {}, env);
+      }
     }
 
     // Endpoint not found

@@ -21,7 +21,13 @@ export function EmergencyKitModal({
   vaultVersion = 1,
   kdfAlgorithm = 'argon2id',
 }: EmergencyKitModalProps) {
-  const { t } = useTranslation();
+  const { t, lang } = useTranslation();
+
+  const lastBackupRaw =
+    typeof localStorage !== 'undefined' ? localStorage.getItem('revolt_last_backup') : null;
+  const lastBackupAt = lastBackupRaw ? Number(lastBackupRaw) : null;
+  const instanceUrl =
+    typeof window !== 'undefined' ? window.location.origin : 'https://localhost';
 
   const handlePrint = () => {
     printEmergencyKit({
@@ -29,7 +35,8 @@ export function EmergencyKitModal({
       username,
       vaultVersion,
       kdfAlgorithm,
-      instanceUrl: typeof window !== 'undefined' ? window.location.origin : 'https://pass.revoltgroup.com.ar',
+      lastBackupAt,
+      instanceUrl,
     });
   };
 
@@ -61,10 +68,10 @@ export function EmergencyKitModal({
                       </div>
                       <div>
                         <Dialog.Title className="text-base font-semibold text-white">
-                          Kit de Emergencia Revolt Pass
+                          {t('emergencyKit.title')}
                         </Dialog.Title>
                         <Dialog.Description className="text-xs text-zinc-400">
-                          Documento físico confidencial de recuperación de cuenta
+                          {t('emergencyKit.subtitle')}
                         </Dialog.Description>
                       </div>
                     </div>
@@ -81,9 +88,29 @@ export function EmergencyKitModal({
                   <div className="my-5 p-3.5 rounded-xl bg-amber-950/20 border border-amber-500/30 text-xs text-amber-200/90 flex gap-3">
                     <ShieldAlert className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
                     <div className="space-y-1">
-                      <div className="font-semibold text-amber-300">Garantía Criptográfica Zero-Knowledge</div>
+                      <div className="font-semibold text-amber-300">
+                        {lang === 'es'
+                          ? 'Garantía Criptográfica Zero-Knowledge'
+                          : 'Zero-Knowledge Cryptographic Guarantee'}
+                      </div>
                       <p className="text-[11px] leading-relaxed text-zinc-300">
-                        Por diseño de seguridad estricto, <strong>tu Contraseña Maestra no se almacena en el servidor y nunca se imprimirá pre-rellenada</strong>. Al imprimir este kit, deberás escribirla a mano con tinta indeleble y custodiar la hoja en un lugar físico bajo llave.
+                        {lang === 'es' ? (
+                          <>
+                            Por diseño de seguridad estricto,{' '}
+                            <strong>
+                              tu Contraseña Maestra no se almacena en el servidor y nunca se imprimirá pre-rellenada
+                            </strong>
+                            . Al imprimir este kit, deberás escribirla a mano con tinta indeleble y custodiar la hoja en un lugar físico bajo llave.
+                          </>
+                        ) : (
+                          <>
+                            By strict security design,{' '}
+                            <strong>
+                              your Master Password is never stored on the server and will never be pre-filled
+                            </strong>
+                            . After printing this kit, write it down by hand with indelible ink and store the sheet in a locked physical safe.
+                          </>
+                        )}
                       </p>
                     </div>
                   </div>
@@ -93,16 +120,16 @@ export function EmergencyKitModal({
                     <div className="flex items-center justify-between py-1 border-b border-white/[0.04]">
                       <span className="text-zinc-400 flex items-center gap-1.5">
                         <Globe className="w-3.5 h-3.5 text-zinc-500" />
-                        Instancia
+                        {lang === 'es' ? 'Instancia' : 'Instance'}
                       </span>
                       <span className="font-mono text-zinc-200 truncate max-w-[240px]">
-                        {typeof window !== 'undefined' ? window.location.origin : 'https://pass.revoltgroup.com.ar'}
+                        {instanceUrl}
                       </span>
                     </div>
                     <div className="flex items-center justify-between py-1 border-b border-white/[0.04]">
                       <span className="text-zinc-400 flex items-center gap-1.5">
                         <User className="w-3.5 h-3.5 text-zinc-500" />
-                        Usuario
+                        {lang === 'es' ? 'Usuario' : 'Username'}
                       </span>
                       <span className="font-mono font-medium text-white">{username}</span>
                     </div>
@@ -113,8 +140,20 @@ export function EmergencyKitModal({
                       </span>
                       <span className="font-mono text-[11px] text-zinc-400 truncate max-w-[200px]">{userId}</span>
                     </div>
+                    <div className="flex items-center justify-between py-1 border-b border-white/[0.04]">
+                      <span className="text-zinc-400">
+                        {lang === 'es' ? 'Último Respaldo' : 'Last Backup'}
+                      </span>
+                      <span className="font-mono text-zinc-300">
+                        {lastBackupAt
+                          ? new Date(lastBackupAt).toLocaleDateString(lang === 'es' ? 'es-ES' : 'en-US')
+                          : t('hygiene.backupNever')}
+                      </span>
+                    </div>
                     <div className="flex items-center justify-between py-1">
-                      <span className="text-zinc-400">Algoritmo KDF</span>
+                      <span className="text-zinc-400">
+                        {lang === 'es' ? 'Algoritmo KDF' : 'KDF Algorithm'}
+                      </span>
                       <span className="font-mono text-zinc-300">
                         {kdfAlgorithm === 'argon2id' ? 'Argon2id (64MB RAM)' : 'PBKDF2 (600.000)'}
                       </span>

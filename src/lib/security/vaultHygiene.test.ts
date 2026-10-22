@@ -112,4 +112,65 @@ describe('Vault Hygiene & Resilience Engine (vaultHygiene.ts)', () => {
     expect(result.score).toBe(20);
     expect(result.grade).toBe('critical');
   });
+
+  it('ignores soft-deleted items and does not penalize non-TOTP polymorphic items for missing 2FA recovery codes', () => {
+    const items: VaultItem[] = [
+      createMockItem({ id: 'totp-ok', issuer: 'GitHub', secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP' }),
+      createMockItem({
+        id: 'card-ok',
+        type: 'card',
+        issuer: 'Visa',
+        secret: '',
+        recovery_codes: undefined,
+        card_data: { card_number: '4111222233334444' },
+      }),
+      createMockItem({
+        id: 'note-ok',
+        type: 'note',
+        issuer: 'Nota',
+        secret: '',
+        recovery_codes: undefined,
+        note_data: { content_markdown: 'Secret content' },
+      }),
+      createMockItem({
+        id: 'deleted-weak',
+        type: 'totp',
+        issuer: 'OldDeleted',
+        secret: 'SHORT',
+        recovery_codes: [],
+        deleted_at: mockNow - 1000,
+      }),
+    ];
+
+    const result = evaluateVaultHygiene(items, recentBackup, mockNow);
+    expect(result.totalAccounts).toBe(3);
+    expect(result.score).toBe(100);
+    expect(result.issues).toHaveLength(0);
+  });
+
+  it('detects reused and weak login passwords across login items', () => {
+    const items: VaultItem[] = [
+      createMockItem({
+        id: 'login-1',
+        type: 'login',
+        issuer: 'Service A',
+        secret: '',
+        recovery_codes: undefined,
+        login_data: { username: 'user', password: 'shortpw' },
+      }),
+      createMockItem({
+        id: 'login-2',
+        type: 'login',
+        issuer: 'Service B',
+        secret: '',
+        recovery_codes: undefined,
+        login_data: { username: 'user', password: 'shortpw' },
+      }),
+    ];
+
+    const result = evaluateVaultHygiene(items, recentBackup, mockNow);
+    expect(result.stats.duplicateSecretsCount).toBe(2);
+    expect(result.stats.weakSecretsCount).toBe(2);
+    expect(result.score).toBe(65); // 100 - 15 (duplicate group) - 20 (2 weak passwords)
+  });
 });

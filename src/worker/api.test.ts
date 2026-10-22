@@ -19,8 +19,25 @@ class MockD1Database {
     kdf_salt: string;
     kdf_algorithm: string;
     passkey_credential_id: string | null;
+    ecdh_public_key?: string | null;
     created_at: number;
     updated_at: number;
+  }>();
+
+  public sharedItems = new Map<string, {
+    id: string;
+    owner_user_id: string;
+    recipient_user_id: string;
+    source_item_id: string;
+    encrypted_item: string;
+    item_iv: string;
+    encrypted_item_key: string;
+    key_iv: string;
+    permissions: 'read' | 'write';
+    version: number;
+    created_at: number;
+    updated_at: number;
+    revoked_at: number | null;
   }>();
 
   public vaults = new Map<string, {
@@ -94,6 +111,7 @@ class MockD1Database {
                     kdf_salt: u.kdf_salt,
                     kdf_algorithm: u.kdf_algorithm || 'pbkdf2',
                     passkey_credential_id: u.passkey_credential_id,
+                    ecdh_public_key: u.ecdh_public_key || null,
                   } as unknown as T;
                 }
               }
@@ -104,7 +122,46 @@ class MockD1Database {
             if (normalizedQuery.includes('from users where id =')) {
               const userId = String(params[0]);
               const u = db.users.get(userId);
-              return (u ? { id: u.id, username: u.username, passkey_credential_id: u.passkey_credential_id } : null) as unknown as T;
+              return (
+                u
+                  ? {
+                      id: u.id,
+                      username: u.username,
+                      passkey_credential_id: u.passkey_credential_id,
+                      ecdh_public_key: u.ecdh_public_key || null,
+                    }
+                  : null
+              ) as unknown as T;
+            }
+
+            // SELECT id, version, revoked_at FROM shared_items WHERE owner_user_id = ? AND recipient_user_id = ? AND source_item_id = ?
+            if (
+              normalizedQuery.includes('from shared_items') &&
+              normalizedQuery.includes('where owner_user_id = ? and recipient_user_id = ? and source_item_id = ?')
+            ) {
+              const [ownerId, recipientId, sourceItemId] = params as [string, string, string];
+              for (const s of db.sharedItems.values()) {
+                if (
+                  s.owner_user_id === ownerId &&
+                  s.recipient_user_id === recipientId &&
+                  s.source_item_id === sourceItemId
+                ) {
+                  return { ...s } as unknown as T;
+                }
+              }
+              return null;
+            }
+
+            // SELECT ... FROM shared_items WHERE id = ? AND revoked_at IS NULL
+            if (
+              normalizedQuery.includes('from shared_items where id = ? and revoked_at is null')
+            ) {
+              const sharedId = String(params[0]);
+              const s = db.sharedItems.get(sharedId);
+              if (s && s.revoked_at === null) {
+                return { ...s } as unknown as T;
+              }
+              return null;
             }
 
             // SELECT id, user_id, is_revoked, expires_at FROM sessions WHERE (token_hash = ? OR prev_token_hash = ?)
@@ -275,6 +332,56 @@ class MockD1Database {
               const userId = String(params[0]);
               const results = db.auditLogs
                 .filter((l) => l.user_id === userId)
+                .sort((a, b) => b.created_at - a.created_at);
+
+              return {
+                results: results as unknown as T[],
+                success: true,
+                meta: {} as unknown as D1Meta,
+              };
+            }
+
+            // SELECT ... FROM shared_items s JOIN users u ... WHERE s.recipient_user_id = ? AND s.revoked_at IS NULL
+            if (
+              normalizedQuery.includes('from shared_items s') &&
+              normalizedQuery.includes('where s.recipient_user_id = ? and s.revoked_at is null')
+            ) {
+              const recipientId = String(params[0]);
+              const results = Array.from(db.sharedItems.values())
+                .filter((s) => s.recipient_user_id === recipientId && s.revoked_at === null)
+                .map((s) => {
+                  const owner = db.users.get(s.owner_user_id);
+                  return {
+                    ...s,
+                    owner_username: owner?.username || s.owner_user_id,
+                    owner_ecdh_public_key: owner?.ecdh_public_key || undefined,
+                  };
+                })
+                .sort((a, b) => b.created_at - a.created_at);
+
+              return {
+                results: results as unknown as T[],
+                success: true,
+                meta: {} as unknown as D1Meta,
+              };
+            }
+
+            // SELECT ... FROM shared_items s JOIN users u ... WHERE s.owner_user_id = ? AND s.revoked_at IS NULL
+            if (
+              normalizedQuery.includes('from shared_items s') &&
+              normalizedQuery.includes('where s.owner_user_id = ? and s.revoked_at is null')
+            ) {
+              const ownerId = String(params[0]);
+              const results = Array.from(db.sharedItems.values())
+                .filter((s) => s.owner_user_id === ownerId && s.revoked_at === null)
+                .map((s) => {
+                  const recipient = db.users.get(s.recipient_user_id);
+                  return {
+                    ...s,
+                    recipient_username: recipient?.username || s.recipient_user_id,
+                    recipient_ecdh_public_key: recipient?.ecdh_public_key || undefined,
+                  };
+                })
                 .sort((a, b) => b.created_at - a.created_at);
 
               return {
@@ -651,6 +758,96 @@ class MockD1Database {
             const [pkId, uId] = s.params as [string, string];
             const u = db.users.get(uId);
             if (u) u.passkey_credential_id = pkId;
+          } else if (q.includes('update users set ecdh_public_key =')) {
+            const [ecdhPubKey, uId] = s.params as [string, string];
+            const u = db.users.get(uId);
+            if (u) u.ecdh_public_key = ecdhPubKey;
+          } else if (q.includes('insert into shared_items')) {
+            const [
+              id,
+              owner_user_id,
+              recipient_user_id,
+              source_item_id,
+              encrypted_item,
+              item_iv,
+              encrypted_item_key,
+              key_iv,
+              permissions,
+            ] = s.params as [
+              string,
+              string,
+              string,
+              string,
+              string,
+              string,
+              string,
+              string,
+              'read' | 'write'
+            ];
+            const nowSec = Math.floor(Date.now() / 1000);
+            db.sharedItems.set(id, {
+              id,
+              owner_user_id,
+              recipient_user_id,
+              source_item_id,
+              encrypted_item,
+              item_iv,
+              encrypted_item_key,
+              key_iv,
+              permissions,
+              version: 1,
+              created_at: nowSec,
+              updated_at: nowSec,
+              revoked_at: null,
+            });
+          } else if (q.includes('update shared_items') && q.includes('revoked_at = null')) {
+            const [
+              encrypted_item,
+              item_iv,
+              encrypted_item_key,
+              key_iv,
+              permissions,
+              version,
+              id,
+            ] = s.params as [string, string, string, string, 'read' | 'write', number, string];
+            const existing = db.sharedItems.get(id);
+            if (existing) {
+              existing.encrypted_item = encrypted_item;
+              existing.item_iv = item_iv;
+              existing.encrypted_item_key = encrypted_item_key;
+              existing.key_iv = key_iv;
+              existing.permissions = permissions;
+              existing.version = version;
+              existing.revoked_at = null;
+              existing.updated_at = Math.floor(Date.now() / 1000);
+            }
+          } else if (q.includes('update shared_items') && q.includes('set revoked_at = unixepoch()')) {
+            const [id] = s.params as [string];
+            const existing = db.sharedItems.get(id);
+            if (existing) {
+              existing.revoked_at = Math.floor(Date.now() / 1000);
+              existing.updated_at = Math.floor(Date.now() / 1000);
+            }
+          } else if (q.includes('update shared_items')) {
+            const [
+              encrypted_item,
+              item_iv,
+              encrypted_item_key,
+              key_iv,
+              permissions,
+              version,
+              id,
+            ] = s.params as [string, string, string, string, 'read' | 'write', number, string];
+            const existing = db.sharedItems.get(id);
+            if (existing) {
+              existing.encrypted_item = encrypted_item;
+              existing.item_iv = item_iv;
+              existing.encrypted_item_key = encrypted_item_key;
+              existing.key_iv = key_iv;
+              existing.permissions = permissions;
+              existing.version = version;
+              existing.updated_at = Math.floor(Date.now() / 1000);
+            }
           } else if (q.includes('insert into audit_logs')) {
             const eventMatch = s.query.match(/values\s*\(\s*\?,\s*'([^']+)'/i);
             const event_type = (eventMatch ? eventMatch[1] : (s.params[1] as string)).toUpperCase();
@@ -2165,5 +2362,271 @@ describe('parseDeviceName (User-Agent Parser)', () => {
     expect(parseDeviceName('Mozilla/5.0 Chrome/120.0.0.0')).toBe('Dispositivo · Chrome');
   });
 });
+
+describe('Milestone v2.5: ECDH P-384 Secure Item Sharing API (ADR-014)', () => {
+  let mockDb: MockD1Database;
+  let env: Env;
+
+  beforeEach(() => {
+    mockDb = new MockD1Database();
+    env = {
+      DB: mockDb.createD1Wrapper(),
+    };
+  });
+
+  async function registerTestUser(username: string) {
+    const req = new Request('https://revolt.pass/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username,
+        kdf_salt: 'c2FsdF8xMjM0NTY3OA==',
+        kdf_algorithm: 'argon2id',
+        encrypted_blob: 'YmxvYl9pbml0aWFs',
+        iv: 'aXZfMTJieXRlcw==',
+      }),
+    });
+    const res = await handleApiRequest(req, env);
+    const json = (await res.json()) as ApiResponse<{
+      user_id: string;
+      session_token: string;
+    }>;
+    return json.data!;
+  }
+
+  it('requires valid session token for GET /api/users/:username/public-key and POST /api/users/me/ecdh-key', async () => {
+    const ignacio = await registerTestUser('ignacio');
+
+    // Unauthenticated public key lookup must return 401
+    const unauthGet = await handleApiRequest(
+      new Request('https://revolt.pass/api/users/ignacio/public-key', { method: 'GET' }),
+      env
+    );
+    expect(unauthGet.status).toBe(401);
+
+    // Authenticated register of ECDH public key
+    const regKeyRes = await handleApiRequest(
+      new Request('https://revolt.pass/api/users/me/ecdh-key', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-User-Id': ignacio.user_id,
+          'X-Session-Token': ignacio.session_token,
+        },
+        body: JSON.stringify({ ecdh_public_key: 'MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAE_TEST_PUB_KEY' }),
+      }),
+      env
+    );
+    expect(regKeyRes.status).toBe(200);
+
+    // Authenticated lookup of ECDH public key succeeds
+    const authGet = await handleApiRequest(
+      new Request('https://revolt.pass/api/users/ignacio/public-key', {
+        method: 'GET',
+        headers: {
+          'X-User-Id': ignacio.user_id,
+          'X-Session-Token': ignacio.session_token,
+        },
+      }),
+      env
+    );
+    expect(authGet.status).toBe(200);
+    const getJson = (await authGet.json()) as ApiResponse<{ ecdh_public_key: string }>;
+    expect(getJson.data?.ecdh_public_key).toBe('MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAE_TEST_PUB_KEY');
+  });
+
+  it('completes end-to-end sharing, listing, updating, and revocation with audit logging and strict authorization', async () => {
+    const ignacio = await registerTestUser('ignacio');
+    const bruno = await registerTestUser('bruno');
+    const mallory = await registerTestUser('mallory');
+
+    // Register ECDH keys for Ignacio and Bruno
+    for (const [u, pub] of [
+      [ignacio, 'PUBKEY_IGNACIO_B64'],
+      [bruno, 'PUBKEY_BRUNO_B64'],
+    ] as const) {
+      await handleApiRequest(
+        new Request('https://revolt.pass/api/users/me/ecdh-key', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-User-Id': u.user_id,
+            'X-Session-Token': u.session_token,
+          },
+          body: JSON.stringify({ ecdh_public_key: pub }),
+        }),
+        env
+      );
+    }
+
+    // Cannot share with oneself
+    const selfShareRes = await handleApiRequest(
+      new Request('https://revolt.pass/api/shared-items', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-User-Id': ignacio.user_id,
+          'X-Session-Token': ignacio.session_token,
+        },
+        body: JSON.stringify({
+          recipient_username: 'ignacio',
+          source_item_id: 'vlt_item_1',
+          encrypted_item: 'ENC_ITEM',
+          item_iv: 'IV_12_BYTES_',
+          encrypted_item_key: 'ENC_KEY',
+          key_iv: 'KEY_IV_12_B_',
+          permissions: 'read',
+        }),
+      }),
+      env
+    );
+    expect(selfShareRes.status).toBe(400);
+
+    // Ignacio shares item with Bruno
+    const shareRes = await handleApiRequest(
+      new Request('https://revolt.pass/api/shared-items', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-User-Id': ignacio.user_id,
+          'X-Session-Token': ignacio.session_token,
+        },
+        body: JSON.stringify({
+          recipient_username: 'bruno',
+          source_item_id: 'vlt_item_1',
+          encrypted_item: 'ENC_ITEM_V1',
+          item_iv: 'IV_12_BYTES_',
+          encrypted_item_key: 'ENC_KEY_V1',
+          key_iv: 'KEY_IV_12_B_',
+          permissions: 'read',
+        }),
+      }),
+      env
+    );
+    expect(shareRes.status).toBe(201);
+    const shareJson = (await shareRes.json()) as ApiResponse<{ shared_item_id: string }>;
+    const sharedItemId = shareJson.data!.shared_item_id;
+    expect(sharedItemId).toMatch(/^shi_/);
+
+    // Duplicate active share returns 409 Conflict
+    const dupShareRes = await handleApiRequest(
+      new Request('https://revolt.pass/api/shared-items', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-User-Id': ignacio.user_id,
+          'X-Session-Token': ignacio.session_token,
+        },
+        body: JSON.stringify({
+          recipient_username: 'bruno',
+          source_item_id: 'vlt_item_1',
+          encrypted_item: 'ENC_ITEM_V1',
+          item_iv: 'IV_12_BYTES_',
+          encrypted_item_key: 'ENC_KEY_V1',
+          key_iv: 'KEY_IV_12_B_',
+          permissions: 'read',
+        }),
+      }),
+      env
+    );
+    expect(dupShareRes.status).toBe(409);
+
+    // Bruno lists received shared items
+    const recRes = await handleApiRequest(
+      new Request('https://revolt.pass/api/shared-items', {
+        method: 'GET',
+        headers: {
+          'X-User-Id': bruno.user_id,
+          'X-Session-Token': bruno.session_token,
+        },
+      }),
+      env
+    );
+    expect(recRes.status).toBe(200);
+    const recJson = (await recRes.json()) as ApiResponse<{
+      received: Array<{ id: string; owner_username: string; encrypted_item: string }>;
+    }>;
+    expect(recJson.data?.received).toHaveLength(1);
+    expect(recJson.data?.received[0].owner_username).toBe('ignacio');
+
+    // Ignacio lists sent shared items
+    const sentRes = await handleApiRequest(
+      new Request('https://revolt.pass/api/shared-items/sent', {
+        method: 'GET',
+        headers: {
+          'X-User-Id': ignacio.user_id,
+          'X-Session-Token': ignacio.session_token,
+        },
+      }),
+      env
+    );
+    expect(sentRes.status).toBe(200);
+    const sentJson = (await sentRes.json()) as ApiResponse<{
+      sent: Array<{ id: string; recipient_username: string }>;
+    }>;
+    expect(sentJson.data?.sent).toHaveLength(1);
+    expect(sentJson.data?.sent[0].recipient_username).toBe('bruno');
+
+    // Non-owner (Mallory or Bruno without ?action=reject) cannot revoke via DELETE /api/shared-items/:id
+    const malloryDelete = await handleApiRequest(
+      new Request(`https://revolt.pass/api/shared-items/${sharedItemId}`, {
+        method: 'DELETE',
+        headers: {
+          'X-User-Id': mallory.user_id,
+          'X-Session-Token': mallory.session_token,
+        },
+      }),
+      env
+    );
+    expect(malloryDelete.status).toBe(403);
+
+    const brunoRevokeAttempt = await handleApiRequest(
+      new Request(`https://revolt.pass/api/shared-items/${sharedItemId}`, {
+        method: 'DELETE',
+        headers: {
+          'X-User-Id': bruno.user_id,
+          'X-Session-Token': bruno.session_token,
+        },
+      }),
+      env
+    );
+    expect(brunoRevokeAttempt.status).toBe(403);
+
+    // Owner (Ignacio) revokes shared item
+    const ownerRevoke = await handleApiRequest(
+      new Request(`https://revolt.pass/api/shared-items/${sharedItemId}`, {
+        method: 'DELETE',
+        headers: {
+          'X-User-Id': ignacio.user_id,
+          'X-Session-Token': ignacio.session_token,
+        },
+      }),
+      env
+    );
+    expect(ownerRevoke.status).toBe(200);
+
+    // After revocation, item disappears from Bruno's GET /api/shared-items
+    const recAfterRevoke = await handleApiRequest(
+      new Request('https://revolt.pass/api/shared-items', {
+        method: 'GET',
+        headers: {
+          'X-User-Id': bruno.user_id,
+          'X-Session-Token': bruno.session_token,
+        },
+      }),
+      env
+    );
+    const recAfterJson = (await recAfterRevoke.json()) as ApiResponse<{
+      received: Array<{ id: string }>;
+    }>;
+    expect(recAfterJson.data?.received).toHaveLength(0);
+
+    // Audit logs recorded SHARED_ITEM_CREATED and SHARED_ITEM_REVOKED
+    const auditEvents = mockDb.auditLogs.map((l) => l.event_type);
+    expect(auditEvents).toContain('SHARED_ITEM_CREATED');
+    expect(auditEvents).toContain('SHARED_ITEM_REVOKED');
+  });
+});
+
 
 

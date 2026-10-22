@@ -8,8 +8,6 @@ import {
   parseBitwardenExport,
   parseOnePasswordExport,
   parseProtonPassExport,
-  parseEnteAuthExport,
-  parseLastPassExport,
   parseOtpAuthList,
   detectAndParseImport,
   analyzeReconciliation,

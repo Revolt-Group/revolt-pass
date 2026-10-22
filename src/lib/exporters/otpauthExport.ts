@@ -1,12 +1,21 @@
 import type { VaultItem } from '../../types/vault';
 
 /**
+ * Extracts the effective Base32 TOTP secret from a VaultItem (either top-level secret or login_data.totp_seed).
+ */
+export function getEffectiveTotpSecret(item: VaultItem): string {
+  return (item.secret || item.login_data?.totp_seed || '').replace(/\s+/g, '');
+}
+
+/**
  * Builds an otpauth:// URI for a single vault item.
  */
 export function itemToOtpAuthUri(item: VaultItem): string {
-  const label = `${encodeURIComponent(item.issuer)}:${encodeURIComponent(item.account)}`;
+  const secret = getEffectiveTotpSecret(item);
+  const accountLabel = item.account || item.login_data?.username || '';
+  const label = `${encodeURIComponent(item.issuer)}:${encodeURIComponent(accountLabel)}`;
   const params = new URLSearchParams({
-    secret: item.secret.replace(/\s+/g, ''),
+    secret,
     issuer: item.issuer,
     algorithm: item.algorithm || 'SHA1',
     digits: String(item.digits || 6),
@@ -17,15 +26,19 @@ export function itemToOtpAuthUri(item: VaultItem): string {
 }
 
 /**
- * Exports vault items as a newline-separated list of otpauth:// URIs.
+ * Exports active TOTP-capable vault items as a newline-separated list of otpauth:// URIs.
  */
 export function exportVaultToOtpAuthList(items: VaultItem[]): string {
+  const validItems = items.filter(
+    (item) => !item.deleted_at && getEffectiveTotpSecret(item).length > 0
+  );
+
   const lines = [
     '# Revolt Pass - Exportación Abierta de Tokens 2FA (otpauth://)',
     `# Fecha: ${new Date().toISOString()}`,
-    `# Total de cuentas: ${items.length}`,
+    `# Total de cuentas: ${validItems.length}`,
     '',
-    ...items.map(itemToOtpAuthUri),
+    ...validItems.map(itemToOtpAuthUri),
   ];
 
   return lines.join('\n');

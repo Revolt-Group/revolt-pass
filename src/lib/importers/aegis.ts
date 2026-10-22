@@ -14,6 +14,19 @@ interface AegisEntry {
   };
 }
 
+interface AegisPayload {
+  header?: {
+    slots?: unknown[] | null;
+    params?: unknown;
+  };
+  db?:
+    | string
+    | {
+        entries?: AegisEntry[];
+      };
+  entries?: AegisEntry[];
+}
+
 /**
  * Parses unencrypted Aegis Authenticator JSON export.
  */
@@ -21,9 +34,9 @@ export function parseAegisExport(jsonContent: string): ImportResult {
   const warnings: string[] = [];
   const accounts: ImportedAccount[] = [];
 
-  let parsed: any;
+  let parsed: AegisPayload;
   try {
-    parsed = JSON.parse(jsonContent);
+    parsed = JSON.parse(jsonContent) as AegisPayload;
   } catch {
     return {
       platform: 'aegis',
@@ -45,7 +58,8 @@ export function parseAegisExport(jsonContent: string): ImportResult {
     };
   }
 
-  const entries: AegisEntry[] = parsed?.db?.entries || parsed?.entries || [];
+  const dbObj = typeof parsed?.db === 'object' && parsed.db !== null ? parsed.db : undefined;
+  const entries: AegisEntry[] = dbObj?.entries || parsed?.entries || [];
 
   if (!Array.isArray(entries) || entries.length === 0) {
     return {

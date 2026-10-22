@@ -12,7 +12,8 @@ Solo la versión menor activa más reciente recibe parches de seguridad y triaje
 
 | Versión | Compatible         | Estado |
 | :------ | :----------------- | :----- |
-| `2.0.x` | :white_check_mark: | Soportada y Mantenida Activamente (Suite Polimórfica, Cifrado de Sobre, Snapshots D1, Emergency Kit) |
+| `2.5.x` | :white_check_mark: | Soportada y Mantenida Activamente (Compartición Segura ECDH P-384, Extensión MV3, Bóveda Señuelo bajo Coacción) |
+| `2.0.x` | :white_check_mark: | Mantenida (Suite Polimórfica, Cifrado de Sobre, Snapshots D1, Emergency Kit) |
 | `1.5.x` | :white_check_mark: | Mantenida (Argon2id + Web Push) |
 | `< 1.5` | :x:                | Fin de Ciclo de Vida (Actualización recomendada) |
 

@@ -4,7 +4,7 @@
 | Metadato | Detalle |
 | :--- | :--- |
 | **Identificador de Documento** | `RP-PRD-001` |
-| **Versión** | `1.5.0-PROD (v2.5 Scope Ready)` |
+| **Versión** | `2.5.0-PROD` |
 | **Estado** | Aprobado / Especificación Canónica |
 | **Organización** | Revolt Group |
 | **Dominio Productivo** | `https://<tu-dominio-o-subdominio>.workers.dev` |

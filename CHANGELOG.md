@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.5.0] - 2026-10-21
+
+### Added
+- **Cross-Account Zero-Knowledge Secret Sharing (ECDH P-384 + ECIES — Milestone v2.5 / ADR-014):**
+  - Pure Web Crypto API asymmetric sharing module (`src/lib/crypto/sharing.ts`): `ECDH P-384` keypair generation (`generateUserECDHKeyPair`), `SHA-256` public key fingerprints (`computeECDHPublicKeyFingerprint`), `HKDF-SHA256` wrapping key derivation (`deriveWrappingKey` with `"revolt-pass-shared-item-v1"` context), and `AES-256-GCM` authenticated key/payload encapsulation (`encryptSharedItem` / `decryptSharedItem`).
+  - Cloudflare D1 schema evolution (`schema.sql`): `ecdh_public_key` column on `users` and `shared_items` table with `uq_shared_owner_recipient_item` unique constraint and composite indexes.
+  - 6 authenticated & audited REST endpoints in `src/worker/api.ts`: `POST /api/users/me/ecdh-key`, `GET /api/users/:username/public-key` (rate-limited), `POST /api/shared-items`, `GET /api/shared-items`, `GET /api/shared-items/sent`, `PUT /api/shared-items/:id`, and `DELETE /api/shared-items/:id` (strict owner revocation and `?action=reject` recipient rejection).
+  - Client synchronization orchestrator (`src/lib/sync/sharingClient.ts`) keeping decrypted received items strictly in volatile RAM (never persisted in plaintext in IndexedDB).
+  - Full UI integration: `ShareItemModal.tsx` with visual `SHA-256` fingerprint verification (`VEC-NEW-01` mitigation) and `read` / `write` permissions, `"Shared Items"` tab in `SecurityModal.tsx` with revocation/rejection controls and secret rotation advisory banner, and `@username` badges in `TotpCard.tsx` and `PolymorphicItemCard.tsx`.
+- **Browser Extension Manifest V3 (Milestone v2.1 / ADR-018):**
+  - Strict registrable domain (`eTLD+1`) matcher (`src/lib/extension/domainMatcher.ts`) supporting multi-part ccSLDs (`.gob.ar`, `.co.uk`, etc.), blocking insecure `HTTP` origins, and rejecting phishing lookalikes or subdomain-prefix attacks.
+  - Ephemeral MV3 session manager (`src/lib/extension/mv3SessionManager.ts`) enforcing a deterministic **2-minute** inactivity auto-lock via `chrome.alarms`, cross-origin iframe rejection (`CROSS_ORIGIN_MISMATCH`), and explicit non-silent reauthentication (`LOCKED_REAUTH_REQUIRED`) when the browser suspends the Service Worker while unlocked.
+  - DOM autofill & 60s post-submit 2FA continuation engine (`src/lib/extension/autofillEngine.ts`) alongside Chrome/Edge/Brave/Firefox MV3 extension artifacts in `extension/` (`manifest.json`, `background.ts`, `contentScript.ts`, `popup.html`, `popup.ts`).
+- **Duress Password & Plausible Deniability Decoy Vault (Milestone v2.4 / ADR-019):**
+  - Constant-size `AES-256-GCM` envelope engine (`src/lib/security/duressVault.ts`) padding every payload to an exact `16,400-byte` ciphertext (`16 KiB` CSPRNG-padded plaintext + `16-byte` GCM tag).
+  - Automatic initialization of an indistinguishable default *Chaff* envelope (>7.95 bits/byte Shannon entropy) across all installations, making it mathematically impossible to detect whether a duress vault is configured.
+  - Seamless decoy unlock path in `src/App.tsx` with real-vault write protection (`isDuressSessionRef`), silent background coercion alert (`triggerSilentDuressAuditAlert` with `keepalive: true`), and optional configuration card in `SecurityModal.tsx`.
+- **One-Click Vault Password Breach Audit (`SecurityModal.tsx`):**
+  - Batch k-Anonymity HaveIBeenPwned audit button in the Hygiene tab checking all saved login passwords by grouping 5-character SHA-1 prefixes locally.
+
+### Fixed
+- **Polymorphic Secrets Engine Stabilization (v2.0.1 Audit):**
+  - Full 6-type polymorphic schema validation in `src/lib/security/backup.ts` (`validateItemsSchema`), resolving encrypted backup import rejections for cards, notes, SSH keys, identities, and password-only logins.
+  - Full preservation of polymorphic payloads (`login_data`, `card_data`, `note_data`, `server_key_data`, `identity_data`, `folder_id`, `encrypted_key`) and type-scoped deduplication keys in `src/lib/importers/reconcile.ts` and `src/lib/sync/syncEngine.ts`.
+  - `login_data.totp_seed` support across all exporters (`otpauthExport.ts`, `aegisExport.ts`, `bitwardenExport.ts`, `protobufEncoder.ts`) and full `login_data` mapping across universal importers (`bitwarden.ts`, `onePassword.ts`, `protonPass.ts`, `lastPass.ts`).
+  - Password entropy and reuse diagnostics (`weak_password` / `reused_password`) in `src/lib/security/vaultHygiene.ts`.
+  - Polymorphic quick-actions in `CommandPalette.tsx` and dynamic `window.location.origin` resolution in `EmergencyKitModal.tsx`.
+  - Expanded automated test suite to **203/203 passing tests across 28 test files**.
+
+---
+
 ## [2.0.1] - 2026-09-08
 
 ### Added

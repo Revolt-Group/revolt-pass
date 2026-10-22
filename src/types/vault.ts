@@ -100,12 +100,81 @@ export interface VaultItem {
   // Per-item symmetric key wrapping (Milestone v2.0 & foundation for v2.5 ECDH sharing)
   encrypted_key?: string; // Base64 wrapped 256-bit AES-GCM item key with IV: "${ivBase64}:${ciphertextBase64}"
 
+  // In-memory metadata for items received/shared via ECDH P-384 (Milestone v2.5)
+  shared_meta?: SharedItemMetadata;
+
   notes?: string;
   pinned?: boolean;
   tags?: string[];
   icon_url?: string; // External URL or data URL (base64) for custom logo
   created_at: number;
   updated_at: number;
+}
+
+/**
+ * Access permission for a shared vault item (Milestone v2.5 / ADR-014).
+ */
+export type SharedItemPermission = 'read' | 'write';
+
+/**
+ * In-memory metadata attached to shared items in the UI.
+ */
+export interface SharedItemMetadata {
+  shared_item_id: string;
+  owner_username: string;
+  recipient_username?: string;
+  permissions: SharedItemPermission;
+  is_received: boolean;
+  version: number;
+}
+
+/**
+ * Shared item record as stored in Cloudflare D1 (Zero-Knowledge).
+ */
+export interface SharedItemRecord {
+  id: string; // 'shi_' + UUID v4
+  owner_username: string;
+  owner_ecdh_public_key?: string;
+  recipient_username?: string;
+  recipient_ecdh_public_key?: string;
+  source_item_id?: string;
+  encrypted_item: string; // Base64 ciphertext + auth tag (AES-GCM)
+  item_iv: string; // Base64 IV of 12 bytes
+  encrypted_item_key: string; // Base64 of wrapped item_key
+  key_iv: string; // Base64 IV of key wrapping (12 bytes)
+  permissions: SharedItemPermission;
+  version: number;
+  created_at: number;
+  updated_at?: number;
+  revoked_at?: number | null;
+}
+
+/**
+ * Encrypted package ready for POST /api/shared-items.
+ */
+export interface SharedItemPackage {
+  source_item_id: string;
+  encrypted_item: string;
+  item_iv: string;
+  encrypted_item_key: string;
+  key_iv: string;
+}
+
+/**
+ * User ECDH P-384 key pair. The private key never leaves the client in plaintext.
+ */
+export interface UserECDHKeyPair {
+  publicKey: CryptoKey;
+  privateKey: CryptoKey;
+}
+
+/**
+ * Wrapped ECDH P-384 private key for encrypted persistence under masterKey.
+ */
+export interface WrappedECDHPrivateKey {
+  encrypted_private_key: string; // Base64 PKCS#8 encrypted with AES-GCM under masterKey
+  private_key_iv: string; // Base64 12-byte IV
+  public_key_spki?: string; // Base64 SPKI public key
 }
 
 export interface VaultSnapshotInfo {
@@ -126,6 +195,8 @@ export interface DecryptedVault {
   version: number;
   items: VaultItem[];
   exported_at?: number;
+  ecdh_public_key?: string;
+  wrapped_ecdh_private_key?: WrappedECDHPrivateKey;
 }
 
 export interface EncryptedVaultPayload {
@@ -154,6 +225,8 @@ export interface LocalUserConfig {
   passkey_name?: string;
   webauthn_credential_id?: string;
   wrapped_master_key?: string;
+  ecdh_public_key?: string;
+  wrapped_ecdh_private_key?: WrappedECDHPrivateKey;
   auto_lock_minutes: number;
   clipboard_clear_seconds: number;
 }

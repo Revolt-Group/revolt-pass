@@ -12,7 +12,8 @@ Only the latest active minor release receives security patches and proactive vul
 
 | Version | Supported          | Status |
 | :------ | :----------------- | :----- |
-| `2.0.x` | :white_check_mark: | Currently Supported & Maintained (Polymorphic Suite, Envelope Wrapping, D1 Snapshots, Emergency Kit) |
+| `2.5.x` | :white_check_mark: | Currently Supported & Maintained (ECDH P-384 Secure Sharing, MV3 Browser Extension, Duress Decoy Vault) |
+| `2.0.x` | :white_check_mark: | Maintained (Polymorphic Suite, Envelope Wrapping, D1 Snapshots, Emergency Kit) |
 | `1.5.x` | :white_check_mark: | Maintained (Argon2id + Web Push) |
 | `< 1.5` | :x:                | End of Life (Upgrade Recommended) |
 

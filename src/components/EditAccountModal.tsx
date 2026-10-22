@@ -30,6 +30,7 @@ import {
   MapPin,
   Server,
   Lock,
+  Share2,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { toast } from 'sonner';
@@ -56,6 +57,7 @@ interface EditAccountModalProps {
   onSave: (updatedItem: VaultItem) => Promise<void>;
   initialType?: VaultItemType;
   onOpenQrScanner?: () => void;
+  onShare?: (item: VaultItem) => void;
 }
 
 function generateQuickPassword(length = 20): string {
@@ -81,6 +83,7 @@ export function EditAccountModal({
   onSave,
   initialType = 'login',
   onOpenQrScanner,
+  onShare,
 }: EditAccountModalProps) {
   const { t } = useTranslation();
   const isEditing = Boolean(item);
@@ -1338,22 +1341,39 @@ export function EditAccountModal({
                   )}
 
                   {/* BOTTOM ACTION BUTTONS */}
-                  <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-white/[0.08]">
-                    <button
-                      type="button"
-                      onClick={onClose}
-                      className="px-3.5 py-1.5 text-xs font-medium text-zinc-400 hover:text-white rounded-lg hover:bg-white/[0.06] transition-colors"
-                    >
-                      {t('common.cancel')}
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={isSaving}
-                      className="px-4 py-1.5 bg-white text-black font-semibold hover:bg-zinc-200 active:scale-[0.99] rounded-lg text-xs shadow-sm flex items-center gap-1.5 transition-all disabled:opacity-50"
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5 text-black" />
-                      <span>{isSaving ? t('common.loading') : (isEditing ? t('itemModal.saveChangesButton') : 'Crear Secreto')}</span>
-                    </button>
+                  <div className="flex items-center justify-between gap-2.5 pt-3 border-t border-white/[0.08]">
+                    <div>
+                      {isEditing && item && onShare && !item.shared_meta?.is_received && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onShare(item);
+                          }}
+                          className="px-3 py-1.5 text-xs font-medium text-indigo-300 bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/30 rounded-lg flex items-center gap-1.5 transition-colors"
+                        >
+                          <Share2 className="w-3.5 h-3.5 text-indigo-400" />
+                          <span>Compartir con...</span>
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={onClose}
+                        className="px-3.5 py-1.5 text-xs font-medium text-zinc-400 hover:text-white rounded-lg hover:bg-white/[0.06] transition-colors"
+                      >
+                        {t('common.cancel')}
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={isSaving}
+                        className="px-4 py-1.5 bg-white text-black font-semibold hover:bg-zinc-200 active:scale-[0.99] rounded-lg text-xs shadow-sm flex items-center gap-1.5 transition-all disabled:opacity-50"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5 text-black" />
+                        <span>{isSaving ? t('common.loading') : (isEditing ? t('itemModal.saveChangesButton') : 'Crear Secreto')}</span>
+                      </button>
+                    </div>
                   </div>
                 </form>
               </motion.div>

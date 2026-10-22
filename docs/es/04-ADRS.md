@@ -4,7 +4,7 @@
 | Metadato | Detalle |
 | :--- | :--- |
 | **Identificador de Documento** | `RP-ADR-004` |
-| **Versión** | `2.0.0-PROD (v2.5 Architecture Ready)` |
+| **Versión** | `2.5.0-PROD` |
 | **Estado** | Aprobado / Registro Vivo de Decisiones de Arquitectura |
 | **Estándar de Formato** | Nygard / MADR (Markdown Architectural Decision Records) |
 | **Licencia** | GNU AGPLv3 + Política de Marca Registrada (Revolt Group) |
@@ -30,6 +30,8 @@
 - [ADR-015: Adopción de Argon2id KDF (WASM) y Alertas Proactivas Web Push / BYOK Email](#adr-015-adopción-de-argon2id-kdf-wasm-y-alertas-proactivas-web-push--byok-email)
 - [ADR-016: Suite de Secretos Polimórficos y Cifrado de Sobre por Elemento (`item_key`)](#adr-016-suite-de-secretos-polimórficos-y-cifrado-de-sobre-por-elemento-item_key)
 - [ADR-017: Snapshots Históricos Rotativos en Cloudflare D1 con Rollback Optimista y Emergency Kit Físico](#adr-017-snapshots-históricos-rotativos-en-cloudflare-d1-con-rollback-optimista-y-emergency-kit-físico)
+- [ADR-018: Extensión de Navegador Manifest V3 con Aislamiento de Origen Cruzado (eTLD+1), Auto-Lock Efímero (2 min) y Recuperación ante Terminación del Service Worker](#adr-018-extensión-de-navegador-manifest-v3-con-aislamiento-de-origen-cruzado-etld1-auto-lock-efímero-2-min-y-recuperación-ante-terminación-del-service-worker)
+- [ADR-019: Contraseña bajo Coacción & Bóveda Señuelo con Negación Plausible e Indistinguibilidad Criptográfica de Tamaño Constante (16 KiB Chaff)](#adr-019-contraseña-bajo-coacción--bóveda-señuelo-con-negación-plausible-e-indistinguibilidad-criptográfica-de-tamaño-constante-16-kib-chaff)
 
 ---
 
@@ -459,3 +461,34 @@ Por otra parte, la solución debía ajustarse rígidamente a dos restricciones d
 1. Crear la tabla `vault_snapshots` en Cloudflare D1 y desplegar los endpoints `GET /api/vault/snapshots` y `POST /api/vault/restore/:vault_version` con control de concurrencia optimista (`version = current.version + 1`).
 2. Limitar el historial a una ventana rodante estricta de **5 versiones por usuario** para respetar holgadamente los límites de cuota de Cloudflare D1 Free Tier.
 3. Proveer el **Emergency Kit Físico 100% Offline** en cliente con vector SVG QR y principio de aislamiento manuscrito de la contraseña maestra.
+
+---
+
+## ADR-018: Extensión de Navegador Manifest V3 con Aislamiento de Origen Cruzado (eTLD+1), Auto-Lock Efímero (2 min) y Recuperación ante Terminación del Service Worker
+
+### Estado
+**Aceptado (Accepted)**
+
+### Contexto y Declaración del Problema
+En Manifest V3 (MV3), los navegadores suspenden y terminan el Service Worker en segundo plano tras ~5 minutos de inactividad, destruyendo cualquier variable en memoria RAM. Además, los gestores de contraseñas en navegador enfrentan vectores críticos de extracción de credenciales mediante iframes de origen cruzado (*cross-origin iframes*), dominios de phishing homógrafos o subdominios engañosos (`github.com.attacker.org`).
+
+### Decisión
+1. **Aislamiento Estricto por Dominio Registrable (`eTLD+1`):** El módulo `src/lib/extension/domainMatcher.ts` valida que el origen sea seguro (`https:` o `localhost` explícito), extrae el `eTLD+1` contemplando ccSLDs compuestos (`.gob.ar`, `.co.uk`, etc.), y bloquea toda solicitud proveniente de iframes cuyo `sender.url` no coincida exactamente con el `origin` de la pestaña principal (`all_frames: false`).
+2. **Auto-Lock Determinístico a los 2 Minutos (`chrome.alarms`):** `Mv3SessionManager` programa una alarma `revolt_pass_mv3_autolock` con `delayInMinutes: 2`, garantizando la purga controlada de la `MasterKey` antes de la ventana de suspensión del navegador.
+3. **Recuperación No Silenciosa ante Terminación del SW:** Al desbloquear la sesión en RAM, se registra un marcador booleano no sensible en `chrome.storage.session`. Si el navegador termina el Service Worker mientras la bóveda estaba abierta, la siguiente petición detecta `masterKey === null` junto con el marcador activo y devuelve explícitamente `LOCKED_REAUTH_REQUIRED` (`SW_TERMINATED_REAUTH_REQUIRED`), solicitando reautenticación limpia al usuario sin fallar silenciosamente.
+4. **Desbloqueo Independiente en Popup:** La extensión incluye su propio flujo de derivación y descifrado local desacoplado de las pestañas de la PWA, e inyecta/copia automáticamente el código 2FA TOTP tras el envío del formulario (`autofillEngine.ts`).
+
+---
+
+## ADR-019: Contraseña bajo Coacción & Bóveda Señuelo con Negación Plausible e Indistinguibilidad Criptográfica de Tamaño Constante (16 KiB Chaff)
+
+### Estado
+**Aceptado (Accepted)**
+
+### Contexto y Declaración del Problema
+En escenarios de coacción física o inspección forzada de dispositivos, negarse a entregar la contraseña maestra puede poner en riesgo la integridad física del usuario. Sin embargo, una implementación ingenua de "bóveda oculta" que solo cree un segundo registro en almacenamiento cuando el usuario activa la función delata inmediatamente la existencia de una segunda bóveda ante un análisis forense.
+
+### Decisión
+1. **Sobre Cifrado de Tamaño Constante (16 KiB + 16B GCM Tag = 16,400 bytes):** Tanto la bóveda señuelo activa (`createDuressVaultEnvelope`) como el estado no configurado (`generateChaffDuressEnvelope`) rellenan el texto plano exactamente a `16,384 bytes` con ruido CSPRNG antes de cifrar con AES-256-GCM.
+2. **Chaff Criptográfico por Defecto (IND-CCA2):** Toda instalación inicializa por defecto un sobre Chaff de 16,400 bytes cifrado bajo una clave efímera descartada. Dado que la salida de AES-256-GCM es computacionalmente indistinguible de ruido uniforme (~7.98 bits/byte de entropía de Shannon) y las dimensiones de IV (12B), Salt (16B) y Ciphertext (16,400B) son idénticas, es matemáticamente imposible determinar si el usuario configuró una Contraseña bajo Coacción o si la ranura contiene únicamente ruido aleatorio.
+3. **Aislamiento de Sesión Señuelo y Alerta Silente:** Al desbloquear con la contraseña bajo coacción, `App.tsx` carga las cuentas señuelo en memoria volátil, bloquea cualquier escritura destructiva sobre la bóveda real en IndexedDB/D1 (`isDuressSessionRef`), y dispara silenciosamente una alerta en segundo plano (`triggerSilentDuressAuditAlert` con `keepalive: true`) sin alterar ningún indicador visual de la interfaz.

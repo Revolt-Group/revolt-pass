@@ -375,7 +375,7 @@ describe('Vault Synchronization and Reconciliation', () => {
       const deduplicated = deduplicateVaultItems([itemA, itemB]);
       expect(deduplicated).toHaveLength(1);
       expect(deduplicated[0].recovery_codes).toHaveLength(3);
-      const codes = deduplicated[0].recovery_codes!.map((c) => c.code.toUpperCase());
+      const codes = (deduplicated[0].recovery_codes ?? []).map((c) => c.code.toUpperCase());
       expect(codes).toContain('CODE-1');
       expect(codes).toContain('CODE-2');
       expect(codes).toContain('CODE-3');
@@ -477,8 +477,8 @@ describe('Vault Synchronization and Reconciliation', () => {
       expect(res.version).toBe(2);
       expect(res.items).toBeDefined();
       expect(res.items).toHaveLength(1);
-      expect(res.items![0].issuer).toBe('AWS');
-      expect(res.items![0].recovery_codes).toEqual([{ code: 'AWS-REC-1', used: false }]);
+      expect(res.items?.[0].issuer).toBe('AWS');
+      expect(res.items?.[0].recovery_codes).toEqual([{ code: 'AWS-REC-1', used: false }]);
     });
 
     it('Push Sync with Automatic 409 Conflict Resolution', async () => {

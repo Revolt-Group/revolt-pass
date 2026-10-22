@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS users (
     kdf_salt TEXT NOT NULL,                    -- 16 bytes in Base64 format
     kdf_algorithm TEXT NOT NULL DEFAULT 'pbkdf2', -- 'pbkdf2' | 'argon2id'
     passkey_credential_id TEXT,                -- Optional FIDO2 credential ID
+    ecdh_public_key TEXT DEFAULT NULL,         -- Base64 SPKI ECDH P-384 public key (v2.5 / ADR-014)
     created_at INTEGER NOT NULL DEFAULT (unixepoch()),
     updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
     CONSTRAINT uq_users_username UNIQUE (username)
@@ -179,5 +180,35 @@ CREATE TABLE IF NOT EXISTS folders (
 );
 
 CREATE INDEX IF NOT EXISTS idx_folders_user ON folders(user_id);
+
+-- =====================================================================
+-- SECURE ITEM SHARING — ECDH P-384 + ECIES (v2.5 / ADR-014)
+-- =====================================================================
+
+CREATE TABLE IF NOT EXISTS shared_items (
+    id TEXT PRIMARY KEY,                       -- Prefix 'shi_' + UUID v4
+    owner_user_id TEXT NOT NULL,               -- Item owner user ID
+    recipient_user_id TEXT NOT NULL,           -- Recipient user ID
+    source_item_id TEXT NOT NULL,              -- Original item ID in owner's vault
+    encrypted_item TEXT NOT NULL,              -- Payload encrypted with ItemKey (AES-256-GCM)
+    item_iv TEXT NOT NULL,                     -- 12-byte IV of item in Base64
+    encrypted_item_key TEXT NOT NULL,          -- ItemKey wrapped with WrappingKey (ECDH + HKDF)
+    key_iv TEXT NOT NULL,                      -- 12-byte IV of wrapped key in Base64
+    permissions TEXT NOT NULL DEFAULT 'read' CHECK(permissions IN ('read', 'write')),
+    version INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+    updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
+    revoked_at INTEGER DEFAULT NULL,
+    CONSTRAINT fk_shared_owner FOREIGN KEY (owner_user_id)
+        REFERENCES users(id) ON DELETE CASCADE,
+    CONSTRAINT fk_shared_recipient FOREIGN KEY (recipient_user_id)
+        REFERENCES users(id) ON DELETE CASCADE,
+    CONSTRAINT uq_shared_owner_recipient_item UNIQUE (owner_user_id, recipient_user_id, source_item_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_shared_recipient_active ON shared_items(recipient_user_id, revoked_at);
+CREATE INDEX IF NOT EXISTS idx_shared_owner ON shared_items(owner_user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_shared_source ON shared_items(source_item_id);
+
 
 

@@ -1,5 +1,5 @@
 import type { VaultItem } from '../../types/vault';
-import { itemToOtpAuthUri } from './otpauthExport';
+import { itemToOtpAuthUri, getEffectiveTotpSecret } from './otpauthExport';
 
 function escapeCsvCell(val: string): string {
   if (val.includes(',') || val.includes('"') || val.includes('\n') || val.includes('\r')) {
@@ -9,7 +9,7 @@ function escapeCsvCell(val: string): string {
 }
 
 /**
- * Exports vault items to a Bitwarden-compatible CSV.
+ * Exports active vault items to a Bitwarden-compatible CSV (supporting login, totp, and secure notes).
  */
 export function exportVaultToBitwardenCsv(items: VaultItem[]): string {
   const headers = [
@@ -27,9 +27,36 @@ export function exportVaultToBitwardenCsv(items: VaultItem[]): string {
   ];
 
   const rows = [headers.join(',')];
+  const activeItems = items.filter((item) => !item.deleted_at);
 
-  for (const item of items) {
-    const otpUri = itemToOtpAuthUri(item);
+  for (const item of activeItems) {
+    const itemType = item.type || 'totp';
+
+    if (itemType === 'note') {
+      const noteText = item.note_data?.content_markdown || item.notes || '';
+      const row = [
+        escapeCsvCell(''), // folder
+        escapeCsvCell(item.pinned ? '1' : '0'), // favorite
+        escapeCsvCell('note'), // type
+        escapeCsvCell(item.issuer || item.note_data?.title || 'Nota Segura'), // name
+        escapeCsvCell(noteText), // notes
+        escapeCsvCell(''), // fields
+        escapeCsvCell('0'), // reprompt
+        escapeCsvCell(''), // login_uri
+        escapeCsvCell(''), // login_username
+        escapeCsvCell(''), // login_password
+        escapeCsvCell(''), // login_totp
+      ];
+      rows.push(row.join(','));
+      continue;
+    }
+
+    const secret = getEffectiveTotpSecret(item);
+    const otpUri = secret.length > 0 ? itemToOtpAuthUri(item) : '';
+    const loginUri = item.login_data?.urls?.[0] || '';
+    const loginUsername = item.login_data?.username || item.account || '';
+    const loginPassword = item.login_data?.password || '';
+
     const row = [
       escapeCsvCell(''), // folder
       escapeCsvCell(item.pinned ? '1' : '0'), // favorite
@@ -38,9 +65,9 @@ export function exportVaultToBitwardenCsv(items: VaultItem[]): string {
       escapeCsvCell(item.notes || ''), // notes
       escapeCsvCell(''), // fields
       escapeCsvCell('0'), // reprompt
-      escapeCsvCell(''), // login_uri
-      escapeCsvCell(item.account || ''), // login_username
-      escapeCsvCell(''), // login_password
+      escapeCsvCell(loginUri), // login_uri
+      escapeCsvCell(loginUsername), // login_username
+      escapeCsvCell(loginPassword), // login_password
       escapeCsvCell(otpUri), // login_totp
     ];
     rows.push(row.join(','));

@@ -2,6 +2,25 @@ import { sanitizeBase32, isValidBase32 } from '../crypto/base32';
 import { parseOtpAuthUri } from './otpauthList';
 import type { ImportedAccount, ImportResult } from './types';
 
+interface EnteAuthEntry {
+  secret?: string;
+  token?: string;
+  uri?: string;
+  account?: string;
+  name?: string;
+  issuer?: string;
+  service?: string;
+  type?: string;
+  algorithm?: string;
+  digits?: number;
+  period?: number;
+}
+
+interface EnteAuthPayload {
+  items?: EnteAuthEntry[];
+  accounts?: EnteAuthEntry[];
+}
+
 /**
  * Parses Ente Auth export (JSON or plaintext).
  */
@@ -10,9 +29,9 @@ export function parseEnteAuthExport(content: string): ImportResult {
   const warnings: string[] = [];
   const accounts: ImportedAccount[] = [];
 
-  let parsed: any;
+  let parsed: EnteAuthEntry[] | EnteAuthPayload;
   try {
-    parsed = JSON.parse(trimmed);
+    parsed = JSON.parse(trimmed) as EnteAuthEntry[] | EnteAuthPayload;
   } catch {
     return {
       platform: 'ente',

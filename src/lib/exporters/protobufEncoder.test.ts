@@ -1,11 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import {
   encodeMigrationPayload,
-  encodeOtpParameters,
   chunkAccountsForMigration,
   buildOtpAuthUri,
 } from './protobufEncoder';
-import { decodeMigrationProtobuf } from '../importers/protobuf';
 import { parseGoogleAuthMigration } from '../importers/googleAuth';
 import type { VaultItem } from '../../types/vault';
 

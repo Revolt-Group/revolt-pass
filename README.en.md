@@ -17,6 +17,15 @@
 
 ## 🌟 Key Features
 
+* **Cross-Account Zero-Knowledge Secret Sharing (ECDH P-384 + ECIES — v2.5.0):**
+  - **Asymmetric Zero-Knowledge Key Agreement (`ADR-014`):** Client-side `NIST P-384` keypair generation (`Web Crypto API`), ECDH shared secret agreement, and `HKDF-SHA256` derivation to wrap each item's symmetric `item_key` under `AES-256-GCM`. Cloudflare D1 never accesses plaintext secrets or private keys.
+  - **Cryptographic Fingerprint Verification & Granular Permissions:** Visual `SHA-256` public key fingerprint verification (mitigating `VEC-NEW-01`), `read` / `write` permissions, instant owner revocation or recipient rejection audited in `audit_logs`, and strict volatile-RAM-only decryption for received items.
+* **Duress Password & Plausible Deniability Decoy Vault (v2.4.0):**
+  - **Constant-Size Chaff Indistinguishability (`ADR-019`):** Fixed `16,400-byte` `AES-256-GCM` envelope (`16 KiB` CSPRNG-padded plaintext + 16B GCM tag). Every installation initializes a default uniform-entropy (>7.95 bits/byte) chaff envelope, making it mathematically impossible to detect whether a secondary duress vault exists.
+  - **Decoy Session Isolation & Silent Coercion Alert:** Entering the duress password unlocks a believable decoy vault in volatile RAM (shielding the real vault from overwrites) and optionally dispatches a silent background alert (`keepalive: true`).
+* **Browser Extension Manifest V3 (v2.1.0):**
+  - **Strict Registrable Domain (`eTLD+1`) & Cross-Origin Isolation (`ADR-018`):** Context-aware DOM login and 2FA field detection (`autofillEngine.ts`), HTTPS/localhost enforcement, multi-part ccSLD support (`.gob.ar`, `.co.uk`), and cross-origin iframe blocking.
+  - **2-Minute Ephemeral Auto-Lock:** MV3 Service Worker session state machine with a deterministic 2-minute `chrome.alarms` timer and explicit non-silent reauthentication (`LOCKED_REAUTH_REQUIRED`) if the browser terminates the idle Service Worker.
 * **Polymorphic Secrets Suite (v2.0.0):**
   - **6 Canonical Secret Types:** Full lifecycle management for Passwords/Logins (with CSPRNG generator, website URLs, integrated 2FA token, and password history), 2FA/TOTP Factors, Credit/Debit Cards (with auto brand detection and CVV/PIN reveal), Encrypted Markdown Secure Notes, Server/SSH Keys (host, port, username, public/private keys, and passphrase), and Personal Identity Profiles.
   - **Per-Item Envelope Encryption (`item_key`):** Every individual item possesses a unique 256-bit symmetric key wrapped under the master key, laying the cryptographic foundation for ECDH asymmetric sharing (v2.5).
@@ -110,7 +119,7 @@ The complete and canonical technical specification is available in Spanish and E
 | **[01-PRD.md](./docs/en/01-PRD.md)** | **[01-PRD.md](./docs/es/01-PRD.md)** | Product Requirements, Scope & Engineering KPIs |
 | **[02-ARCHITECTURE.md](./docs/en/02-ARCHITECTURE.md)** | **[02-ARCHITECTURE.md](./docs/es/02-ARCHITECTURE.md)** | C4 Architecture, End-to-End Data Flows & D1 Schema |
 | **[03-SECURITY-AND-THREAT-MODEL.md](./docs/en/03-SECURITY-AND-THREAT-MODEL.md)** | **[03-SECURITY-AND-THREAT-MODEL.md](./docs/es/03-SECURITY-AND-THREAT-MODEL.md)** | Cryptography, STRIDE Threat Model & Memory Hygiene |
-| **[04-ADRS.md](./docs/en/04-ADRS.md)** | **[04-ADRS.md](./docs/es/04-ADRS.md)** | Architecture Decision Records (ADR-001 to ADR-014) |
+| **[04-ADRS.md](./docs/en/04-ADRS.md)** | **[04-ADRS.md](./docs/es/04-ADRS.md)** | Architecture Decision Records (ADR-001 to ADR-019) |
 | **[05-ROADMAP.md](./docs/en/05-ROADMAP.md)** | **[05-ROADMAP.md](./docs/es/05-ROADMAP.md)** | Sequential Phases Execution Plan & Definition of Done |
 
 ---

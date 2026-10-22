@@ -32,6 +32,7 @@ interface VaultListProps {
   onToggleRecoveryCode: (id: string, codeIndex: number) => void;
   onOpenAddModal: () => void;
   onEditAccount: (item: VaultItem) => void;
+  onShareItem?: (item: VaultItem) => void;
 }
 
 export function VaultList({
@@ -44,6 +45,7 @@ export function VaultList({
   onToggleRecoveryCode,
   onOpenAddModal,
   onEditAccount,
+  onShareItem,
 }: VaultListProps) {
   const { t } = useTranslation();
   const [searchQuery, setSearchQuery] = useState('');
@@ -385,6 +387,7 @@ export function VaultList({
                 onPurge={onPurge}
                 onToggleRecoveryCode={onToggleRecoveryCode}
                 onEdit={onEditAccount}
+                onShare={onShareItem}
               />
             ))}
           </div>
@@ -418,6 +421,7 @@ export function VaultList({
                 onPurge={onPurge}
                 onToggleRecoveryCode={onToggleRecoveryCode}
                 onEdit={onEditAccount}
+                onShare={onShareItem}
               />
             ))}
           </div>

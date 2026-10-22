@@ -134,8 +134,17 @@ export function importPlaintextBackup(jsonString: string): VaultItem[] {
   return itemsToValidate;
 }
 
+const VALID_VAULT_ITEM_TYPES = new Set([
+  'totp',
+  'login',
+  'card',
+  'note',
+  'server_key',
+  'identity',
+]);
+
 /**
- * Validates that data structure contains required VaultItem fields.
+ * Validates that data structure contains required VaultItem fields across all polymorphic item types.
  */
 export function validateItemsSchema(items: unknown): asserts items is VaultItem[] {
   if (!Array.isArray(items)) {
@@ -143,12 +152,25 @@ export function validateItemsSchema(items: unknown): asserts items is VaultItem[
   }
 
   for (let i = 0; i < items.length; i++) {
-    const acc = items[i];
+    const acc = items[i] as Record<string, unknown> | null;
     if (!acc || typeof acc !== 'object') {
       throw new Error(`Invalid account #${i + 1}`);
     }
-    if (!acc.id || !acc.issuer || !acc.secret) {
+    const itemType = typeof acc.type === 'string' ? acc.type : 'totp';
+    if (!VALID_VAULT_ITEM_TYPES.has(itemType)) {
+      throw new Error(`Invalid item type "${itemType}" at #${i + 1}`);
+    }
+    if (!acc.id || typeof acc.id !== 'string' || !acc.issuer || typeof acc.issuer !== 'string') {
       throw new Error(`Incomplete account #${i + 1} (requires id, issuer, secret)`);
+    }
+    if (itemType === 'totp' && (!acc.secret || typeof acc.secret !== 'string')) {
+      throw new Error(`Incomplete account #${i + 1} (requires id, issuer, secret)`);
+    }
+    if (typeof acc.secret !== 'string') {
+      acc.secret = '';
+    }
+    if (typeof acc.account !== 'string') {
+      acc.account = '';
     }
   }
 }
@@ -169,8 +191,8 @@ export function mergeVaultItems(
 
   // Merge or insert imported items
   for (const item of importedItems) {
-    if (itemMap.has(item.id)) {
-      const existing = itemMap.get(item.id)!;
+    const existing = itemMap.get(item.id);
+    if (existing) {
       const existingTime = existing.updated_at || 0;
       const importedTime = item.updated_at || 0;
       if (importedTime >= existingTime) {

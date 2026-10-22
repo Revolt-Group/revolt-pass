@@ -17,6 +17,15 @@
 
 ## 🌟 Características Principales
 
+* **Compartición Segura de Ítems entre Cuentas (ECDH P-384 + ECIES — v2.5.0):**
+  - **Intercambio Asimétrico Zero-Knowledge (`ADR-014`):** Generación de pares de claves `NIST P-384` en cliente (`Web Crypto API`), acuerdo de secreto compartido ECDH y derivación `HKDF-SHA256` para encapsular la `item_key` simétrica de cada secreto en `AES-256-GCM`. El servidor D1 jamás accede al secreto ni a la clave privada.
+  - **Verificación de Huella Criptográfica y Permisos Granulares:** Comprobación visual del fingerprint `SHA-256` del destinatario (mitigación `VEC-NEW-01`), permisos `read` / `write`, revocación inmediata por el propietario o rechazo por el destinatario con trazabilidad en `audit_logs`, y descifrado de ítems recibidos exclusivamente en memoria RAM volátil.
+* **Contraseña bajo Coacción & Bóveda Señuelo con Negación Plausible (v2.4.0):**
+  - **Indistinguibilidad Criptográfica de Tamaño Constante (`ADR-019`):** Sobre cifrado `AES-256-GCM` de exactamente `16,400 bytes` (`16 KiB` rellenado con CSPRNG + tag GCM de 16B). Toda instalación mantiene un sobre *Chaff* por defecto con entropía uniforme (>7.95 bits/byte), haciendo matemáticamente imposible detectar si existe una bóveda oculta.
+  - **Desbloqueo Señuelo y Auditoría Silente:** Al ingresar la contraseña bajo coacción, se abre una bóveda creíble de baja criticidad en RAM (protegiendo la bóveda real contra sobreescrituras) y se emite opcionalmente una alerta silente en segundo plano (`keepalive: true`).
+* **Extensión de Navegador Manifest V3 (v2.1.0):**
+  - **Aislamiento Estricto por Dominio Registrable (`eTLD+1` — `ADR-018`):** Detección inteligente de formularios de login y 2FA en el DOM (`autofillEngine.ts`), validación de origen seguro (`HTTPS` / `localhost`), soporte de ccSLDs compuestos (`.gob.ar`, `.co.uk`) y bloqueo de iframes de origen cruzado.
+  - **Auto-Lock Efímero a los 2 Minutos:** Gestión de sesión en el Service Worker MV3 con alarma `chrome.alarms` de 2 minutos y recuperación explícita no silenciosa (`LOCKED_REAUTH_REQUIRED`) si el navegador suspende el Service Worker.
 * **Suite Integral de Secretos Polimórficos (v2.0.0):**
   - **6 Tipos Canónicos de Secretos:** Gestión completa de Contraseñas/Logins (con generador CSPRNG, URLs web, token 2FA integrado e historial de contraseñas), Factores 2FA/TOTP, Tarjetas de Crédito/Débito (con detección automática de marca y revelación de CVV/PIN), Notas Seguras en Markdown cifradas, Claves de Servidor/SSH (host, puerto, usuario, clave pública, privada y passphrase) y Fichas de Identidad Personal.
   - **Cifrado de Sobre por Elemento (`item_key`):** Cada elemento cuenta con una clave simétrica única e independiente envuelta bajo la clave maestra, sentando las bases para el intercambio asimétrico ECDH (v2.5).
@@ -109,7 +118,7 @@ La especificación técnica exhaustiva y canónica se encuentra disponible en Es
 | **[01-PRD.md](./docs/es/01-PRD.md)** | **[01-PRD.md](./docs/en/01-PRD.md)** | Requerimientos de producto, alcance y KPIs de ingeniería |
 | **[02-ARCHITECTURE.md](./docs/es/02-ARCHITECTURE.md)** | **[02-ARCHITECTURE.md](./docs/en/02-ARCHITECTURE.md)** | Arquitectura C4, flujos integrales de datos y esquema D1 |
 | **[03-SECURITY-AND-THREAT-MODEL.md](./docs/es/03-SECURITY-AND-THREAT-MODEL.md)** | **[03-SECURITY-AND-THREAT-MODEL.md](./docs/en/03-SECURITY-AND-THREAT-MODEL.md)** | Criptografía, modelo STRIDE e higiene de memoria/portapapeles |
-| **[04-ADRS.md](./docs/es/04-ADRS.md)** | **[04-ADRS.md](./docs/en/04-ADRS.md)** | Registros de decisiones arquitectónicas (ADR-001 a ADR-014) |
+| **[04-ADRS.md](./docs/es/04-ADRS.md)** | **[04-ADRS.md](./docs/en/04-ADRS.md)** | Registros de decisiones arquitectónicas (ADR-001 a ADR-019) |
 | **[05-ROADMAP.md](./docs/es/05-ROADMAP.md)** | **[05-ROADMAP.md](./docs/en/05-ROADMAP.md)** | Plan de fases secuenciales y criterios Definition of Done |
 
 ---
