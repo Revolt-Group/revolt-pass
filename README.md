@@ -6,10 +6,11 @@
 
 [![License: AGPLv3](https://img.shields.io/badge/License-AGPLv3-blue.svg)](./LICENSE)
 [![Version: v2.6.0](https://img.shields.io/badge/Version-v2.6.0-0ea5e9.svg)](./CHANGELOG.es.md)
+[![GitHub Releases](https://img.shields.io/badge/GitHub-Releases-181717.svg?logo=github)](https://github.com/Revolt-Group/revolt-pass/releases)
 [![CI](https://github.com/Revolt-Group/revolt-pass/actions/workflows/ci.yml/badge.svg)](https://github.com/Revolt-Group/revolt-pass/actions/workflows/ci.yml)
 [![TypeScript: Strict](https://img.shields.io/badge/TypeScript-Strict_6.0-3178C6.svg)](./tsconfig.app.json)
 [![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers_%2B_D1-F38020.svg)](./docs/es/02-ARCHITECTURE.md)
-[![Tests: 223/223 Passing](https://img.shields.io/badge/Tests-223%2F223_Passing-brightgreen.svg)](./CHANGELOG.es.md)
+[![Tests: 227/227 Passing](https://img.shields.io/badge/Tests-227%2F227_Passing-brightgreen.svg)](./CHANGELOG.es.md)
 [![Security Audit: 0 Vulns](https://img.shields.io/badge/pnpm_audit-0_Vulnerabilities-brightgreen.svg)](./SECURITY.es.md)
 
 > Progressive Web App (PWA), extensión Manifest V3 y herramienta CLI (`rpctl`) con Agente SSH de grado de ciberseguridad bajo arquitectura criptográfica **Zero-Knowledge (Conocimiento Cero)** para la gestión soberana de contraseñas, factores de autenticación (TOTP - RFC 6238), tarjetas de pago, notas seguras, claves SSH/servidor e identidades personales. Cuenta con herramienta de terminal **`rpctl` & Agente SSH Zero-Knowledge (`ADR-021`)**, verificador de autenticación Zero-Knowledge (`ADR-020` HKDF-SHA256), compartición asimétrica **ECDH P-384** multidispositivo, bóveda señuelo bajo coacción (`16,400B` Chaff en D1), extensión de navegador **Manifest V3** empaquetable con PIN y sync remoto, carpetas cifradas extremo a extremo, cifrado de sobre por elemento (`item_key`), snapshots automáticos en Cloudflare D1 con rollback optimista, papelera con purga automática a los 30 días, Emergency Kit físico imprimible, derivación de clave con **Argon2id WASM (64 MB)**, alertas proactivas **Web Push RFC 8291/8292** y correo **BYOK (Resend / Cloudflare)**, importadores/exportadores universales, soporte YubiKey/FIDO2 y desbloqueo biométrico nativo (Windows Hello / Passkeys).
@@ -161,6 +162,8 @@ rpctl ssh-agent start --ttl 15 --confirm
 rpctl ssh-agent list-keys
 ```
 
+> 📦 **Artefactos Oficiales y Notas de Versión:** Descargá los paquetes precompilados (`revolt-pass-extension-mv3-v2.6.0.zip`, `rpctl-v2.6.0.mjs` y checksums `SHA256SUMS.txt`) junto con el historial completo de lanzamientos en inglés en **[GitHub Releases](https://github.com/Revolt-Group/revolt-pass/releases)** (*con enlace directo a [CHANGELOG.es.md](./CHANGELOG.es.md)*).
+
 ---
 
 ## 🗺️ Próximos Hitos del Roadmap (SemVer Creciente)
@@ -181,7 +184,7 @@ pnpm dev
 # Auditar vulnerabilidades de dependencias (gate obligatorio de CI — 0 vulns)
 pnpm audit --audit-level=moderate
 
-# Ejecutar la suite completa de pruebas unitarias y de integración (223/223 en Vitest)
+# Ejecutar la suite completa de pruebas unitarias y de integración (227/227 en Vitest)
 pnpm test
 
 # Verificar tipos estrictos (app, node, extension, cli) y linter Oxlint
@@ -195,6 +198,9 @@ pnpm build:extension
 
 # Compilar la herramienta CLI rpctl (dist-cli/rpctl.mjs — 0 advertencias)
 pnpm build:cli
+
+# Validar el parser de CHANGELOG.md y simular sincronización de GitHub Releases (15 versiones)
+pnpm release:dry-run
 
 # Ejecutar el Worker y la base de datos D1 en entorno local
 pnpm wrangler dev

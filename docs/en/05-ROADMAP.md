@@ -37,7 +37,7 @@ flowchart TD
         v25["Milestone v2.5.0: ECDH P-384 Sharing (ADR-014), MV3 Extension (ADR-018) & Duress Vault (ADR-019)\nUnified delivery of capabilities originally drafted as v2.1, v2.4, and v2.5 (203/203 tests)"]
         v251["Milestone v2.5.1: ZK Auth Hardening (ADR-020), ECDH/Duress Sync, MV3 Build & E2EE Folders\nauth_verifier_hash, Mandatory X-Session-Token, MV3 Remote Sync+PIN, E2EE Folders (212/212 tests)"]
         v252["Milestone v2.5.2: Dependency Security (0 Vulns) & Build Hygiene (0 Warnings)\npnpm audit CI gate, Vite 8.4 / Vitest 5.1, lazy AccountQrModal, MV3 codeSplitting: false"]
-        v26["Milestone v2.6.0: Command Line Interface CLI (rpctl) & Zero-Knowledge SSH Agent (ADR-021)\n0 runtime deps, OS Keychain, in-memory rpctl run, OpenSSH/PKCS#8 Agent (223/223 tests)"]
+        v26["Milestone v2.6.0: CLI (rpctl), SSH Agent (ADR-021) & Automated GitHub Releases\n0 runtime deps, OS Keychain, in-memory rpctl run, OpenSSH Agent, 15 releases (227/227 tests)"]
         v10 --> v11 --> v12 --> v13 --> v131 --> v14 --> v141 --> v142 --> v143 --> v144 --> v15 --> v20 --> v25 --> v251 --> v252 --> v26
     end
 
@@ -339,13 +339,14 @@ The following milestones completed Revolt Pass's evolution into a comprehensive 
   2. **Ephemeral OS Keychain Custody (`cli/keychain.ts`):** `stdin`-only integration (zero `argv` secret exposure) with Windows Credential Manager (`Advapi32.dll`), macOS Keychain (`/usr/bin/security -i`), and Linux Secret Service (`secret-tool`), strict TTL (30 min default), expired auto-purge, `fill(0)`, and headless CI fallback (`REVOLT_PASS_MASTER_PASSWORD`).
   3. **In-Memory Environment Variable Injection (`rpctl run`, `cli/processRunner.ts`):** `shell: false` execution injecting `rp://` values strictly into child process memory (zero `.env` files on disk), scrubbing `REVOLT_PASS_*`, and supporting live `--mask` redaction.
   4. **Zero-Knowledge SSH Agent (`rpctl ssh-agent`, `sshKeyCrypto.ts`, `sshAgentServer.ts`):** User-scoped Unix socket (`0o600` on Linux/macOS) or Windows Named Pipe serving `server_key` items in native OpenSSH (`BEGIN OPENSSH PRIVATE KEY`) and PKCS#8/PEM formats (including passphrases) for `ssh-ed25519`, `ecdsa-sha2-nistp256`/`384`/`521`, and `ssh-rsa` (`rsa-sha2-256`/`512`), featuring `SSH_AGENTC_LOCK`/`UNLOCK` (`scrypt` + `timingSafeEqual`), `--confirm`, configurable `--ttl` (15 min default), and RAM buffer zeroization.
-  5. **Packaging, Worker & CI:** `tsconfig.cli.json`, `scripts/build-cli.mjs` (`dist-cli/rpctl.mjs`, `172.39 kB` / `49.20 kB` gzipped, `0` warnings), `RevoltPass-CLI/` detection in `parseDeviceName` (`src/worker/api.ts`), CI gate `pnpm build:cli && node dist-cli/rpctl.mjs --version`, and `src/lib/cli/**` V8 coverage thresholds in `vite.config.ts`.
+  5. **Packaging, Worker, CI & Automated GitHub Releases:** `tsconfig.cli.json`, `scripts/build-cli.mjs` (`dist-cli/rpctl.mjs`, `172.39 kB` / `49.20 kB` gzipped, `0` warnings), `RevoltPass-CLI/` detection in `parseDeviceName` (`src/worker/api.ts`), CI gate `pnpm build:cli && node dist-cli/rpctl.mjs --version`, `src/lib/cli/**` V8 coverage thresholds in `vite.config.ts`, and automated English **GitHub Releases** pipeline (`.github/workflows/release.yml`, `scripts/sync-github-releases.mjs`, `src/lib/utils/releaseNotes.ts`, `pnpm release:dry-run`) syncing all 15 GPG-signed releases (`v1.0.0`–`v2.6.0`) with a footer link to `CHANGELOG.es.md` and attached artifacts (`revolt-pass-extension-mv3-v2.6.0.zip`, `rpctl-v2.6.0.mjs`, `SHA256SUMS.txt`).
 * **Definition of Done (DoD) - v2.6.0:**
   - [x] Full compliance with `ADR-020` (`auth_verifier_hash` + sliding `X-Session-Token`) and existing Worker API without duplicating backend infrastructure or changing D1 schema.
   - [x] Native OS keychain integration (Windows Credential Manager, macOS Keychain, Linux Secret Service) via `stdin` for ephemeral TTL local session custody.
   - [x] `rpctl run -- <command>` injects secrets strictly in child process memory (`shell: false`), scrubs `REVOLT_PASS_*`, supports `--mask`, and clears references on exit.
   - [x] SSH Agent operational for `server_key` items (`OpenSSH` / `PKCS#8`) with `SSH_AGENTC_LOCK`/`UNLOCK`, `--confirm`, configurable auto-lock, and RAM zeroization.
-  - [x] `ADR-021` formalized; `0` vulnerabilities (`pnpm audit --audit-level=moderate`), `0` errors/warnings (`oxlint` 128 files, `tsc -b --noEmit`, `pnpm build`, `pnpm build:extension`, `pnpm build:cli`), and **223/223 passing tests across 30 suites** (`src/lib/cli/**`: `87.00%` Stmts / `74.50%` Branch / `93.75%` Funcs / `88.74%` Lines).
+  - [x] Automated English GitHub Releases publishing (15 releases `v1.0.0`–`v2.6.0`) verified via `pnpm release:dry-run` with automated MV3 ZIP, `rpctl`, and `SHA256SUMS.txt` artifact attachment.
+  - [x] `ADR-021` formalized; `0` vulnerabilities (`pnpm audit --audit-level=moderate`), `0` errors/warnings (`oxlint` 131 files, `tsc -b --noEmit`, `pnpm build`, `pnpm build:extension`, `pnpm build:cli`), and **227/227 passing tests across 31 suites** (`src/lib/cli/**`: `87.00%` Stmts / `74.50%` Branch / `93.75%` Funcs / `88.74%` Lines).
 
 ---
 

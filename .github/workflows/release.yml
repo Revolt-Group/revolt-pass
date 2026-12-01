@@ -1,0 +1,61 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+    branches:
+      - main
+    paths:
+      - 'CHANGELOG.md'
+      - 'scripts/sync-github-releases.mjs'
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: github-releases-sync
+  cancel-in-progress: false
+
+jobs:
+  publish-releases:
+    name: Sync English GitHub Releases & Build Artifacts
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository with full history and tags
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build MV3 Extension & rpctl CLI release artifacts
+        run: pnpm build:extension && pnpm build:cli
+
+      - name: Package release assets and SHA-256 checksums
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          mkdir -p release-assets
+          (cd dist-extension && zip -r "../release-assets/revolt-pass-extension-mv3-v${VERSION}.zip" .)
+          cp dist-cli/rpctl.mjs "release-assets/rpctl-v${VERSION}.mjs"
+          (cd release-assets && sha256sum * > SHA256SUMS.txt)
+          ls -la release-assets
+
+      - name: Publish & synchronize English GitHub Releases from CHANGELOG.md
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node scripts/sync-github-releases.mjs --assets-dir release-assets

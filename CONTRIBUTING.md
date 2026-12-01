@@ -64,7 +64,7 @@ Before writing code, please review our core architectural rules:
 ## 🧪 Testing Guidelines
 
 We enforce high test coverage for all cryptographic primitives, synchronization logic, and the CLI core:
-* Unit and integration tests are run via **Vitest** (currently `223/223` passing tests across `30` test files).
+* Unit and integration tests are run via **Vitest** (currently `227/227` passing tests across `31` test files).
 * Tests live alongside the code (e.g. `*.test.ts`).
 * Before submitting a pull request, ensure all CI quality gates pass with `0` vulnerabilities, `0` errors, and `0` warnings:
   ```bash
@@ -75,7 +75,11 @@ We enforce high test coverage for all cryptographic primitives, synchronization 
   pnpm build
   pnpm build:extension
   pnpm build:cli
+  pnpm release:dry-run
   ```
+
+### 📦 Release Publishing (GitHub Releases)
+Every published release (`PATCH`, `MINOR`, or `MAJOR`) is documented in `CHANGELOG.md` (English) and `CHANGELOG.es.md` (Spanish) and signed via GPG (`git tag -s vX.Y.Z`). Pushing the signed tag triggers [`.github/workflows/release.yml`](./.github/workflows/release.yml), which automatically publishes the English release notes to **GitHub Releases** (with a footer link to `CHANGELOG.es.md`) and attaches verifiable build artifacts (`revolt-pass-extension-mv3-vX.Y.Z.zip`, `rpctl-vX.Y.Z.mjs`, and `SHA256SUMS.txt`).
 
 ---
 

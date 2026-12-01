@@ -64,7 +64,7 @@ Antes de escribir código, por favor revisa nuestras reglas de arquitectura fund
 ## 🧪 Pautas de Pruebas (Testing)
 
 Mantenemos una alta cobertura de pruebas para las primitivas criptográficas, la lógica de sincronización y el núcleo CLI:
-* Las pruebas unitarias y de integración se ejecutan mediante **Vitest** (actualmente `223/223` pruebas pasando en `30` archivos de test).
+* Las pruebas unitarias y de integración se ejecutan mediante **Vitest** (actualmente `227/227` pruebas pasando en `31` archivos de test).
 * Los archivos de prueba residen junto al código fuente (ej. `*.test.ts`).
 * Antes de enviar un Pull Request, asegúrate de que todas las verificaciones de CI pasen con `0` vulnerabilidades, `0` errores y `0` advertencias:
   ```bash
@@ -75,7 +75,11 @@ Mantenemos una alta cobertura de pruebas para las primitivas criptográficas, la
   pnpm build
   pnpm build:extension
   pnpm build:cli
+  pnpm release:dry-run
   ```
+
+### 📦 Publicación de Releases (GitHub Releases)
+Cada nueva versión publicada (`PATCH`, `MINOR` o `MAJOR`) se documenta en `CHANGELOG.md` (inglés) y `CHANGELOG.es.md` (español) y se etiqueta mediante firma GPG (`git tag -s vX.Y.Z`). Al pushear el tag, el workflow [`.github/workflows/release.yml`](./.github/workflows/release.yml) sincroniza automáticamente las notas de lanzamiento en inglés en **GitHub Releases** (con enlace a `CHANGELOG.es.md`) y adjunta los artefactos verificables (`revolt-pass-extension-mv3-vX.Y.Z.zip`, `rpctl-vX.Y.Z.mjs` y `SHA256SUMS.txt`).
 
 ---
 

@@ -25,7 +25,8 @@
     "test:coverage": "vitest run --coverage",
     "preview": "vite preview",
     "icons": "node scripts/generate-icons.js",
-    "typecheck": "tsc -b --noEmit"
+    "typecheck": "tsc -b --noEmit",
+    "release:dry-run": "node scripts/sync-github-releases.mjs --dry-run"
   },
   "dependencies": {
     "@formkit/auto-animate": "^0.10.0",

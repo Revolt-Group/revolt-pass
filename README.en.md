@@ -6,10 +6,11 @@
 
 [![License: AGPLv3](https://img.shields.io/badge/License-AGPLv3-blue.svg)](./LICENSE)
 [![Version: v2.6.0](https://img.shields.io/badge/Version-v2.6.0-0ea5e9.svg)](./CHANGELOG.md)
+[![GitHub Releases](https://img.shields.io/badge/GitHub-Releases-181717.svg?logo=github)](https://github.com/Revolt-Group/revolt-pass/releases)
 [![CI](https://github.com/Revolt-Group/revolt-pass/actions/workflows/ci.yml/badge.svg)](https://github.com/Revolt-Group/revolt-pass/actions/workflows/ci.yml)
 [![TypeScript: Strict](https://img.shields.io/badge/TypeScript-Strict_6.0-3178C6.svg)](./tsconfig.app.json)
 [![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers_%2B_D1-F38020.svg)](./docs/en/02-ARCHITECTURE.md)
-[![Tests: 223/223 Passing](https://img.shields.io/badge/Tests-223%2F223_Passing-brightgreen.svg)](./CHANGELOG.md)
+[![Tests: 227/227 Passing](https://img.shields.io/badge/Tests-227%2F227_Passing-brightgreen.svg)](./CHANGELOG.md)
 [![Security Audit: 0 Vulns](https://img.shields.io/badge/pnpm_audit-0_Vulnerabilities-brightgreen.svg)](./SECURITY.md)
 
 > Enterprise-grade cybersecurity Progressive Web App (PWA), Manifest V3 browser extension, and CLI tool (`rpctl`) with SSH Agent designed under a **Zero-Knowledge** cryptographic architecture for sovereign management of passwords, two-factor authentication (TOTP - RFC 6238), payment cards, secure notes, SSH/server keys, and personal identities. Features the **`rpctl` CLI & Zero-Knowledge SSH Agent (`ADR-021`)**, Zero-Knowledge authentication verifier (`ADR-020` HKDF-SHA256), multi-device **ECDH P-384** asymmetric sharing, plausible-deniability Duress Vault (`16,400B` Chaff in D1), installable **Manifest V3** browser extension with PIN unlock and remote sync, end-to-end encrypted folders, per-item envelope encryption (`item_key`), automatic rolling snapshots on Cloudflare D1 with optimistic rollback, 30-day soft-delete trash bin with cryptographic auto-purge, 100% client-side printable physical Emergency Kit, **Argon2id WASM (64 MB)** memory-hard key derivation, proactive **Web Push RFC 8291/8292** and **BYOK Email (Resend / Cloudflare)** security alerts, universal cross-platform importers/exporters, YubiKey/FIDO2 hardware key support, and native biometric hardware unlock (Windows Hello / Passkeys).
@@ -162,6 +163,8 @@ rpctl ssh-agent start --ttl 15 --confirm
 rpctl ssh-agent list-keys
 ```
 
+> 📦 **Official Artifacts & Release Notes:** Download prebuilt packages (`revolt-pass-extension-mv3-v2.6.0.zip`, `rpctl-v2.6.0.mjs`, and `SHA256SUMS.txt`) along with full English changelogs on **[GitHub Releases](https://github.com/Revolt-Group/revolt-pass/releases)** (*with a direct footer link to [CHANGELOG.es.md](./CHANGELOG.es.md)*).
+
 ---
 
 ## 🗺️ Upcoming Roadmap Horizons (Strictly Increasing SemVer)
@@ -182,7 +185,7 @@ pnpm dev
 # Audit dependency vulnerabilities (mandatory CI gate — 0 vulns)
 pnpm audit --audit-level=moderate
 
-# Run complete test suite (223/223 passing in Vitest)
+# Run complete test suite (227/227 passing in Vitest)
 pnpm test
 
 # Strict TypeScript typechecking (app, node, extension, cli) & Oxlint
@@ -196,6 +199,9 @@ pnpm build:extension
 
 # Build the rpctl CLI executable (dist-cli/rpctl.mjs — 0 warnings)
 pnpm build:cli
+
+# Validate CHANGELOG.md parser and simulate GitHub Releases sync (15 releases)
+pnpm release:dry-run
 
 # Run Worker and D1 database locally
 pnpm wrangler dev

@@ -37,7 +37,7 @@ flowchart TD
         v25["Hito v2.5.0: Compartición ECDH P-384 (ADR-014), Extensión MV3 (ADR-018) & Duress Vault (ADR-019)\nEntrega consolidada de capacidades planeadas originalmente como v2.1, v2.4 y v2.5 (203/203 tests)"]
         v251["Hito v2.5.1: Hardening ZK (ADR-020), Sync ECDH/Duress, MV3 Build & Carpetas E2EE\nauth_verifier_hash, X-Session-Token estricto, MV3 sync+PIN, carpetas E2EE (212/212 tests)"]
         v252["Hito v2.5.2: Seguridad de Dependencias (0 Vulns) & Higiene de Build (0 Warnings)\npnpm audit CI gate, Vite 8.4 / Vitest 5.1, AccountQrModal lazy, MV3 codeSplitting: false"]
-        v26["Hito v2.6.0: Herramienta CLI (rpctl) & Agente SSH Zero-Knowledge (ADR-021)\n0 deps externas, Keychain SO, rpctl run en memoria, OpenSSH/PKCS#8 Agent (223/223 tests)"]
+        v26["Hito v2.6.0: Herramienta CLI (rpctl), Agente SSH (ADR-021) & GitHub Releases\n0 deps externas, Keychain SO, rpctl run, OpenSSH Agent, 15 releases auto (227/227 tests)"]
         v10 --> v11 --> v12 --> v13 --> v131 --> v14 --> v141 --> v142 --> v143 --> v144 --> v15 --> v20 --> v25 --> v251 --> v252 --> v26
     end
 
@@ -339,13 +339,14 @@ Los siguientes hitos consolidaron la transformación de Revolt Pass en una suite
   2. **Custodia Efímera en Keychain del SO (`cli/keychain.ts`):** Integración vía `stdin` (cero fugas en `argv`) con Windows Credential Manager (`Advapi32.dll`), macOS Keychain (`/usr/bin/security -i`) y Linux Secret Service (`secret-tool`), con TTL estricto (30 min default), auto-purga, `fill(0)` y fallback headless CI (`REVOLT_PASS_MASTER_PASSWORD`).
   3. **Inyección Segura en Variables de Entorno (`rpctl run`, `cli/processRunner.ts`):** Ejecución `shell: false` inyectando secretos `rp://` únicamente en memoria del proceso hijo (cero `.env` en disco), eliminando `REVOLT_PASS_*` y soportando `--mask`.
   4. **Agente SSH Zero-Knowledge (`rpctl ssh-agent`, `sshKeyCrypto.ts`, `sshAgentServer.ts`):** Unix socket `0o600` (Linux/macOS) o Named Pipe de usuario (Windows) sirviendo `server_key` en OpenSSH (`BEGIN OPENSSH PRIVATE KEY`) y PKCS#8/PEM (con passphrase) para `ssh-ed25519`, `ecdsa-sha2-nistp256`/`384`/`521` y `ssh-rsa` (`rsa-sha2-256`/`512`), con `SSH_AGENTC_LOCK`/`UNLOCK` (`scrypt` + `timingSafeEqual`), `--confirm`, `--ttl` (15 min default) y zeroización de buffers en RAM.
-  5. **Empaquetado, Worker & CI:** `tsconfig.cli.json`, `scripts/build-cli.mjs` (`dist-cli/rpctl.mjs`, `172.39 kB` / `49.20 kB` gzip, `0` advertencias), reconocimiento `RevoltPass-CLI/` en `parseDeviceName` (`src/worker/api.ts`), gate CI `pnpm build:cli && node dist-cli/rpctl.mjs --version` y umbrales V8 `src/lib/cli/**` en `vite.config.ts`.
+  5. **Empaquetado, Worker, CI & GitHub Releases Automatizados:** `tsconfig.cli.json`, `scripts/build-cli.mjs` (`dist-cli/rpctl.mjs`, `172.39 kB` / `49.20 kB` gzip, `0` advertencias), reconocimiento `RevoltPass-CLI/` en `parseDeviceName` (`src/worker/api.ts`), gate CI `pnpm build:cli && node dist-cli/rpctl.mjs --version`, umbrales V8 `src/lib/cli/**` en `vite.config.ts`, y pipeline automatizado de **GitHub Releases en inglés** (`.github/workflows/release.yml`, `scripts/sync-github-releases.mjs`, `src/lib/utils/releaseNotes.ts`, `pnpm release:dry-run`) sincronizando las 15 versiones firmadas con GPG (`v1.0.0`–`v2.6.0`) con enlace a `CHANGELOG.es.md` y artefactos adjuntos (`revolt-pass-extension-mv3-v2.6.0.zip`, `rpctl-v2.6.0.mjs`, `SHA256SUMS.txt`).
 * **Definition of Done (DoD) - v2.6.0:**
   - [x] Compatibilidad total con el protocolo `ADR-020` (`auth_verifier_hash` + `X-Session-Token` deslizante) y la API Worker existente sin duplicar infraestructura backend ni alterar el esquema D1.
   - [x] Integración nativa con keychains del sistema operativo (Windows Credential Manager, macOS Keychain, Linux Secret Service) vía `stdin` para custodia local efímera con TTL.
   - [x] `rpctl run -- <command>` inyecta secretos exclusivamente en memoria de proceso hijo (`shell: false`), purga `REVOLT_PASS_*`, soporta `--mask` y limpia referencias al terminar.
   - [x] Agente SSH operativo para claves `server_key` (`OpenSSH` / `PKCS#8`) con `SSH_AGENTC_LOCK`/`UNLOCK`, `--confirm`, auto-lock configurable y zeroización de RAM.
-  - [x] `ADR-021` formalizado; `0` vulnerabilidades (`pnpm audit --audit-level=moderate`), `0` errores/advertencias (`oxlint` 128 archivos, `tsc -b --noEmit`, `pnpm build`, `pnpm build:extension`, `pnpm build:cli`), y **223/223 pruebas aprobadas en 30 suites** (`src/lib/cli/**`: `87.00%` Stmts / `74.50%` Branch / `93.75%` Funcs / `88.74%` Lines).
+  - [x] Publicación automatizada en GitHub Releases (en inglés, 15 versiones `v1.0.0`–`v2.6.0`) verificada con `pnpm release:dry-run` y adjuntado automático de MV3 ZIP, `rpctl` y `SHA256SUMS.txt`.
+  - [x] `ADR-021` formalizado; `0` vulnerabilidades (`pnpm audit --audit-level=moderate`), `0` errores/advertencias (`oxlint` 131 archivos, `tsc -b --noEmit`, `pnpm build`, `pnpm build:extension`, `pnpm build:cli`), y **227/227 pruebas aprobadas en 31 suites** (`src/lib/cli/**`: `87.00%` Stmts / `74.50%` Branch / `93.75%` Funcs / `88.74%` Lines).
 
 ---
 
