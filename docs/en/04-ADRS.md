@@ -4,7 +4,7 @@
 | Metadata | Detail |
 | :--- | :--- |
 | **Document Identifier** | `RP-ADR-004` |
-| **Version** | `2.5.2-PROD` |
+| **Version** | `2.6.0-PROD` |
 | **Status** | Approved / Living Architecture Decision Record |
 | **Format Standard** | Nygard / MADR (Markdown Architectural Decision Records) |
 | **License** | GNU AGPLv3 + Revolt Group Trademark Policy |
@@ -33,6 +33,7 @@
 - [ADR-018: Browser Extension Manifest V3 with Cross-Origin Isolation (eTLD+1), 2-Minute Ephemeral Auto-Lock, and Non-Silent Service Worker Termination Recovery](#adr-018-browser-extension-manifest-v3-with-cross-origin-isolation-etld1-2-minute-ephemeral-auto-lock-and-non-silent-service-worker-termination-recovery)
 - [ADR-019: Duress Password & Plausible Deniability Decoy Vault with Constant-Size (16 KiB) Chaff Indistinguishability](#adr-019-duress-password--plausible-deniability-decoy-vault-with-constant-size-16-kib-chaff-indistinguishability)
 - [ADR-020: Zero-Knowledge Authentication Verifier (HKDF-SHA256) and Mandatory `X-Session-Token` Validation](#adr-020-zero-knowledge-authentication-verifier-hkdf-sha256-and-mandatory-x-session-token-validation)
+- [ADR-021: CLI Tool (`rpctl`), Ephemeral OS Keychain Custody, In-Memory Environment Injection, and Zero-Knowledge SSH Agent](#adr-021-cli-tool-rpctl-ephemeral-os-keychain-custody-in-memory-environment-injection-and-zero-knowledge-ssh-agent)
 
 ---
 
@@ -509,3 +510,41 @@ In prior releases (`v1.0`–`v2.5.0`), protected endpoints skipped session verif
 2. **Hashed Verifier in D1 (`auth_verifier_hash`):** Cloudflare D1 persists only the **SHA-256** digest of `auth_key` in `users.auth_verifier_hash` and checks incoming requests in constant time inside `POST /api/auth/session`, blocking unauthenticated `User-Agent` session hijacking.
 3. **Mandatory `X-Session-Token` Enforcement:** `checkSessionValidity()` rejects any protected API call missing `X-Session-Token` with HTTP `401 MISSING_SESSION_TOKEN`.
 4. **Safe Legacy Account Auto-Enrollment:** Accounts created before `v2.5.1` (`auth_verifier_hash IS NULL`) receive a short-lived 5-minute bootstrap token without displacing active sessions; the client decrypts the vault first and only then transmits `enroll_verifier: true`, preventing accidental lockouts from password typos.
+
+---
+
+## ADR-021: CLI Tool (`rpctl`), Ephemeral OS Keychain Custody, In-Memory Environment Injection, and Zero-Knowledge SSH Agent
+
+### Status
+**Accepted**
+
+### Context and Problem Statement
+Developers, DevOps engineers, and system administrators need to consume passwords, TOTP tokens, `api_token` secrets, and SSH private keys directly from terminals and automation pipelines without creating plaintext `.env` files or leaving unencrypted private keys in `~/.ssh/`. Simultaneously, Revolt Pass mandates **zero vulnerabilities in `pnpm audit`** (avoiding unnecessary third-party dependencies), strict cryptographic parity with the web client (`ADR-014`, `ADR-016`, `ADR-020`), and zero duplication of the Cloudflare Workers/D1 backend.
+
+### Evaluated Alternatives
+1. **Standalone rewrite from scratch in Rust or Go:**
+   - Requires reimplementing and maintaining parallel Argon2id/PBKDF2 derivation, `item_key` wrapping, ECDH P-384 sharing, 3-way vault reconciliation, and `ADR-020` auth verification, increasing cryptographic drift risk and delaying delivery ahead of the desktop app (`v2.7.0`). **Rejected for `v2.6.0`.**
+2. **Node.js CLI relying on external npm packages (e.g., `commander`, `keytar`, `ssh2`):**
+   - Introduces fragile native addons (`node-gyp`) across operating systems and expands supply-chain vulnerability surface. **Rejected.**
+3. **Pure TypeScript/WebCrypto Core (`src/lib/cli/`) + Native Node.js 20+ Adapters (`cli/`) with Zero External Runtime Dependencies (Selected Option):**
+   - Directly reuses `src/lib/crypto/*` (`ADR-014`, `ADR-016`, `ADR-020`) and the shared reconciliation module `src/lib/sync/reconcileItems.ts`.
+   - Relies exclusively on Node.js 20+ built-in modules (`node:net`, `node:crypto`, `node:child_process`, `node:fs`, `node:os`, `node:path`, `node:readline`, `node:module`), adding **0 runtime dependencies** and bundling cleanly into `dist-cli/rpctl.mjs` (`49.20 kB` gzipped).
+
+### Decision
+1. **Pure Core + Native Adapter Separation (`src/lib/cli/` and `cli/`):**
+   - Pure modules (`args.ts`, `resolver.ts`, `remoteClient.ts`, `sshWire.ts`) remain OS-agnostic and unit-tested under dedicated Vitest coverage thresholds (`lines: 80, functions: 80, branches: 70`).
+   - Local cache `~/.revolt-pass/cli-vault.json` is written atomically with `0o700`/`0o600` permissions and stores only AES-256-GCM ciphertexts; `MasterKey`, `auth_key`, `session_token`, and plaintext never touch disk.
+2. **Ephemeral OS Keychain Custody Over `stdin` (`cli/keychain.ts`):**
+   - Unlocked sessions are stored with strict TTL enforcement (`--ttl`, default 30 min) in **Windows Credential Manager** (`Advapi32.dll` `CredWriteW`/`CredReadW`/`CredDeleteW` via PowerShell), **macOS Keychain** (`/usr/bin/security -i`), and **Linux Secret Service** (`secret-tool`), transferring secrets solely over `stdin` (zero `argv` leakage), auto-purging expired entries, zeroizing buffers (`fill(0)`), and providing headless CI fallback (`REVOLT_PASS_MASTER_PASSWORD`).
+3. **Diskless In-Memory Secret Injection (`rpctl run`, `cli/processRunner.ts`):**
+   - Resolves `rp://<item>/<field>` references and `.env` templates strictly inside child process memory (`shell: false`), scrubs `REVOLT_PASS_*` variables, supports live `[REDACTED:rpctl]` masking on `stdout`/`stderr` (`--mask`), and clears secret references in `finally`.
+4. **Zero-Knowledge SSH Agent (`rpctl ssh-agent`, `sshWire.ts`, `sshKeyCrypto.ts`, `sshAgentServer.ts`):**
+   - Implements the OpenSSH Agent wire protocol (`draft-miller-ssh-agent`) over a `0o600` Unix socket (Linux/macOS) or user-scoped Named Pipe `\\.\pipe\revolt-pass-ssh-agent-<user>` (Windows) with a `256 KiB` anti-DoS frame limit (`MAX_SSH_AGENT_FRAME_BYTES`).
+   - Serves `server_key` items in native OpenSSH (`BEGIN OPENSSH PRIVATE KEY`) and PKCS#8/PEM formats (including passphrases) for `ssh-ed25519`, `ecdsa-sha2-nistp256`/`384`/`521`, and `ssh-rsa` (`rsa-sha2-256`/`512`), featuring `SSH_AGENTC_LOCK`/`UNLOCK` (`scrypt` + `timingSafeEqual`), interactive `--confirm`, configurable `--ttl` auto-lock (default 15 min), and RAM key buffer zeroization.
+
+### Consequences
+* **Positive:**
+  * Exact cryptographic parity across PWA, MV3 Extension, and CLI without duplicating backend or crypto code.
+  * Zero added runtime dependencies (`pnpm audit` stays at `0` vulnerabilities) and zero plaintext secret files on disk.
+* **Negative / Trade-offs:**
+  * Requires Node.js `>= 20.0.0` on operator workstations (already standard across the Revolt Pass toolchain; native compiled Rust binaries remain targeted for the `v2.7.0` Tauri desktop app).

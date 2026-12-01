@@ -1,10 +1,13 @@
 {
   "name": "revolt-pass",
   "private": true,
-  "version": "2.5.2",
+  "version": "2.6.0",
   "description": "Zero-Knowledge Password, 2FA & Secrets Manager",
   "license": "AGPL-3.0-only",
   "type": "module",
+  "bin": {
+    "rpctl": "./dist-cli/rpctl.mjs"
+  },
   "engines": {
     "node": ">=20.0.0",
     "pnpm": ">=9.0.0"
@@ -14,6 +17,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "build:extension": "node scripts/build-extension.mjs",
+    "build:cli": "node scripts/build-cli.mjs",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
     "test": "vitest run",

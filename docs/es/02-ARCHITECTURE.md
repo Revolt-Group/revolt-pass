@@ -4,7 +4,7 @@
 | Metadato | Detalle |
 | :--- | :--- |
 | **Identificador de Documento** | `RP-ARCH-002` |
-| **Versión** | `2.5.2-PROD` |
+| **Versión** | `2.6.0-PROD` |
 | **Estado** | Aprobado / Especificación de Arquitectura |
 | **Dominio Productivo** | `https://<tu-dominio-o-subdominio>.workers.dev` |
 | **Pila Tecnológica** | React 19, TypeScript, Vite, Tailwind CSS, Workbox, Cloudflare Workers, Cloudflare D1 |
@@ -253,6 +253,18 @@ Para mantener a los usuarios al tanto de eventos de seguridad críticos sin comp
 * **Duress Vault Remoto (`GET/PUT /api/vault/duress` y `POST /api/security/duress-alert`):** Persistencia en D1 con validación estricta de `16,400 bytes` (`IV=12B`, `salt=16B`), KDF `argon2id` por defecto y registro de alertas silentes `SESSION_VERIFICATION` / `DURESS_ALERT`.
 * **Carpetas Cifradas (`GET/POST/DELETE /api/folders`):** El nombre de carpeta se cifra en cliente con AES-256-GCM (`folders.ts`) antes de almacenarse en D1.
 * **Emergency Kit QR:** El código QR SVG codifica exclusivamente `instanceUrl` para acceso rápido sin exponer blobs cifrados ni secretos en soporte impreso.
+
+---
+
+### 2.8 Arquitectura de la Herramienta CLI (`rpctl`) y Agente SSH Zero-Knowledge (`v2.6.0` — `ADR-021`)
+Para habilitar flujos headless de desarrolladores, DevOps y administradores sin añadir dependencias externas de runtime ni duplicar el backend, `rpctl` adopta una arquitectura de núcleo puro + adaptadores nativos Node.js 20+:
+* **Núcleo Puro (`src/lib/cli/`):** `args.ts` (parser estricto), `resolver.ts` (búsqueda/desambiguación polimórfica, TOTP RFC 6238, URIs `rp://<item>/<campo>`, plantillas `.env`, resolución en memoria purgando `REVOLT_PASS_*` y redacción `[REDACTED:rpctl]`), `remoteClient.ts` (cliente HTTP ZK sobre `ADR-020` con `X-Session-Token` deslizante, ETag 304, reconciliación 3-way compartida en `src/lib/sync/reconcileItems.ts`, carpetas E2EE y compartición ECDH P-384 `ADR-014`) y `sshWire.ts` (códec binario puro `draft-miller-ssh-agent` con límite `MAX_SSH_AGENT_FRAME_BYTES = 256 KiB` y fingerprints `SHA256:<base64>`).
+* **Adaptadores Node.js (`cli/`):**
+  - `localStore.ts`: caché local estrictamente cifrada en `~/.revolt-pass/cli-vault.json` (`0o700`/`0o600`, escritura atómica; jamás persiste claves ni texto plano).
+  - `keychain.ts`: custodia efímera con TTL vía `stdin` (Windows Credential Manager `Advapi32.dll`, macOS `/usr/bin/security -i`, Linux `secret-tool`, más fallback headless `REVOLT_PASS_MASTER_PASSWORD`).
+  - `clipboard.ts` & `processRunner.ts`: portapapeles con limpieza desacoplada a los 45s por SHA-256 y ejecutor `rpctl run -- <comando>` (`shell: false`, cero `.env` en disco, `--mask`).
+  - `sshKeyCrypto.ts` & `sshAgentServer.ts`: servidor OpenSSH Agent sobre Unix socket `0o600` (Linux/macOS) o Named Pipe de usuario `\\.\pipe\revolt-pass-ssh-agent-<usuario>` (Windows) para claves `server_key` en formato OpenSSH y PKCS#8/PEM (`ssh-ed25519`, `ecdsa-sha2-nistp256/384/521`, `ssh-rsa` `rsa-sha2-256/512`), con `SSH_AGENTC_LOCK`/`UNLOCK`, `--confirm`, `--ttl` y zeroización de buffers.
+* **Empaquetado y Worker:** `scripts/build-cli.mjs` genera `dist-cli/rpctl.mjs` (`172.39 kB`, `49.20 kB` gzip, `0` advertencias) expuesto vía `package.json` (`"bin": { "rpctl": "./dist-cli/rpctl.mjs" }`). En `src/worker/api.ts`, `parseDeviceName` identifica clientes `RevoltPass-CLI/` (ej. `"Windows · rpctl CLI"`, `"Linux · rpctl CLI"`, `"macOS · rpctl CLI"`). Sin cambios en el esquema D1.
 
 ---
 
@@ -779,7 +791,7 @@ El motor relacional SQLite subyacente a Cloudflare D1 se estructura mediante sen
 ```sql
 -- =====================================================================
 -- ESQUEMA D1: REVOLT PASS DATABASE (schema.sql)
--- Versión: 2.5.1 (vigente sin cambios de esquema en 2.5.2)
+-- Versión: 2.5.1 (vigente sin cambios de esquema en 2.5.2–2.6.0)
 -- Motor: Cloudflare D1 (SQLite Serverless)
 -- =====================================================================
 

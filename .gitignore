@@ -6,6 +6,7 @@ node_modules/
 # Production Build Outputs
 dist/
 dist-extension/
+dist-cli/
 dist-ssr/
 build/
 *.local

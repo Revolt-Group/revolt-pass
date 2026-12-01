@@ -4,7 +4,7 @@
 | Metadato | Detalle |
 | :--- | :--- |
 | **Identificador de Documento** | `RP-SEC-003` |
-| **Versión** | `2.5.2-PROD` |
+| **Versión** | `2.6.0-PROD` |
 | **Estado** | Aprobado / Especificación de Seguridad de Grado Criptográfico |
 | **Marco de Referencia** | OWASP ASVS v4.0, NIST SP 800-63B, RFC 6238, RFC 5869, RFC 9106 (Argon2), RFC 8291, RFC 8292, W3C WebAuthn Level 3 |
 | **Dominio Productivo** | `https://<tu-dominio-o-subdominio>.workers.dev` |
@@ -375,5 +375,15 @@ Los Hitos v2.5 y v2.5.1 introducen compartición asimétrica entre usuarios, rec
 ### 3.8 Seguridad de Cadena de Suministro y Auditoría Continua (`v2.5.2`)
 Para prevenir compromisos a través de dependencias transitivas o herramientas de compilación:
 * **Cero Vulnerabilidades Conocidas (`pnpm audit`):** A partir de `v2.5.2`, el árbol completo de dependencias opera con **0 vulnerabilidades** conocidas (remediación integral de 48 hallazgos mediante actualización de `devDependencies` a `vite ^8.4.0`, `vitest ^5.1.2`, `happy-dom ^21.0.4`, `wrangler ^4.169.1`, `sharp ^0.35.6` y `pnpm.overrides` de seguridad para dependencias transitivas).
-* **Gate Obligatorio en CI (`.github/workflows/ci.yml`):** Cada push y pull request hacia `main` ejecuta obligatoriamente `pnpm audit --audit-level=moderate` junto con `pnpm lint` (`oxlint`, 0 errores/advertencias), `pnpm typecheck`, `pnpm test:coverage`, `pnpm build` y `pnpm build:extension` (0 advertencias).
+* **Gate Obligatorio en CI (`.github/workflows/ci.yml`):** Cada push y pull request hacia `main` ejecuta obligatoriamente `pnpm audit --audit-level=moderate` junto con `pnpm lint` (`oxlint`, 0 errores/advertencias), `pnpm typecheck`, `pnpm test:coverage`, `pnpm build`, `pnpm build:extension` y `pnpm build:cli` (0 advertencias).
+
+---
+
+### 3.9 Seguridad de la Herramienta CLI (`rpctl`), Keychain del SO y Agente SSH (`v2.6.0` — `ADR-021`)
+La extensión de la superficie hacia terminal e IPC del sistema operativo preserva estrictamente las invariantes Zero-Knowledge:
+1. **Caché Cifrada Sin Secretos en Disco (`localStore.ts`):** `~/.revolt-pass/cli-vault.json` almacena exclusivamente blobs cifrados AES-256-GCM y metadatos no sensibles bajo permisos restrictivos (`0o700` en directorio, `0o600` en archivo, escritura atómica). `MasterKey`, `auth_key`, `session_token` y secretos en texto claro jamás se escriben en disco.
+2. **Custodia Efímera en Keychain del SO sin Fugas en `argv` (`keychain.ts`):** Todas las escrituras/lecturas a **Windows Credential Manager** (`Advapi32.dll` vía PowerShell), **macOS Keychain** (`/usr/bin/security -i`) y **Linux Secret Service** (`secret-tool`) transfieren credenciales estrictamente vía `stdin` (nunca en argumentos de proceso visibles en `ps`), aplican TTL estricto (30 min por defecto), purgan entradas expiradas y sobreescriben buffers con ceros (`fill(0)`).
+3. **Ejecución Segura de Subprocesos (`rpctl run`, `processRunner.ts`):** Invoca el comando hijo con `shell: false` evitando inyección de comandos, inyecta referencias `rp://<item>/<campo>` exclusivamente en memoria de proceso sin archivos `.env`, elimina todas las variables internas `REVOLT_PASS_*` antes del `spawn`, ofrece redacción en tiempo real `[REDACTED:rpctl]` en `stdout`/`stderr` (`--mask`) y limpia referencias en `finally`.
+4. **Portapapeles Condicional por SHA-256 (`clipboard.ts`):** Lanza un proceso limpiador desacoplado (`45s` por defecto) que borra el portapapeles únicamente si el digest SHA-256 actual coincide con el secreto copiado.
+5. **Aislamiento IPC y Criptografía del Agente SSH (`sshWire.ts`, `sshKeyCrypto.ts`, `sshAgentServer.ts`):** El socket se aísla por usuario (Unix socket `0o600` en Linux/macOS, Named Pipe `\\.\pipe\revolt-pass-ssh-agent-<usuario>` en Windows), impone un límite anti-DoS de `256 KiB` por trama (`MAX_SSH_AGENT_FRAME_BYTES`), valida `SSH_AGENTC_LOCK`/`UNLOCK` mediante `scrypt` + `timingSafeEqual`, soporta confirmación interactiva `--confirm`, auto-bloqueo configurable (`--ttl`, 15 min por defecto) y zeroización de buffers de claves privadas en RAM.
 

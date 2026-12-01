@@ -51,18 +51,20 @@ Antes de escribir código, por favor revisa nuestras reglas de arquitectura fund
    pnpm lint
    pnpm typecheck
    ```
-6. Compila la PWA y la extensión de navegador MV3 para producción (`0` advertencias):
+6. Compila la PWA, la extensión de navegador MV3 y la herramienta CLI `rpctl` para producción (`0` advertencias):
    ```bash
    pnpm build
    pnpm build:extension
+   pnpm build:cli
+   node dist-cli/rpctl.mjs --version
    ```
 
 ---
 
 ## 🧪 Pautas de Pruebas (Testing)
 
-Mantenemos una alta cobertura de pruebas para las primitivas criptográficas y la lógica de sincronización:
-* Las pruebas unitarias y de integración se ejecutan mediante **Vitest** (actualmente `212/212` pruebas pasando en `28` archivos de test).
+Mantenemos una alta cobertura de pruebas para las primitivas criptográficas, la lógica de sincronización y el núcleo CLI:
+* Las pruebas unitarias y de integración se ejecutan mediante **Vitest** (actualmente `223/223` pruebas pasando en `30` archivos de test).
 * Los archivos de prueba residen junto al código fuente (ej. `*.test.ts`).
 * Antes de enviar un Pull Request, asegúrate de que todas las verificaciones de CI pasen con `0` vulnerabilidades, `0` errores y `0` advertencias:
   ```bash
@@ -72,6 +74,7 @@ Mantenemos una alta cobertura de pruebas para las primitivas criptográficas y l
   pnpm typecheck
   pnpm build
   pnpm build:extension
+  pnpm build:cli
   ```
 
 ---

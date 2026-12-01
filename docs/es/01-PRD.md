@@ -4,7 +4,7 @@
 | Metadato | Detalle |
 | :--- | :--- |
 | **Identificador de Documento** | `RP-PRD-001` |
-| **Versión** | `2.5.2-PROD` |
+| **Versión** | `2.6.0-PROD` |
 | **Estado** | Aprobado / Especificación Canónica |
 | **Organización** | Revolt Group |
 | **Dominio Productivo** | `https://<tu-dominio-o-subdominio>.workers.dev` |
@@ -44,7 +44,7 @@ El diseño y desarrollo de Revolt Pass se rige de forma inflexible por cinco pri
 
 ## 3. Alcance del Producto (Scope Management)
 
-### 3.1 In-Scope (Alcance Comprometido e Implementado v1.0 — v2.5.2)
+### 3.1 In-Scope (Alcance Comprometido e Implementado v1.0 — v2.6.0)
 * **Suite de Secretos Polimórficos (v2.0.0):** Soporte canónico completo para 6 tipos de secretos: `totp`, `login` (con usuario, contraseña, generador CSPRNG, URLs, token 2FA integrado e historial cronológico de contraseñas), `card` (tarjeta, titular, caducidad, CVV/PIN con detección automática de marca), `note` (markdown seguro), `server_key` (host, puerto, usuario, clave pública, clave privada y passphrase) e `identity` (nombres, documentos, emails, teléfonos y direcciones).
 * **Cifrado de Sobre por Elemento (`item_key`):** Cada elemento posee una clave simétrica independiente AES-256 de 32 bytes envuelta bajo la clave maestra de la bóveda, garantizando aislamiento granular de secretos y compatibilidad para compartición asimétrica (v2.5.0).
 * **Papelera de Reciclaje con Purga Criptográfica a los 30 Días:** Borrado suave con marcado `deleted_at`, visualización con cuenta regresiva de expiración, restauración en 1 clic y destrucción definitiva automática tras 30 días sin residuos en el texto cifrado.
@@ -91,10 +91,10 @@ El diseño y desarrollo de Revolt Pass se rige de forma inflexible por cinco pri
   * Contraseña bajo coacción y bóveda señuelo de tamaño constante (`16,400 bytes` Chaff, `ADR-019`, entregada en `v2.5.0`) persistida en D1 con alertas silentes reales y KDF `argon2id` por defecto (`v2.5.1`).
   * Extensión de navegador Manifest V3 (`ADR-018`, entregada en `v2.5.0` / empaquetable en `v2.5.1`) con aislamiento `eTLD+1`, sincronización remota ZK y desbloqueo por PIN rápido.
   * Carpetas organizacionales cifradas extremo a extremo (`GET/POST/DELETE /api/folders`, `v2.5.1`).
+  * Herramienta CLI (`rpctl`) & Agente SSH Zero-Knowledge (`ADR-021`, `v2.6.0`): cliente de terminal sin dependencias externas (`dist-cli/rpctl.mjs`), custodia efímera en Keychain del SO con TTL, inyección en memoria `rpctl run -- <cmd>` (`rp://`, `--mask`) y Agente SSH (`OpenSSH` / `PKCS#8` sobre socket IPC de usuario).
   * Auditoría de contraseñas filtradas HaveIBeenPwned (HIBP) bajo k-Anonymity SHA-1 (`ADR-011`, `v1.3.0` / `v2.5.0`).
 
-### 3.2 Out-of-Scope (Diferido a Versiones Futuras v2.6.0 / v2.7.0 / v3.0.0+)
-* Herramienta CLI de terminal (`rpctl`), inyección de secretos en variables de entorno y Agente SSH (planificada para **Hito v2.6.0**).
+### 3.2 Out-of-Scope (Diferido a Versiones Futuras v2.7.0 / v3.0.0+)
 * Aplicación de escritorio compilada nativa con integración a Windows Hello / Touch ID directo en Rust (`Tauri v2`) y auto-updater firmado (planificada para **Hito v2.7.0**).
 * Backend Self-Hosted desacoplado (`Docker Compose / VPS`), bóvedas organizacionales multiempresa o directorios centralizados LDAP/SSO corporativos (diferidos a **Hito v3.0.0+**).
 * Soporte para tokens de hardware U2F propietarios que no implementen la capa estándar FIDO2/WebAuthn.

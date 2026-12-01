@@ -5,7 +5,18 @@
  */
 
 import type { Folder, LocalUserConfig } from '../../types/vault.ts';
-import type { ApiResponse, FolderRecord } from '../../worker/types.ts';
+
+export interface EncryptedFolderRecord {
+  id: string;
+  user_id: string;
+  encrypted_name: string;
+  created_at: number;
+}
+
+interface FolderApiResponse<T> {
+  success: boolean;
+  data?: T;
+}
 import {
   AES_GCM_IV_LENGTH_BYTES,
   AES_GCM_TAG_LENGTH_BITS,
@@ -87,7 +98,7 @@ export async function fetchRemoteFolders(
   userConfig: LocalUserConfig,
   masterKey: CryptoKey,
   apiBaseUrl = ''
-): Promise<{ folders: Folder[]; rawRecords: FolderRecord[] } | null> {
+): Promise<{ folders: Folder[]; rawRecords: EncryptedFolderRecord[] } | null> {
   if (!userConfig.user_id || !userConfig.session_token) return null;
 
   try {
@@ -99,7 +110,7 @@ export async function fetchRemoteFolders(
       },
     });
     if (!res.ok) return null;
-    const json = (await res.json()) as ApiResponse<{ folders: FolderRecord[] }>;
+    const json = (await res.json()) as FolderApiResponse<{ folders: EncryptedFolderRecord[] }>;
     const rawRecords = json.data?.folders || [];
     const folders = await decryptFolderRecords(rawRecords, userConfig.user_id, masterKey);
     return { folders, rawRecords };
@@ -113,7 +124,7 @@ export async function createRemoteFolder(
   name: string,
   masterKey: CryptoKey,
   apiBaseUrl = ''
-): Promise<{ folder: Folder; rawRecord: FolderRecord } | null> {
+): Promise<{ folder: Folder; rawRecord: EncryptedFolderRecord } | null> {
   if (!userConfig.user_id || !userConfig.session_token || !name.trim()) return null;
 
   const encryptedName = await encryptFolderName(name, masterKey);
@@ -131,7 +142,7 @@ export async function createRemoteFolder(
     throw new Error('No se pudo crear la carpeta');
   }
 
-  const json = (await res.json()) as ApiResponse<{ folder: FolderRecord }>;
+  const json = (await res.json()) as FolderApiResponse<{ folder: EncryptedFolderRecord }>;
   const rawRecord = json.data?.folder;
   if (!rawRecord) return null;
 

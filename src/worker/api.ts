@@ -181,7 +181,9 @@ export function parseDeviceName(userAgent?: string | null): string {
   // Firefox on iOS uses "FxiOS/" and Chrome on iOS uses "CriOS/".
   // Chrome must be evaluated BEFORE Safari (Chrome includes "Safari/").
   let browser = "Navegador";
-  if (
+  if (ua.includes("RevoltPass-CLI/")) {
+    browser = "rpctl CLI";
+  } else if (
     ua.includes("OPR/") ||
     ua.includes("OPT/") ||
     ua.includes("Opera/") ||

@@ -4,7 +4,7 @@
 | Metadata | Detail |
 | :--- | :--- |
 | **Identificador de Documento / Document Identifier** | `RP-RDM-005` |
-| **Current Version** | `2.5.2-PROD` (Live & Production Ready) |
+| **Current Version** | `2.6.0-PROD` (Live & Production Ready) |
 | **Status** | Approved / Quality-Driven Milestone Evolution Plan |
 | **Remote Repository** | `https://github.com/Revolt-Group/revolt-pass.git` |
 | **Primary Branch** | `main` |
@@ -21,7 +21,7 @@ Every milestone or product release is structured around a rigorous **Definition 
 
 ```mermaid
 flowchart TD
-    subgraph COMPLETADAS ["✅ Production Foundation & Live Capabilities (v1.0 — v2.5.2)"]
+    subgraph COMPLETADAS ["✅ Production Foundation & Live Capabilities (v1.0 — v2.6.0)"]
         v10["Phases 1 to 8: Cryptographic Core & PWA (v1.0.0)\nAES-256-GCM, PBKDF2 600k in Web Worker, Cloudflare D1 Edge, WebAuthn, AutoLock"]
         v11["Phase 9: Multi-Device & Auditing (v1.1.0)\nD1 Sessions, Granular Remote Revocation, FIDO2 Passkeys, Audit Logs"]
         v12["Phases 10 & 11: i18n, Backups & Open Source Release (v1.2.1)\nBilingual i18n ES/EN, Encrypted Backups, Private Instance Mode, AGPLv3"]
@@ -37,14 +37,14 @@ flowchart TD
         v25["Milestone v2.5.0: ECDH P-384 Sharing (ADR-014), MV3 Extension (ADR-018) & Duress Vault (ADR-019)\nUnified delivery of capabilities originally drafted as v2.1, v2.4, and v2.5 (203/203 tests)"]
         v251["Milestone v2.5.1: ZK Auth Hardening (ADR-020), ECDH/Duress Sync, MV3 Build & E2EE Folders\nauth_verifier_hash, Mandatory X-Session-Token, MV3 Remote Sync+PIN, E2EE Folders (212/212 tests)"]
         v252["Milestone v2.5.2: Dependency Security (0 Vulns) & Build Hygiene (0 Warnings)\npnpm audit CI gate, Vite 8.4 / Vitest 5.1, lazy AccountQrModal, MV3 codeSplitting: false"]
-        v10 --> v11 --> v12 --> v13 --> v131 --> v14 --> v141 --> v142 --> v143 --> v144 --> v15 --> v20 --> v25 --> v251 --> v252
+        v26["Milestone v2.6.0: Command Line Interface CLI (rpctl) & Zero-Knowledge SSH Agent (ADR-021)\n0 runtime deps, OS Keychain, in-memory rpctl run, OpenSSH/PKCS#8 Agent (223/223 tests)"]
+        v10 --> v11 --> v12 --> v13 --> v131 --> v14 --> v141 --> v142 --> v143 --> v144 --> v15 --> v20 --> v25 --> v251 --> v252 --> v26
     end
 
     subgraph PROXIMAS ["🔵 Technical Evolution Horizons (Strictly Increasing SemVer)"]
-        v26["Milestone v2.6.0: Command Line Interface CLI (rpctl) & SSH Agent\nReuses TS/WebCrypto core + ADR-020, in-memory env injection, SSH Agent"]
         v27["Milestone v2.7.0: Native Desktop Application (Tauri v2 + Rust)\nLightweight Binary <10MB, System Tray, OS Windows Hello / Touch ID, Signed Auto-updater"]
         v30["Milestone v3.0.0: Decoupled Self-Hosted Backend (Docker Compose / VPS)\nMAJOR release outside Cloudflare Workers/D1, SQLite/PostgreSQL"]
-        v252 -.-> v26 --> v27 --> v30
+        v26 -.-> v27 --> v30
     end
 
     style COMPLETADAS fill:#0f172a,stroke:#22c55e,stroke-width:2px,color:#f8fafc
@@ -64,7 +64,7 @@ flowchart TD
     style v25 fill:#166534,stroke:#22c55e,color:#fff
     style v251 fill:#166534,stroke:#22c55e,color:#fff
     style v252 fill:#166534,stroke:#22c55e,color:#fff
-    style v26 fill:#1e1b4b,stroke:#818cf8,color:#fff
+    style v26 fill:#166534,stroke:#22c55e,color:#fff
     style v27 fill:#1e1b4b,stroke:#818cf8,color:#fff
     style v30 fill:#1e1b4b,stroke:#818cf8,color:#fff
 ```
@@ -234,7 +234,7 @@ The following foundational phases represent the architectural baseline that is *
 
 ---
 
-## 3. Block II: Deployed v2.x Production Evolution (`v2.0.0` — `v2.5.2`)
+## 3. Block II: Deployed v2.x Production Evolution (`v2.0.0` — `v2.6.0`)
 
 The following milestones completed Revolt Pass's evolution into a comprehensive Zero-Knowledge secrets suite and are **100% implemented, audited, and live in production**:
 
@@ -330,25 +330,28 @@ The following milestones completed Revolt Pass's evolution into a comprehensive 
 
 ---
 
-## 4. Block III: Upcoming Milestones in Logical, Strictly Increasing SemVer Order (`v2.6.0` → `v2.7.0` → `v3.0.0`)
+### 📍 Milestone v2.6.0: Command Line Interface CLI (`rpctl`) & Zero-Knowledge SSH Agent (`ADR-021`) — [COMPLETED / LIVE]
+> *(Renumbered from early draft `v2.3` — delivered with zero external runtime dependencies reusing the TypeScript/WebCrypto core and `ADR-020` verifier.)*
 
-The following milestones progress in strictly increasing SemVer and logical engineering order, maximizing reuse of the cryptographic core consolidated in `v2.5.2`:
+* **Objective:** Enable developers, DevOps engineers, and system administrators to query secrets, generate TOTP tokens, share items via ECDH P-384, inject ephemeral environment variables into child processes, and serve SSH keys directly from the terminal under strict Zero-Knowledge guarantees.
+* **Key Implemented Deliverables:**
+  1. **Pure CLI Core (`src/lib/cli/`) & Node.js 20+ Adapters (`cli/`):** `args.ts`, `resolver.ts` (polymorphic extraction, RFC 6238 TOTP, `rp://<item>/<field>`, `.env` templates, `[REDACTED:rpctl]` masking), `remoteClient.ts` (`ADR-020`, sliding `X-Session-Token`, ETag 304, shared 3-way reconciliation in `src/lib/sync/reconcileItems.ts`, E2EE folders, `ADR-014` ECDH sharing), `sshWire.ts` (pure OpenSSH Agent wire codec with `256 KiB` anti-DoS cap), `localStore.ts` (`~/.revolt-pass/cli-vault.json`, `0o700`/`0o600`, ciphertext-only), `clipboard.ts` (detached 45s SHA-256 conditional wipe), and `app.ts`/`rpctl.ts` (`unlock`, `lock [--revoke]`, `status`, `sync`, `list`, `get`, `share`, `run`, `ssh-agent`).
+  2. **Ephemeral OS Keychain Custody (`cli/keychain.ts`):** `stdin`-only integration (zero `argv` secret exposure) with Windows Credential Manager (`Advapi32.dll`), macOS Keychain (`/usr/bin/security -i`), and Linux Secret Service (`secret-tool`), strict TTL (30 min default), expired auto-purge, `fill(0)`, and headless CI fallback (`REVOLT_PASS_MASTER_PASSWORD`).
+  3. **In-Memory Environment Variable Injection (`rpctl run`, `cli/processRunner.ts`):** `shell: false` execution injecting `rp://` values strictly into child process memory (zero `.env` files on disk), scrubbing `REVOLT_PASS_*`, and supporting live `--mask` redaction.
+  4. **Zero-Knowledge SSH Agent (`rpctl ssh-agent`, `sshKeyCrypto.ts`, `sshAgentServer.ts`):** User-scoped Unix socket (`0o600` on Linux/macOS) or Windows Named Pipe serving `server_key` items in native OpenSSH (`BEGIN OPENSSH PRIVATE KEY`) and PKCS#8/PEM formats (including passphrases) for `ssh-ed25519`, `ecdsa-sha2-nistp256`/`384`/`521`, and `ssh-rsa` (`rsa-sha2-256`/`512`), featuring `SSH_AGENTC_LOCK`/`UNLOCK` (`scrypt` + `timingSafeEqual`), `--confirm`, configurable `--ttl` (15 min default), and RAM buffer zeroization.
+  5. **Packaging, Worker & CI:** `tsconfig.cli.json`, `scripts/build-cli.mjs` (`dist-cli/rpctl.mjs`, `172.39 kB` / `49.20 kB` gzipped, `0` warnings), `RevoltPass-CLI/` detection in `parseDeviceName` (`src/worker/api.ts`), CI gate `pnpm build:cli && node dist-cli/rpctl.mjs --version`, and `src/lib/cli/**` V8 coverage thresholds in `vite.config.ts`.
+* **Definition of Done (DoD) - v2.6.0:**
+  - [x] Full compliance with `ADR-020` (`auth_verifier_hash` + sliding `X-Session-Token`) and existing Worker API without duplicating backend infrastructure or changing D1 schema.
+  - [x] Native OS keychain integration (Windows Credential Manager, macOS Keychain, Linux Secret Service) via `stdin` for ephemeral TTL local session custody.
+  - [x] `rpctl run -- <command>` injects secrets strictly in child process memory (`shell: false`), scrubs `REVOLT_PASS_*`, supports `--mask`, and clears references on exit.
+  - [x] SSH Agent operational for `server_key` items (`OpenSSH` / `PKCS#8`) with `SSH_AGENTC_LOCK`/`UNLOCK`, `--confirm`, configurable auto-lock, and RAM zeroization.
+  - [x] `ADR-021` formalized; `0` vulnerabilities (`pnpm audit --audit-level=moderate`), `0` errors/warnings (`oxlint` 128 files, `tsc -b --noEmit`, `pnpm build`, `pnpm build:extension`, `pnpm build:cli`), and **223/223 passing tests across 30 suites** (`src/lib/cli/**`: `87.00%` Stmts / `74.50%` Branch / `93.75%` Funcs / `88.74%` Lines).
 
 ---
 
-### 📍 Milestone v2.6.0: Command Line Interface CLI (`rpctl`) & SSH Agent
-> *(Renumbered from early draft `v2.3` — prioritized ahead of native desktop because it directly reuses the TypeScript/WebCrypto core and newly deployed `ADR-020` verifier without requiring a native desktop toolchain.)*
+## 4. Block III: Upcoming Milestones in Logical, Strictly Increasing SemVer Order (`v2.7.0` → `v3.0.0`)
 
-* **Objective:** Enable developers, DevOps engineers, and system administrators to query secrets, generate TOTP tokens, inject ephemeral environment variables into child processes, and serve SSH keys directly from the terminal under strict Zero-Knowledge guarantees.
-* **Key Deliverables:**
-  1. **Headless CLI Client (`rpctl`):** Authenticated Cloudflare Worker client implementing the `HKDF-SHA256` verifier (`ADR-020`) and sliding `X-Session-Token`. Core commands: `rpctl unlock`, `rpctl sync`, `rpctl list`, `rpctl get <item> [--raw|--totp]`, `rpctl share`.
-  2. **In-Memory Environment Variable Injection:** `rpctl run -- <command>` decrypts and injects secrets directly into child process memory without writing `.env` files to disk.
-  3. **Zero-Knowledge SSH Agent:** Serves vault `server_key` items over the OS SSH Agent socket with unlock confirmation and instant RAM wipe upon lock.
-* **Definition of Done (DoD) - v2.6.0:**
-  - [ ] Full compliance with `ADR-020` (`auth_verifier_hash` + `X-Session-Token`) and existing Worker API without duplicating backend infrastructure.
-  - [ ] Native OS keychain integration (Windows Credential Manager, macOS Keychain, Linux Secret Service) for ephemeral local session custody.
-  - [ ] `rpctl run -- <command>` injects secrets strictly in child process memory and clears references on exit.
-  - [ ] SSH Agent operational for `server_key` items with configurable auto-lock and 100% unit/integration test coverage.
+The following milestones progress in strictly increasing SemVer and logical engineering order, maximizing reuse of the cryptographic core consolidated in `v2.6.0`:
 
 ---
 

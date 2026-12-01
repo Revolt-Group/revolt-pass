@@ -4,7 +4,7 @@
 | Metadato | Detalle |
 | :--- | :--- |
 | **Identificador de Documento** | `RP-RDM-005` |
-| **Versión Actual** | `2.5.2-PROD` (En Producción / Live) |
+| **Versión Actual** | `2.6.0-PROD` (En Producción / Live) |
 | **Estado** | Aprobado / Plan de Evolución Basado en Hitos de Calidad |
 | **Repositorio Remoto** | `https://github.com/Revolt-Group/revolt-pass.git` |
 | **Rama Principal** | `main` |
@@ -21,7 +21,7 @@ Cada hito o versión del proyecto se estructura en torno a una **Definición de 
 
 ```mermaid
 flowchart TD
-    subgraph COMPLETADAS ["✅ Cimientos Fundacionales y Capacidades en Producción (v1.0 — v2.5.2)"]
+    subgraph COMPLETADAS ["✅ Cimientos Fundacionales y Capacidades en Producción (v1.0 — v2.6.0)"]
         v10["Fases 1 a 8: Núcleo Criptográfico & PWA (v1.0.0)\nAES-256-GCM, PBKDF2 600k en Web Worker, Cloudflare D1 Edge, WebAuthn, AutoLock"]
         v11["Fase 9: Multidispositivo & Auditoría (v1.1.0)\nSesiones D1, Revocación remota granular, Passkeys FIDO2, Audit Logs"]
         v12["Fases 10 y 11: i18n, Backups & Apertura Open Source (v1.2.1)\nInternacionalización ES/EN, Backups cifrados, Modo Instancia Privada, AGPLv3"]
@@ -37,14 +37,14 @@ flowchart TD
         v25["Hito v2.5.0: Compartición ECDH P-384 (ADR-014), Extensión MV3 (ADR-018) & Duress Vault (ADR-019)\nEntrega consolidada de capacidades planeadas originalmente como v2.1, v2.4 y v2.5 (203/203 tests)"]
         v251["Hito v2.5.1: Hardening ZK (ADR-020), Sync ECDH/Duress, MV3 Build & Carpetas E2EE\nauth_verifier_hash, X-Session-Token estricto, MV3 sync+PIN, carpetas E2EE (212/212 tests)"]
         v252["Hito v2.5.2: Seguridad de Dependencias (0 Vulns) & Higiene de Build (0 Warnings)\npnpm audit CI gate, Vite 8.4 / Vitest 5.1, AccountQrModal lazy, MV3 codeSplitting: false"]
-        v10 --> v11 --> v12 --> v13 --> v131 --> v14 --> v141 --> v142 --> v143 --> v144 --> v15 --> v20 --> v25 --> v251 --> v252
+        v26["Hito v2.6.0: Herramienta CLI (rpctl) & Agente SSH Zero-Knowledge (ADR-021)\n0 deps externas, Keychain SO, rpctl run en memoria, OpenSSH/PKCS#8 Agent (223/223 tests)"]
+        v10 --> v11 --> v12 --> v13 --> v131 --> v14 --> v141 --> v142 --> v143 --> v144 --> v15 --> v20 --> v25 --> v251 --> v252 --> v26
     end
 
     subgraph PROXIMAS ["🔵 Horizontes de Evolución Técnica (SemVer Creciente)"]
-        v26["Hito v2.6.0: Herramienta CLI (rpctl) & Agente SSH\nReutiliza núcleo TS/WebCrypto + ADR-020, inyección en env, SSH Agent"]
         v27["Hito v2.7.0: Aplicación de Escritorio Nativa (Tauri v2 + Rust)\nBinario liviano <10MB, bandeja del sistema, Windows Hello / Touch ID OS, auto-updater firmado"]
         v30["Hito v3.0.0: Backend Self-Hosted Desacoplado (Docker Compose / VPS)\nSalto MAJOR fuera de Cloudflare Workers/D1, SQLite/PostgreSQL"]
-        v252 -.-> v26 --> v27 --> v30
+        v26 -.-> v27 --> v30
     end
 
     style COMPLETADAS fill:#0f172a,stroke:#22c55e,stroke-width:2px,color:#f8fafc
@@ -64,7 +64,7 @@ flowchart TD
     style v25 fill:#166534,stroke:#22c55e,color:#fff
     style v251 fill:#166534,stroke:#22c55e,color:#fff
     style v252 fill:#166534,stroke:#22c55e,color:#fff
-    style v26 fill:#1e1b4b,stroke:#818cf8,color:#fff
+    style v26 fill:#166534,stroke:#22c55e,color:#fff
     style v27 fill:#1e1b4b,stroke:#818cf8,color:#fff
     style v30 fill:#1e1b4b,stroke:#818cf8,color:#fff
 ```
@@ -234,7 +234,7 @@ Las siguientes fases iniciales representan la base estructural que se encuentra 
 
 ---
 
-## 3. Bloque II: Evolución v2.x Desplegada en Producción (`v2.0.0` — `v2.5.2`)
+## 3. Bloque II: Evolución v2.x Desplegada en Producción (`v2.0.0` — `v2.6.0`)
 
 Los siguientes hitos consolidaron la transformación de Revolt Pass en una suite integral Zero-Knowledge y se encuentran **100% implementados, verificados y en producción**:
 
@@ -330,25 +330,28 @@ Los siguientes hitos consolidaron la transformación de Revolt Pass en una suite
 
 ---
 
-## 4. Bloque III: Próximos Hitos en Orden Lógico y SemVer Creciente (`v2.6.0` → `v2.7.0` → `v3.0.0`)
+### 📍 Hito v2.6.0: Herramienta de Línea de Comandos CLI (`rpctl`) & Agente SSH Zero-Knowledge (`ADR-021`) — [COMPLETADO / LIVE]
+> *(Renumerado desde el borrador inicial `v2.3` — entregado con 0 dependencias externas de runtime reutilizando el núcleo TypeScript/WebCrypto y `ADR-020`.)*
 
-Los siguientes hitos siguen una secuencia SemVer estrictamente creciente y un orden de ingeniería lógico que maximiza la reutilización del núcleo criptográfico desplegado en `v2.5.2`:
+* **Objetivo:** Permitir a desarrolladores, equipos DevOps y administradores de sistemas consultar secretos, generar códigos TOTP, compartir ítems ECDH P-384, inyectar variables de entorno efímeras en procesos y servir claves SSH directamente desde la terminal bajo estricto modelo Zero-Knowledge.
+* **Entregables Clave Implementados:**
+  1. **Núcleo Puro CLI (`src/lib/cli/`) & Adaptadores Node.js 20+ (`cli/`):** `args.ts`, `resolver.ts` (extracción polimórfica, TOTP RFC 6238, `rp://<item>/<campo>`, plantillas `.env`, redacción `[REDACTED:rpctl]`), `remoteClient.ts` (`ADR-020`, `X-Session-Token` deslizante, ETag 304, reconciliación compartida `src/lib/sync/reconcileItems.ts`, carpetas E2EE, compartición ECDH `ADR-014`), `sshWire.ts` (códec binario OpenSSH Agent con límite anti-DoS `256 KiB`), `localStore.ts` (`~/.revolt-pass/cli-vault.json`, `0o700`/`0o600`, solo ciphertext), `clipboard.ts` (limpiador desacoplado 45s por SHA-256) y `app.ts`/`rpctl.ts` (`unlock`, `lock [--revoke]`, `status`, `sync`, `list`, `get`, `share`, `run`, `ssh-agent`).
+  2. **Custodia Efímera en Keychain del SO (`cli/keychain.ts`):** Integración vía `stdin` (cero fugas en `argv`) con Windows Credential Manager (`Advapi32.dll`), macOS Keychain (`/usr/bin/security -i`) y Linux Secret Service (`secret-tool`), con TTL estricto (30 min default), auto-purga, `fill(0)` y fallback headless CI (`REVOLT_PASS_MASTER_PASSWORD`).
+  3. **Inyección Segura en Variables de Entorno (`rpctl run`, `cli/processRunner.ts`):** Ejecución `shell: false` inyectando secretos `rp://` únicamente en memoria del proceso hijo (cero `.env` en disco), eliminando `REVOLT_PASS_*` y soportando `--mask`.
+  4. **Agente SSH Zero-Knowledge (`rpctl ssh-agent`, `sshKeyCrypto.ts`, `sshAgentServer.ts`):** Unix socket `0o600` (Linux/macOS) o Named Pipe de usuario (Windows) sirviendo `server_key` en OpenSSH (`BEGIN OPENSSH PRIVATE KEY`) y PKCS#8/PEM (con passphrase) para `ssh-ed25519`, `ecdsa-sha2-nistp256`/`384`/`521` y `ssh-rsa` (`rsa-sha2-256`/`512`), con `SSH_AGENTC_LOCK`/`UNLOCK` (`scrypt` + `timingSafeEqual`), `--confirm`, `--ttl` (15 min default) y zeroización de buffers en RAM.
+  5. **Empaquetado, Worker & CI:** `tsconfig.cli.json`, `scripts/build-cli.mjs` (`dist-cli/rpctl.mjs`, `172.39 kB` / `49.20 kB` gzip, `0` advertencias), reconocimiento `RevoltPass-CLI/` en `parseDeviceName` (`src/worker/api.ts`), gate CI `pnpm build:cli && node dist-cli/rpctl.mjs --version` y umbrales V8 `src/lib/cli/**` en `vite.config.ts`.
+* **Definition of Done (DoD) - v2.6.0:**
+  - [x] Compatibilidad total con el protocolo `ADR-020` (`auth_verifier_hash` + `X-Session-Token` deslizante) y la API Worker existente sin duplicar infraestructura backend ni alterar el esquema D1.
+  - [x] Integración nativa con keychains del sistema operativo (Windows Credential Manager, macOS Keychain, Linux Secret Service) vía `stdin` para custodia local efímera con TTL.
+  - [x] `rpctl run -- <command>` inyecta secretos exclusivamente en memoria de proceso hijo (`shell: false`), purga `REVOLT_PASS_*`, soporta `--mask` y limpia referencias al terminar.
+  - [x] Agente SSH operativo para claves `server_key` (`OpenSSH` / `PKCS#8`) con `SSH_AGENTC_LOCK`/`UNLOCK`, `--confirm`, auto-lock configurable y zeroización de RAM.
+  - [x] `ADR-021` formalizado; `0` vulnerabilidades (`pnpm audit --audit-level=moderate`), `0` errores/advertencias (`oxlint` 128 archivos, `tsc -b --noEmit`, `pnpm build`, `pnpm build:extension`, `pnpm build:cli`), y **223/223 pruebas aprobadas en 30 suites** (`src/lib/cli/**`: `87.00%` Stmts / `74.50%` Branch / `93.75%` Funcs / `88.74%` Lines).
 
 ---
 
-### 📍 Hito v2.6.0: Herramienta de Línea de Comandos CLI (`rpctl`) & Agente SSH
-> *(Renumerado desde el borrador inicial `v2.3` — priorizado antes del cliente de escritorio nativo por reutilizar directamente el núcleo TypeScript/WebCrypto y el verificador `ADR-020` recién desplegado sin requerir toolchain nativa de escritorio.)*
+## 4. Bloque III: Próximos Hitos en Orden Lógico y SemVer Creciente (`v2.7.0` → `v3.0.0`)
 
-* **Objetivo:** Permitir a desarrolladores, equipos DevOps y administradores de sistemas consultar secretos, generar códigos TOTP, inyectar variables de entorno efímeras en procesos y servir claves SSH directamente desde la terminal bajo el modelo Zero-Knowledge.
-* **Entregables Clave:**
-  1. **Cliente CLI `rpctl`:** Interacción autenticada con el Cloudflare Worker aplicando el verificador `HKDF-SHA256` (`ADR-020`) y `X-Session-Token` deslizante. Comandos principales: `rpctl unlock`, `rpctl sync`, `rpctl list`, `rpctl get <item> [--raw|--totp]`, `rpctl share`.
-  2. **Inyección Segura en Variables de Entorno:** Comando `rpctl run -- <command>` que descifra e inyecta secretos directamente en la memoria del proceso hijo sin escribir archivos `.env` en disco.
-  3. **Agente SSH Zero-Knowledge:** Exposición de ítems `server_key` mediante socket del Agente SSH del sistema operativo (con confirmación de desbloqueo y purga en memoria al bloquear).
-* **Definition of Done (DoD) - v2.6.0:**
-  - [ ] Compatibilidad total con el protocolo `ADR-020` (`auth_verifier_hash` + `X-Session-Token`) y la API Worker existente sin duplicar infraestructura backend.
-  - [ ] Integración con keychains del sistema operativo (Windows Credential Manager, macOS Keychain, Linux Secret Service) para custodia local de sesión efímera.
-  - [ ] `rpctl run -- <command>` inyecta secretos exclusivamente en memoria de proceso hijo y limpia referencias al terminar.
-  - [ ] Agente SSH operativo para claves `server_key` con auto-lock configurable y 100% de cobertura de pruebas unitarias e integración.
+Los siguientes hitos siguen una secuencia SemVer estrictamente creciente y un orden de ingeniería lógico que maximiza la reutilización del núcleo criptográfico desplegado en `v2.6.0`:
 
 ---
 

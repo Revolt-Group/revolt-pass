@@ -7,6 +7,35 @@ y este proyecto se rige por [Control Semántico de Versiones (SemVer)](https://s
 
 ---
 
+## [2.6.0] - 2026-12-01
+
+### Añadido
+- **Herramienta CLI de Línea de Comandos (`rpctl`) & Agente SSH Zero-Knowledge (`ADR-021`):**
+  - **Cero Dependencias Externas de Runtime:** Construida íntegramente reutilizando el núcleo criptográfico TypeScript/WebCrypto existente (`src/lib/crypto/*`, `ADR-014`, `ADR-016`, `ADR-020`) y módulos nativos de Node.js 20+ (`node:net`, `node:crypto`, `node:child_process`, `node:fs`, `node:os`, `node:path`, `node:readline`, `node:module`), manteniendo `pnpm audit` en **0 vulnerabilidades**.
+  - **Núcleo Puro CLI (`src/lib/cli/`):**
+    - `args.ts`: parser estricto de subcomandos, flags y ayuda (`--help` / `--version`).
+    - `resolver.ts`: resolución/desambiguación de ítems (`resolveVaultItem`), extractor polimórfico (`extractItemField` con TOTP RFC 6238, `password`, `username`, `api_token`, `private_key`, `public_key`, `passphrase`, `notes`, `card_number`, `cvv`, `pin`, `custom:<campo>`), analizador de URIs `rp://<item>/<campo>` y plantillas `.env` (`parseEnvTemplateFile`), resolución en memoria purgando variables `REVOLT_PASS_*` (`resolveEnvironmentSecrets`) y redacción en tiempo real `[REDACTED:rpctl]` (`redactSecrets`).
+    - `remoteClient.ts`: cliente HTTP Zero-Knowledge 100% compatible con la API Worker existente (`ADR-020` `deriveAuthKey` + `X-Session-Token` deslizante + `X-New-Session-Token`, `GET /api/time`, `GET/PUT /api/vault` con ETag 304 y reconciliación 3-way compartida vía `src/lib/sync/reconcileItems.ts`, `GET /api/folders` E2EE y compartición ECDH P-384 `ADR-014`).
+    - `sshWire.ts`: códec binario puro del protocolo OpenSSH Agent (`draft-miller-ssh-agent`), soporte `mpint`, decodificador incremental con límite anti-DoS (`MAX_SSH_AGENT_FRAME_BYTES = 256 KiB`) y huellas `SHA256:<base64>`.
+  - **Adaptadores Nativos Node.js (`cli/`):**
+    - `localStore.ts`: caché local estrictamente cifrada en `~/.revolt-pass/cli-vault.json` (`0o700` / `0o600`, escritura atómica; jamás persiste `MasterKey`, `auth_key`, `session_token` ni texto plano).
+    - `keychain.ts`: custodia efímera de sesión con TTL estricto (`--ttl`, default 30 min) vía `stdin` (cero fugas en `argv`) en **Windows Credential Manager** (`Advapi32.dll` `CredWriteW`/`CredReadW`/`CredDeleteW`), **macOS Keychain** (`/usr/bin/security -i`) y **Linux Secret Service** (`secret-tool`), con fallback headless CI (`REVOLT_PASS_MASTER_PASSWORD`), auto-purga de sesiones expiradas y zeroización (`fill(0)`).
+    - `clipboard.ts`: copiado multiplataforma con limpiador desacoplado (`45s` por defecto) que borra el portapapeles únicamente si el hash SHA-256 actual coincide.
+    - `processRunner.ts`: ejecutor `rpctl run -- <comando>` (`shell: false`) inyectando secretos `rp://` solo en memoria del proceso hijo (cero `.env` en disco), eliminando `REVOLT_PASS_*`, con `--mask` para redactar fugas en `stdout`/`stderr` y limpieza en `finally`.
+    - `sshKeyCrypto.ts` & `sshAgentServer.ts`: **Agente SSH Zero-Knowledge** (`rpctl ssh-agent start|status|list-keys`) sobre Unix socket `0o600` (Linux/macOS) o Named Pipe de usuario `\\.\pipe\revolt-pass-ssh-agent-<usuario>` (Windows). Soporta claves `server_key` en formato nativo OpenSSH (`BEGIN OPENSSH PRIVATE KEY`) y PKCS#8/PEM (incluso con `passphrase`) para `ssh-ed25519`, `ecdsa-sha2-nistp256`/`384`/`521` y `ssh-rsa` (`rsa-sha2-256`, `rsa-sha2-512`), `SSH_AGENTC_LOCK`/`UNLOCK` (`scrypt` + `timingSafeEqual`), confirmación interactiva `--confirm`, auto-lock configurable (`--ttl`, default 15 min) y zeroización de buffers en RAM.
+    - `app.ts` & `rpctl.ts`: suite completa de comandos (`unlock`, `lock [--revoke]`, `status`, `sync`, `list`, `get`, `share`, `run`, `ssh-agent`).
+
+### Modificado
+- **Empaquetado, Worker, CI y Cobertura:**
+  - Versión actualizada a **`2.6.0`** en `package.json` (con `"bin": { "rpctl": "./dist-cli/rpctl.mjs" }` y `"build:cli": "node scripts/build-cli.mjs"`), `src/constants/version.ts` y `extension/manifest.json` (sin cambios en el esquema de Cloudflare D1).
+  - Incorporado `tsconfig.cli.json` en `tsconfig.json`; `scripts/build-cli.mjs` genera `dist-cli/rpctl.mjs` (`172.39 kB`, `49.20 kB` gzip, `0` advertencias); `dist-cli/` añadido a `.gitignore`.
+  - Extracción del módulo puro compartido `src/lib/sync/reconcileItems.ts` (PWA + CLI) y desacoplamiento de `src/lib/crypto/folders.ts` respecto a tipos Cloudflare Workers.
+  - Reconocimiento de clientes `RevoltPass-CLI/` en `parseDeviceName` (`src/worker/api.ts`: `"Windows · rpctl CLI"`, `"Linux · rpctl CLI"`, `"macOS · rpctl CLI"`).
+  - Pipeline CI (`.github/workflows/ci.yml`) actualizado con `pnpm build:cli && node dist-cli/rpctl.mjs --version` y nuevo umbral V8 en `vite.config.ts` para `src/lib/cli/**` (`lines: 80, functions: 80, branches: 70`).
+  - **Verificación integral:** `0` vulnerabilidades (`pnpm audit --audit-level=moderate`), `0` errores/advertencias (`oxlint`, 128 archivos, 123 reglas), `0` errores (`tsc -b --noEmit`), `0` advertencias en `pnpm build` (38 precache entries, `1642.15 KiB`), `pnpm build:extension` y `pnpm build:cli`, y **223/223 pruebas aprobadas en 30 suites** (`vitest v5.1.2`, cobertura global V8: `71.66%` Stmts / `59.58%` Branch / `79.49%` Funcs / `73.27%` Lines; `src/lib/cli/**`: `87.00%` Stmts / `74.50%` Branch / `93.75%` Funcs / `88.74%` Lines).
+
+---
+
 ## [2.5.2] - 2026-12-01
 
 ### Seguridad y Dependencias

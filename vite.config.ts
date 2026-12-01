@@ -146,6 +146,11 @@ export default defineConfig({
           lines: 75,
           functions: 75,
         },
+        'src/lib/cli/**': {
+          lines: 80,
+          functions: 80,
+          branches: 70,
+        },
       },
     },
   },

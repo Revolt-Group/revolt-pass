@@ -12,7 +12,8 @@ Only the latest active minor release receives security patches and proactive vul
 
 | Version | Supported          | Status |
 | :------ | :----------------- | :----- |
-| `2.5.x` (`v2.5.2`) | :white_check_mark: | Currently Supported & Maintained (`0` `pnpm audit` vulnerabilities + CI audit gate, ZK Auth Verifier `ADR-020` + Mandatory `X-Session-Token`, Multi-Device ECDH P-384 Sharing, MV3 Extension `eTLD+1` + PIN, Server-Backed Duress Vault & E2EE Folders) |
+| `2.6.x` (`v2.6.0`) | :white_check_mark: | Currently Supported & Maintained (`rpctl` CLI & ZK SSH Agent `ADR-021`, `0` `pnpm audit` vulns + CI gate, ZK Auth Verifier `ADR-020` + Mandatory `X-Session-Token`, ECDH P-384, MV3 Extension, Duress D1 & E2EE Folders) |
+| `2.5.x` | :white_check_mark: | Maintained (ZK Hardening `ADR-020`, ECDH P-384 Sharing, MV3 Extension, Duress D1, `0` vulns `v2.5.2`) |
 | `2.0.x` | :white_check_mark: | Maintained (Polymorphic Suite, Envelope Wrapping, D1 Snapshots, Emergency Kit) |
 | `1.5.x` | :white_check_mark: | Maintained (Argon2id + Web Push) |
 | `< 1.5` | :x:                | End of Life (Upgrade Recommended) |
@@ -58,6 +59,7 @@ Please allow us reasonable time to investigate and remediate before publicly dis
 * **Asymmetric Sharing (`ECDH P-384` + `ECIES` — `ADR-014`):** Weaknesses in ECDH/HKDF derivation, `item_key` wrapping/unwrapping in `shared_items`, encrypted multi-device sync of `wrapped_ecdh_private_key` (`GET/POST /api/users/me/ecdh-key`), `SHA-256` fingerprint verification (`VEC-NEW-01`), or disk persistence leaks of decrypted received shared items (must remain strictly in volatile RAM).
 * **Duress Decoy Vault (`ADR-019`):** Statistical or size distinguishability between active Duress envelopes and Chaff envelopes (exact `16,400 bytes`, `12B` IV, `16B` salt, default `argon2id` in `GET/PUT /api/vault/duress`), accidental real-vault overwrites during decoy sessions, or failures in silent coercion alert dispatch (`POST /api/security/duress-alert`).
 * **Manifest V3 Browser Extension (`ADR-018`):** Bypass of strict registrable domain (`eTLD+1`) isolation, credential leakage to cross-origin iframes (`CROSS_ORIGIN_MISMATCH`), 2-minute auto-lock (`chrome.alarms`) bypass, local PIN wrapping flaws, or CSP regressions in `dist-extension/`.
+* **CLI Tool (`rpctl`) & Zero-Knowledge SSH Agent (`ADR-021`):** Plaintext, `MasterKey`, `auth_key`, or `session_token` persistence in `~/.revolt-pass/cli-vault.json` (`0o700`/`0o600`), secret exposure via `argv` during OS keychain invocation, TTL custody bypass, shell injection in `rpctl run` (`shell: false`), `REVOLT_PASS_*` leakage into child environments, weak SSH Agent IPC permissions (Unix socket `0o600` / user-scoped Windows Named Pipe), frame handling bypasses over `MAX_SSH_AGENT_FRAME_BYTES = 256 KiB`, or `SSH_AGENTC_LOCK`/`UNLOCK` (`scrypt` + `timingSafeEqual`) weaknesses.
 * **Memory, Trash & Storage Hygiene:** Plaintext secret leakage in IndexedDB, `localStorage`, application logs, un-cleared clipboard buffers, improper data retention after item deletion (cryptographic shredding after 30 days), or persistent RAM retention after vault lock.
 * **Emergency Kit Generation:** Plaintext secret or unintended blob leakage during physical Emergency Kit generation and printing (the kit must be generated 100% client-side offline, encoding exclusively `instanceUrl` in the QR code without transmitting master passwords or unencrypted payloads).
 * **Cross-Site Scripting (XSS) / Injection:** Vulnerabilities allowing malicious code execution within the authenticated PWA or extension origin.

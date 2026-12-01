@@ -3257,6 +3257,12 @@ describe('Milestone v2.5.1 — Hardening, Cross-Device ECDH, Duress D1 & Encrypt
     expect(delRes.status).toBe(200);
     expect(mockDb.folders.has(createdFolder.id)).toBe(false);
   });
+
+  it('recognizes RevoltPass-CLI User-Agent strings in parseDeviceName (v2.6.0)', () => {
+    expect(parseDeviceName('RevoltPass-CLI/2.6.0 (Windows)')).toBe('Windows · rpctl CLI');
+    expect(parseDeviceName('RevoltPass-CLI/2.6.0 (Linux)')).toBe('Linux · rpctl CLI');
+    expect(parseDeviceName('RevoltPass-CLI/2.6.0 (Macintosh)')).toBe('macOS · rpctl CLI');
+  });
 });
 
 

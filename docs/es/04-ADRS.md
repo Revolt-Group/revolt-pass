@@ -4,7 +4,7 @@
 | Metadato | Detalle |
 | :--- | :--- |
 | **Identificador de Documento** | `RP-ADR-004` |
-| **Versión** | `2.5.2-PROD` |
+| **Versión** | `2.6.0-PROD` |
 | **Estado** | Aprobado / Registro Vivo de Decisiones de Arquitectura |
 | **Estándar de Formato** | Nygard / MADR (Markdown Architectural Decision Records) |
 | **Licencia** | GNU AGPLv3 + Política de Marca Registrada (Revolt Group) |
@@ -33,6 +33,7 @@
 - [ADR-018: Extensión de Navegador Manifest V3 con Aislamiento de Origen Cruzado (eTLD+1), Auto-Lock Efímero (2 min) y Recuperación ante Terminación del Service Worker](#adr-018-extensión-de-navegador-manifest-v3-con-aislamiento-de-origen-cruzado-etld1-auto-lock-efímero-2-min-y-recuperación-ante-terminación-del-service-worker)
 - [ADR-019: Contraseña bajo Coacción & Bóveda Señuelo con Negación Plausible e Indistinguibilidad Criptográfica de Tamaño Constante (16 KiB Chaff)](#adr-019-contraseña-bajo-coacción--bóveda-señuelo-con-negación-plausible-e-indistinguibilidad-criptográfica-de-tamaño-constante-16-kib-chaff)
 - [ADR-020: Verificador de Autenticación Zero-Knowledge (HKDF-SHA256) y Validación Estricta de `X-Session-Token`](#adr-020-verificador-de-autenticación-zero-knowledge-hkdf-sha256-y-validación-estricta-de-x-session-token)
+- [ADR-021: Herramienta CLI (`rpctl`), Custodia Efímera en Keychain del SO, Inyección de Entorno en Memoria y Agente SSH Zero-Knowledge](#adr-021-herramienta-cli-rpctl-custodia-efímera-en-keychain-del-so-inyección-de-entorno-en-memoria-y-agente-ssh-zero-knowledge)
 
 ---
 
@@ -509,3 +510,41 @@ En versiones anteriores (`v1.0`–`v2.5.0`), las rutas autenticadas degradaban l
 2. **Almacenamiento Hasheado en Servidor (`auth_verifier_hash`):** Cloudflare D1 almacena únicamente el hash **SHA-256** de `auth_key` en `users.auth_verifier_hash` y lo verifica en tiempo constante en `POST /api/auth/session`, eliminando cualquier reutilización de sesión basada únicamente en `User-Agent`.
 3. **Token de Sesión Obligatorio:** `checkSessionValidity()` rechaza cualquier solicitud a endpoints protegidos sin un `X-Session-Token` válido con HTTP `401 MISSING_SESSION_TOKEN`.
 4. **Compatibilidad Regresiva Segura para Cuentas Legadas:** Las cuentas existentes con `auth_verifier_hash IS NULL` reciben un token bootstrap de corta duración (5 minutos) sin sobreescribir sesiones activas ni revelar éxito criptográfico previo; el cliente primero descifra la bóveda localmente y solo entonces envía `enroll_verifier: true` para sellar el verificador sin riesgo de bloqueo por error tipográfico.
+
+---
+
+## ADR-021: Herramienta CLI (`rpctl`), Custodia Efímera en Keychain del SO, Inyección de Entorno en Memoria y Agente SSH Zero-Knowledge
+
+### Estado
+**Aceptado (Accepted)**
+
+### Contexto y Declaración del Problema
+Desarrolladores, equipos DevOps y administradores de sistemas necesitan consumir contraseñas, tokens TOTP, secretos `api_token` y claves privadas SSH directamente desde la terminal y pipelines sin recurrir a archivos `.env` en texto plano ni copiar claves SSH sin cifrar en `~/.ssh/`. A su vez, el proyecto exige mantener **cero vulnerabilidades en `pnpm audit`** (evitando dependencias externas innecesarias), máxima paridad criptográfica con el cliente web (`ADR-014`, `ADR-016`, `ADR-020`) y cero duplicación del backend en Cloudflare Workers/D1.
+
+### Alternativas Evaluadas
+1. **Reescritura aislada en Rust o Go desde cero:**
+   - Exige reimplementar y mantener en paralelo la derivación Argon2id/PBKDF2, envoltura `item_key`, ECDH P-384, reconciliación 3-way de bóveda y verificador `ADR-020`, duplicando el riesgo de divergencia criptográfica y retrasando la entrega respecto a la app de escritorio (`v2.7.0`). **Descartada para `v2.6.0`.**
+2. **CLI Node.js con librerías npm externas (ej. `commander`, `keytar`, `ssh2`):**
+   - Introduce dependencias nativas (`node-gyp`) frágiles entre plataformas y amplía la superficie de vulnerabilidades de la cadena de suministro. **Descartada.**
+3. **Núcleo Puro TypeScript/WebCrypto (`src/lib/cli/`) + Adaptadores Nativos Node.js 20+ (`cli/`) sin Dependencias Externas (Opción Seleccionada):**
+   - Reutiliza directamente `src/lib/crypto/*` (`ADR-014`, `ADR-016`, `ADR-020`) y la reconciliación compartida `src/lib/sync/reconcileItems.ts`.
+   - Utiliza exclusivamente módulos estándar de Node.js 20+ (`node:net`, `node:crypto`, `node:child_process`, `node:fs`, `node:os`, `node:path`, `node:readline`, `node:module`), manteniendo **0 nuevas dependencias de runtime** y un bundle único (`dist-cli/rpctl.mjs`, `49.20 kB` gzip).
+
+### Decisión
+1. **Arquitectura Hexagonal Pura + Adaptadores (`src/lib/cli/` y `cli/`):**
+   - El núcleo puro (`args.ts`, `resolver.ts`, `remoteClient.ts`, `sshWire.ts`) es 100% agnóstico del SO y verificable en Vitest con umbrales dedicados (`lines: 80, functions: 80, branches: 70`).
+   - La caché local `~/.revolt-pass/cli-vault.json` se escribe atómicamente con permisos `0o700`/`0o600` y almacena únicamente blobs cifrados AES-256-GCM; jamás persiste `MasterKey`, `auth_key`, `session_token` ni texto plano.
+2. **Custodia Efímera en Keychain del SO vía `stdin` (`cli/keychain.ts`):**
+   - Las sesiones desbloqueadas se custodian con TTL estricto (`--ttl`, default 30 min) en **Windows Credential Manager** (`Advapi32.dll` `CredWriteW`/`CredReadW`/`CredDeleteW` vía PowerShell), **macOS Keychain** (`/usr/bin/security -i`) y **Linux Secret Service** (`secret-tool`), transfiriendo secretos exclusivamente por `stdin` (cero exposición en `argv`), con auto-purga de entradas vencidas, zeroización `fill(0)` y modo headless CI (`REVOLT_PASS_MASTER_PASSWORD`).
+3. **Inyección en Memoria sin Archivos `.env` (`rpctl run`, `cli/processRunner.ts`):**
+   - Resuelve referencias `rp://<item>/<campo>` y plantillas `.env` exclusivamente en memoria del proceso hijo invocado con `shell: false`, purga variables `REVOLT_PASS_*`, ofrece redacción en vivo `[REDACTED:rpctl]` en `stdout`/`stderr` (`--mask`) y limpia referencias en `finally`.
+4. **Agente SSH Zero-Knowledge (`rpctl ssh-agent`, `sshWire.ts`, `sshKeyCrypto.ts`, `sshAgentServer.ts`):**
+   - Implementa el protocolo OpenSSH Agent (`draft-miller-ssh-agent`) sobre Unix socket `0o600` (Linux/macOS) o Named Pipe de usuario `\\.\pipe\revolt-pass-ssh-agent-<usuario>` (Windows) con límite anti-DoS de `256 KiB` por trama (`MAX_SSH_AGENT_FRAME_BYTES`).
+   - Sirve ítems `server_key` en formato OpenSSH (`BEGIN OPENSSH PRIVATE KEY`) y PKCS#8/PEM (con passphrase) para `ssh-ed25519`, `ecdsa-sha2-nistp256`/`384`/`521` y `ssh-rsa` (`rsa-sha2-256`/`512`), con `SSH_AGENTC_LOCK`/`UNLOCK` (`scrypt` + `timingSafeEqual`), confirmación interactiva `--confirm`, auto-lock configurable (`--ttl`, default 15 min) y zeroización de buffers de clave en RAM.
+
+### Consecuencias
+* **Positivas:**
+  * Paridad criptográfica absoluta entre PWA, Extensión MV3 y CLI sin duplicar código ni backend Cloudflare.
+  * Cero dependencias externas añadidas (`pnpm audit` permanece en `0` vulnerabilidades) y cero archivos de secretos en disco.
+* **Negativas / Trade-offs:**
+  * Requiere Node.js `>= 20.0.0` en el entorno del operador (requisito ya estándar del ecosistema Revolt Pass; un binario nativo Rust compilado se reserva para la app de escritorio en `v2.7.0`).

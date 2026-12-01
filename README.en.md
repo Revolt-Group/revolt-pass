@@ -5,19 +5,24 @@
 # Revolt Pass — Zero-Knowledge Password, 2FA & Secrets Vault
 
 [![License: AGPLv3](https://img.shields.io/badge/License-AGPLv3-blue.svg)](./LICENSE)
-[![Version: v2.5.2](https://img.shields.io/badge/Version-v2.5.2-0ea5e9.svg)](./CHANGELOG.md)
+[![Version: v2.6.0](https://img.shields.io/badge/Version-v2.6.0-0ea5e9.svg)](./CHANGELOG.md)
 [![CI](https://github.com/Revolt-Group/revolt-pass/actions/workflows/ci.yml/badge.svg)](https://github.com/Revolt-Group/revolt-pass/actions/workflows/ci.yml)
 [![TypeScript: Strict](https://img.shields.io/badge/TypeScript-Strict_6.0-3178C6.svg)](./tsconfig.app.json)
 [![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers_%2B_D1-F38020.svg)](./docs/en/02-ARCHITECTURE.md)
-[![Tests: 212/212 Passing](https://img.shields.io/badge/Tests-212%2F212_Passing-brightgreen.svg)](./CHANGELOG.md)
+[![Tests: 223/223 Passing](https://img.shields.io/badge/Tests-223%2F223_Passing-brightgreen.svg)](./CHANGELOG.md)
 [![Security Audit: 0 Vulns](https://img.shields.io/badge/pnpm_audit-0_Vulnerabilities-brightgreen.svg)](./SECURITY.md)
 
-> Enterprise-grade cybersecurity Progressive Web App (PWA) designed under a **Zero-Knowledge** cryptographic architecture for sovereign management of passwords, two-factor authentication (TOTP - RFC 6238), payment cards, secure notes, SSH/server keys, and personal identities. Features a Zero-Knowledge authentication verifier (`ADR-020` HKDF-SHA256), multi-device **ECDH P-384** asymmetric sharing, plausible-deniability Duress Vault (`16,400B` Chaff in D1), installable **Manifest V3** browser extension with PIN unlock and remote sync, end-to-end encrypted folders, per-item envelope encryption (`item_key`), automatic rolling snapshots on Cloudflare D1 with optimistic rollback, 30-day soft-delete trash bin with cryptographic auto-purge, 100% client-side printable physical Emergency Kit, **Argon2id WASM (64 MB)** memory-hard key derivation, proactive **Web Push RFC 8291/8292** and **BYOK Email (Resend / Cloudflare)** security alerts, universal cross-platform importers/exporters, YubiKey/FIDO2 hardware key support, and native biometric hardware unlock (Windows Hello / Passkeys).
+> Enterprise-grade cybersecurity Progressive Web App (PWA), Manifest V3 browser extension, and CLI tool (`rpctl`) with SSH Agent designed under a **Zero-Knowledge** cryptographic architecture for sovereign management of passwords, two-factor authentication (TOTP - RFC 6238), payment cards, secure notes, SSH/server keys, and personal identities. Features the **`rpctl` CLI & Zero-Knowledge SSH Agent (`ADR-021`)**, Zero-Knowledge authentication verifier (`ADR-020` HKDF-SHA256), multi-device **ECDH P-384** asymmetric sharing, plausible-deniability Duress Vault (`16,400B` Chaff in D1), installable **Manifest V3** browser extension with PIN unlock and remote sync, end-to-end encrypted folders, per-item envelope encryption (`item_key`), automatic rolling snapshots on Cloudflare D1 with optimistic rollback, 30-day soft-delete trash bin with cryptographic auto-purge, 100% client-side printable physical Emergency Kit, **Argon2id WASM (64 MB)** memory-hard key derivation, proactive **Web Push RFC 8291/8292** and **BYOK Email (Resend / Cloudflare)** security alerts, universal cross-platform importers/exporters, YubiKey/FIDO2 hardware key support, and native biometric hardware unlock (Windows Hello / Passkeys).
 
 ---
 
 ## 🌟 Key Features
 
+* **CLI Tool (`rpctl`) & Zero-Knowledge SSH Agent (v2.6.0 — `ADR-021`):**
+  - **Zero External Runtime Dependencies:** Directly reuses the TypeScript/WebCrypto core (`ADR-014`, `ADR-016`, `ADR-020`) and native Node.js 20+ APIs while preserving `0` `pnpm audit` vulnerabilities. Bundles into a standalone CLI (`dist-cli/rpctl.mjs`, `49.20 kB` gzipped) 100% compatible with the existing Cloudflare Worker backend without duplicating infrastructure.
+  - **Ephemeral OS Keychain Custody & Encrypted Local Cache:** Strict TTL-bounded sessions stored via `stdin` (never exposing secrets in `argv`) in **Windows Credential Manager**, **macOS Keychain**, and **Linux Secret Service**, plus headless CI fallback (`REVOLT_PASS_MASTER_PASSWORD`). Encrypted local cache at `~/.revolt-pass/cli-vault.json` (`0o700`/`0o600`); master keys, session tokens, and plaintext never touch disk.
+  - **In-Memory Secret Injection (`rpctl run`) & Guarded Clipboard:** `rpctl run -- <command>` resolves `rp://<item>/<field>` references strictly in child process memory (`shell: false`, zero `.env` files on disk), scrubs internal `REVOLT_PASS_*` variables, and supports `--mask` to redact accidental leaks on `stdout`/`stderr` (`[REDACTED:rpctl]`). `rpctl get` copies to clipboard with a detached 45s SHA-256 conditional wipe.
+  - **Zero-Knowledge SSH Agent (`rpctl ssh-agent`):** Serves `server_key` items in OpenSSH (`BEGIN OPENSSH PRIVATE KEY`) and PKCS#8/PEM formats (including passphrases) for `ssh-ed25519`, `ecdsa-sha2-nistp256/384/521`, and `ssh-rsa` (`rsa-sha2-256/512`) over a user-scoped Unix socket (`0o600` on Linux/macOS) or Windows Named Pipe, featuring `SSH_AGENTC_LOCK`/`UNLOCK`, interactive `--confirm`, configurable `--ttl` auto-lock, and RAM buffer zeroization.
 * **Zero-Knowledge Auth Hardening (`ADR-020`), Encrypted Folders & Supply-Chain Hygiene (v2.5.1 / v2.5.2):**
   - **HKDF-SHA256 Authentication Verifier (`ADR-020`):** Domain-separated client `auth_key` derivation (`deriveAuthKey`) isolated from the vault AES-GCM encryption key; Cloudflare D1 verifies only its SHA-256 digest (`auth_verifier_hash`) in constant time, enforces mandatory `X-Session-Token` on all protected endpoints (`401 MISSING_SESSION_TOKEN`), applies edge rate limiting (`session:${ip}`), and eliminates `User-Agent` session reuse, with a safe 5-minute bootstrap + post-decryption auto-enrollment flow for legacy (`v1.0`–`v2.5.0`) accounts.
   - **End-to-End Encrypted Folders, Zero Vulnerabilities & Zero Build Warnings (`v2.5.2`):** Full creation, assignment, filtering, and deletion of organizational folders (`GET/POST/DELETE /api/folders`) with client-side AES-256-GCM folder name encryption (`folders.ts`). `React.lazy` code-splitting for heavy modals (including `AccountQrModal` in its own chunk), `0` `pnpm audit` vulnerabilities enforced in CI (`pnpm audit --audit-level=moderate`), `0` warnings across `pnpm build`, `pnpm build:extension`, and `oxlint`, and `212/212` passing tests across `28` suites.
@@ -123,18 +128,48 @@ The complete and canonical technical specification is available in Spanish and E
 | **[01-PRD.md](./docs/en/01-PRD.md)** | **[01-PRD.md](./docs/es/01-PRD.md)** | Product Requirements, Scope & Engineering KPIs |
 | **[02-ARCHITECTURE.md](./docs/en/02-ARCHITECTURE.md)** | **[02-ARCHITECTURE.md](./docs/es/02-ARCHITECTURE.md)** | C4 Architecture, End-to-End Data Flows & D1 Schema |
 | **[03-SECURITY-AND-THREAT-MODEL.md](./docs/en/03-SECURITY-AND-THREAT-MODEL.md)** | **[03-SECURITY-AND-THREAT-MODEL.md](./docs/es/03-SECURITY-AND-THREAT-MODEL.md)** | Cryptography, STRIDE Threat Model & Memory Hygiene |
-| **[04-ADRS.md](./docs/en/04-ADRS.md)** | **[04-ADRS.md](./docs/es/04-ADRS.md)** | Architecture Decision Records (ADR-001 to ADR-020) |
+| **[04-ADRS.md](./docs/en/04-ADRS.md)** | **[04-ADRS.md](./docs/es/04-ADRS.md)** | Architecture Decision Records (ADR-001 to ADR-021) |
 | **[05-ROADMAP.md](./docs/en/05-ROADMAP.md)** | **[05-ROADMAP.md](./docs/es/05-ROADMAP.md)** | Sequential Phases Execution Plan & Definition of Done |
+
+---
+
+## 💻 Quickstart for `rpctl` CLI & SSH Agent (`v2.6.0`)
+
+Revolt Pass ships the **`rpctl`** Zero-Knowledge terminal CLI (`dist-cli/rpctl.mjs`) compiled with zero external runtime dependencies:
+
+```bash
+# Build the CLI executable and verify version
+pnpm build:cli
+node dist-cli/rpctl.mjs --version
+
+# Unlock a session against your instance (ephemeral TTL custody in OS keychain)
+rpctl unlock --url https://your-instance.workers.dev --username your_user --ttl 30
+
+# Sync vault, list items, and retrieve/copy TOTP codes or fields
+rpctl sync
+rpctl list --type login
+rpctl get github --totp              # Copies to clipboard (45s SHA-256 guarded auto-clear)
+rpctl get aws --field api_token --raw
+
+# Share an item via ECDH P-384 with another account
+rpctl share prod-db --to @teammate --permissions read
+
+# Inject rp:// secrets strictly into child process memory (zero .env files on disk)
+rpctl run --env DB_PASS=rp://prod-db/password --mask -- ./deploy.sh
+
+# Start the Zero-Knowledge SSH Agent (Unix socket 0o600 / Windows Named Pipe)
+rpctl ssh-agent start --ttl 15 --confirm
+rpctl ssh-agent list-keys
+```
 
 ---
 
 ## 🗺️ Upcoming Roadmap Horizons (Strictly Increasing SemVer)
 
-Following the consolidation of `v2.5.2`, future milestones progress in logical, strictly increasing SemVer order (full specifications in **[05-ROADMAP.md](./docs/en/05-ROADMAP.md)**):
+Following the delivery of **`v2.6.0` (`rpctl` CLI & SSH Agent)**, future milestones progress in logical, strictly increasing SemVer order (full specifications in **[05-ROADMAP.md](./docs/en/05-ROADMAP.md)**):
 
-1. **`v2.6.0` — CLI Tool (`rpctl`) & SSH Agent:** Headless terminal client reusing the TypeScript/WebCrypto core and `ADR-020` verifier for secret lookups, TOTP generation, in-memory environment injection (`rpctl run -- <cmd>`), and SSH Agent key serving.
-2. **`v2.7.0` — Native Desktop Application (`Tauri v2 + Rust`):** Ultralight binary (`<10 MB`) with system tray, global floating quick-search palette, auto-type, native OS Windows Hello / Touch ID integration, and cryptographically signed auto-updater.
-3. **`v3.0.0` — Decoupled Self-Hosted Backend (`Docker Compose / VPS`):** Standalone server outside Cloudflare Workers/D1 backed by SQLite/PostgreSQL with full compatibility across the PWA, MV3 extension, and CLI.
+1. **`v2.7.0` — Native Desktop Application (`Tauri v2 + Rust`):** Ultralight binary (`<10 MB`) with system tray, global floating quick-search palette, auto-type, native OS Windows Hello / Touch ID integration, and cryptographically signed auto-updater.
+2. **`v3.0.0` — Decoupled Self-Hosted Backend (`Docker Compose / VPS`):** Standalone server outside Cloudflare Workers/D1 backed by SQLite/PostgreSQL with full compatibility across the PWA, MV3 extension, and `rpctl` CLI.
 
 ---
 
@@ -147,10 +182,10 @@ pnpm dev
 # Audit dependency vulnerabilities (mandatory CI gate — 0 vulns)
 pnpm audit --audit-level=moderate
 
-# Run complete test suite (212/212 passing in Vitest)
+# Run complete test suite (223/223 passing in Vitest)
 pnpm test
 
-# Strict TypeScript typechecking (including tsconfig.extension.json) & Oxlint
+# Strict TypeScript typechecking (app, node, extension, cli) & Oxlint
 pnpm typecheck && pnpm lint
 
 # Build production PWA (Vite + Workbox — 0 warnings)
@@ -158,6 +193,9 @@ pnpm build
 
 # Build and package the Manifest V3 browser extension (dist-extension/ — 0 warnings)
 pnpm build:extension
+
+# Build the rpctl CLI executable (dist-cli/rpctl.mjs — 0 warnings)
+pnpm build:cli
 
 # Run Worker and D1 database locally
 pnpm wrangler dev

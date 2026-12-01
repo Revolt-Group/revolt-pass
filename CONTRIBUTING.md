@@ -51,18 +51,20 @@ Before writing code, please review our core architectural rules:
    pnpm lint
    pnpm typecheck
    ```
-6. Build both the production PWA and the MV3 browser extension (`0` warnings):
+6. Build the production PWA, MV3 browser extension, and `rpctl` CLI (`0` warnings):
    ```bash
    pnpm build
    pnpm build:extension
+   pnpm build:cli
+   node dist-cli/rpctl.mjs --version
    ```
 
 ---
 
 ## 🧪 Testing Guidelines
 
-We enforce high test coverage for all cryptographic primitives and synchronization logic:
-* Unit and integration tests are run via **Vitest** (currently `212/212` passing tests across `28` test files).
+We enforce high test coverage for all cryptographic primitives, synchronization logic, and the CLI core:
+* Unit and integration tests are run via **Vitest** (currently `223/223` passing tests across `30` test files).
 * Tests live alongside the code (e.g. `*.test.ts`).
 * Before submitting a pull request, ensure all CI quality gates pass with `0` vulnerabilities, `0` errors, and `0` warnings:
   ```bash
@@ -72,6 +74,7 @@ We enforce high test coverage for all cryptographic primitives and synchronizati
   pnpm typecheck
   pnpm build
   pnpm build:extension
+  pnpm build:cli
   ```
 
 ---

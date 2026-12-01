@@ -4,7 +4,7 @@
 | Metadata | Detail |
 | :--- | :--- |
 | **Document Identifier** | `RP-PRD-001` |
-| **Version** | `2.5.2-PROD` |
+| **Version** | `2.6.0-PROD` |
 | **Status** | Approved / Canonical Specification |
 | **Organization** | Revolt Group |
 | **Production Domain** | `https://<your-domain-or-subdomain>.workers.dev` |
@@ -44,7 +44,7 @@ The design and development of Revolt Pass is strictly governed by five engineeri
 
 ## 3. Product Scope Management
 
-### 3.1 In-Scope (Committed and Implemented Scope v1.0 — v2.5.2)
+### 3.1 In-Scope (Committed and Implemented Scope v1.0 — v2.6.0)
 * **Polymorphic Secrets Suite (v2.0.0):** Full canonical support for 6 secret types: `totp`, `login` (with username, password, CSPRNG generator, URLs, embedded 2FA token, and chronological password history), `card` (card number, cardholder, expiration, CVV/PIN with automatic brand detection), `note` (secure Markdown), `server_key` (host, port, username, public key, private key, and passphrase), and `identity` (titles, names, IDs/passports, emails, phone numbers, and addresses).
 * **Per-Item Envelope Encryption (`item_key`):** Each item holds an independent 32-byte AES-256 symmetric key wrapped under the master key, guaranteeing granular secret isolation and readiness for asymmetric sharing (v2.5.0).
 * **30-Day Trash Bin with Cryptographic Auto-Purge:** Soft deletion with `deleted_at` timestamp, countdown display, 1-click restore, and automated permanent destruction after 30 days leaving zero residual leakage in the ciphertext.
@@ -91,10 +91,10 @@ The design and development of Revolt Pass is strictly governed by five engineeri
   * Plausible-deniability Duress Vault with constant-size (`16,400 bytes` Chaff, `ADR-019`, delivered in `v2.5.0`) synced to D1 with real silent alerts and default `argon2id` (`v2.5.1`).
   * Chrome/Firefox Manifest V3 Browser Extension (`ADR-018`, delivered in `v2.5.0` / installable build in `v2.5.1`) with `eTLD+1` isolation, remote ZK sync, and local PIN unlock.
   * End-to-end encrypted organizational folders (`GET/POST/DELETE /api/folders`, `v2.5.1`).
+  * CLI tool (`rpctl`) & Zero-Knowledge SSH Agent (`ADR-021`, `v2.6.0`): zero-runtime-dependency terminal client (`dist-cli/rpctl.mjs`), ephemeral OS Keychain custody with TTL, in-memory `rpctl run -- <cmd>` injection (`rp://`, `--mask`), and OpenSSH/PKCS#8 SSH Agent over user-scoped IPC.
   * Real-time HaveIBeenPwned (HIBP) k-Anonymity SHA-1 breach auditing (`ADR-011`, `v1.3.0` / `v2.5.0`).
 
-### 3.2 Out-of-Scope (Deferred to Upcoming Versions v2.6.0 / v2.7.0 / v3.0.0+)
-* Terminal CLI tool (`rpctl`) with process memory secret injection and SSH Agent (scheduled for **Milestone v2.6.0**).
+### 3.2 Out-of-Scope (Deferred to Upcoming Versions v2.7.0 / v3.0.0+)
 * Native compiled desktop application (`Tauri v2`) with direct OS Windows Hello / Touch ID hardware integration in Rust and signed auto-updater (scheduled for **Milestone v2.7.0**).
 * Decoupled Self-Hosted Backend (`Docker Compose / VPS`), multi-tenant organizational vaults, or corporate LDAP/SSO directories (deferred to **Milestone v3.0.0+**).
 * Proprietary U2F hardware token support not implementing standard FIDO2/WebAuthn layers.
