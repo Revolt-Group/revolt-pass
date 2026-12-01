@@ -4,7 +4,7 @@
 | Metadato | Detalle |
 | :--- | :--- |
 | **Identificador de Documento** | `RP-ADR-004` |
-| **Versión** | `2.5.0-PROD` |
+| **Versión** | `2.5.1-PROD` |
 | **Estado** | Aprobado / Registro Vivo de Decisiones de Arquitectura |
 | **Estándar de Formato** | Nygard / MADR (Markdown Architectural Decision Records) |
 | **Licencia** | GNU AGPLv3 + Política de Marca Registrada (Revolt Group) |
@@ -32,6 +32,7 @@
 - [ADR-017: Snapshots Históricos Rotativos en Cloudflare D1 con Rollback Optimista y Emergency Kit Físico](#adr-017-snapshots-históricos-rotativos-en-cloudflare-d1-con-rollback-optimista-y-emergency-kit-físico)
 - [ADR-018: Extensión de Navegador Manifest V3 con Aislamiento de Origen Cruzado (eTLD+1), Auto-Lock Efímero (2 min) y Recuperación ante Terminación del Service Worker](#adr-018-extensión-de-navegador-manifest-v3-con-aislamiento-de-origen-cruzado-etld1-auto-lock-efímero-2-min-y-recuperación-ante-terminación-del-service-worker)
 - [ADR-019: Contraseña bajo Coacción & Bóveda Señuelo con Negación Plausible e Indistinguibilidad Criptográfica de Tamaño Constante (16 KiB Chaff)](#adr-019-contraseña-bajo-coacción--bóveda-señuelo-con-negación-plausible-e-indistinguibilidad-criptográfica-de-tamaño-constante-16-kib-chaff)
+- [ADR-020: Verificador de Autenticación Zero-Knowledge (HKDF-SHA256) y Validación Estricta de `X-Session-Token`](#adr-020-verificador-de-autenticación-zero-knowledge-hkdf-sha256-y-validación-estricta-de-x-session-token)
 
 ---
 
@@ -455,7 +456,7 @@ Por otra parte, la solución debía ajustarse rígidamente a dos restricciones d
    - Extremadamente peligroso: archivos `.json` sin cifrar en carpetas de descargas exponen todos los secretos a malware local. **Descartada.**
 3. **Snapshots Rotativos en D1 (Máx 5 versiones) con Rollback OCC + Emergency Kit Físico Offline (Opción Seleccionada):**
    - **Snapshots en D1:** Cada llamada a `PUT /api/vault` archiva el estado previo en `vault_snapshots` y purga automáticamente registros que superen el límite de 5 versiones por usuario. La reversión atómica (`POST /api/vault/restore/:vault_version`) asigna `version = current.version + 1`, garantizando monotonicidad de control de concurrencia optimista.
-   - **Emergency Kit Físico Imprimible:** Generador offline en memoria de cliente que renderiza un documento HTML optimizado para `window.print()`, con código QR vectorial SVG de la carga cifrada actual e instrucciones de recuperación, reservando un recuadro físico para que el usuario anote su Contraseña Maestra a mano con bolígrafo (*air-gapped storage*).
+   - **Emergency Kit Físico Imprimible:** Generador offline en memoria de cliente que renderiza un documento HTML optimizado para `window.print()`, con código QR vectorial SVG (actualizado en `v2.5.1` para codificar exclusivamente `instanceUrl`, sin exponer blobs cifrados en soporte impreso) e instrucciones de recuperación, reservando un recuadro físico para que el usuario anote su Contraseña Maestra a mano con bolígrafo (*air-gapped storage*).
 
 ### Decisión
 1. Crear la tabla `vault_snapshots` en Cloudflare D1 y desplegar los endpoints `GET /api/vault/snapshots` y `POST /api/vault/restore/:vault_version` con control de concurrencia optimista (`version = current.version + 1`).
@@ -492,3 +493,19 @@ En escenarios de coacción física o inspección forzada de dispositivos, negars
 1. **Sobre Cifrado de Tamaño Constante (16 KiB + 16B GCM Tag = 16,400 bytes):** Tanto la bóveda señuelo activa (`createDuressVaultEnvelope`) como el estado no configurado (`generateChaffDuressEnvelope`) rellenan el texto plano exactamente a `16,384 bytes` con ruido CSPRNG antes de cifrar con AES-256-GCM.
 2. **Chaff Criptográfico por Defecto (IND-CCA2):** Toda instalación inicializa por defecto un sobre Chaff de 16,400 bytes cifrado bajo una clave efímera descartada. Dado que la salida de AES-256-GCM es computacionalmente indistinguible de ruido uniforme (~7.98 bits/byte de entropía de Shannon) y las dimensiones de IV (12B), Salt (16B) y Ciphertext (16,400B) son idénticas, es matemáticamente imposible determinar si el usuario configuró una Contraseña bajo Coacción o si la ranura contiene únicamente ruido aleatorio.
 3. **Aislamiento de Sesión Señuelo y Alerta Silente:** Al desbloquear con la contraseña bajo coacción, `App.tsx` carga las cuentas señuelo en memoria volátil, bloquea cualquier escritura destructiva sobre la bóveda real en IndexedDB/D1 (`isDuressSessionRef`), y dispara silenciosamente una alerta en segundo plano (`triggerSilentDuressAuditAlert` con `keepalive: true`) sin alterar ningún indicador visual de la interfaz.
+
+---
+
+## ADR-020: Verificador de Autenticación Zero-Knowledge (HKDF-SHA256) y Validación Estricta de `X-Session-Token`
+
+### Estado
+**Aceptado (Accepted)**
+
+### Contexto y Declaración del Problema
+En versiones anteriores (`v1.0`–`v2.5.0`), las rutas autenticadas degradaban la verificación cuando no se enviaba `X-Session-Token` aceptando únicamente `X-User-Id`, y `POST /api/auth/session` permitía reutilizar o emitir tokens de sesión conociendo únicamente `user_id` (y opcionalmente `User-Agent`), lo cual exponía la bóveda cifrada y el historial a ataques de enumeración o acceso remoto si un atacante conocía el identificador de usuario.
+
+### Decisión
+1. **Separación de Clave de Autenticación por HKDF-SHA256:** A partir de la `MasterKey` derivada en cliente (Argon2id/PBKDF2), `deriveAuthKey` (`src/lib/crypto/kdf.ts`) computa una clave de autenticación independiente de 256 bits en Base64 (`salt = "revolt-pass-zk-auth-v1"`, `info = "revolt-pass-auth-verifier"`). Ni la Contraseña Maestra ni la clave AES de cifrado viajan jamás por la red.
+2. **Almacenamiento Hasheado en Servidor (`auth_verifier_hash`):** Cloudflare D1 almacena únicamente el hash **SHA-256** de `auth_key` en `users.auth_verifier_hash` y lo verifica en tiempo constante en `POST /api/auth/session`, eliminando cualquier reutilización de sesión basada únicamente en `User-Agent`.
+3. **Token de Sesión Obligatorio:** `checkSessionValidity()` rechaza cualquier solicitud a endpoints protegidos sin un `X-Session-Token` válido con HTTP `401 MISSING_SESSION_TOKEN`.
+4. **Compatibilidad Regresiva Segura para Cuentas Legadas:** Las cuentas existentes con `auth_verifier_hash IS NULL` reciben un token bootstrap de corta duración (5 minutos) sin sobreescribir sesiones activas ni revelar éxito criptográfico previo; el cliente primero descifra la bóveda localmente y solo entonces envía `enroll_verifier: true` para sellar el verificador sin riesgo de bloqueo por error tipográfico.

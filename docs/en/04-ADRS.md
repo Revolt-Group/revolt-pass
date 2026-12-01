@@ -4,7 +4,7 @@
 | Metadata | Detail |
 | :--- | :--- |
 | **Document Identifier** | `RP-ADR-004` |
-| **Version** | `2.5.0-PROD` |
+| **Version** | `2.5.1-PROD` |
 | **Status** | Approved / Living Architecture Decision Record |
 | **Format Standard** | Nygard / MADR (Markdown Architectural Decision Records) |
 | **License** | GNU AGPLv3 + Revolt Group Trademark Policy |
@@ -32,6 +32,7 @@
 - [ADR-017: Cloudflare D1 Rolling Historical Snapshots with OCC Rollback and Physical Emergency Kit](#adr-017-cloudflare-d1-rolling-historical-snapshots-with-occ-rollback-and-physical-emergency-kit)
 - [ADR-018: Browser Extension Manifest V3 with Cross-Origin Isolation (eTLD+1), 2-Minute Ephemeral Auto-Lock, and Non-Silent Service Worker Termination Recovery](#adr-018-browser-extension-manifest-v3-with-cross-origin-isolation-etld1-2-minute-ephemeral-auto-lock-and-non-silent-service-worker-termination-recovery)
 - [ADR-019: Duress Password & Plausible Deniability Decoy Vault with Constant-Size (16 KiB) Chaff Indistinguishability](#adr-019-duress-password--plausible-deniability-decoy-vault-with-constant-size-16-kib-chaff-indistinguishability)
+- [ADR-020: Zero-Knowledge Authentication Verifier (HKDF-SHA256) and Mandatory `X-Session-Token` Validation](#adr-020-zero-knowledge-authentication-verifier-hkdf-sha256-and-mandatory-x-session-token-validation)
 
 ---
 
@@ -455,7 +456,7 @@ Furthermore, any recovery mechanism had to strictly adhere to two foundational r
    - Severely hazardous: unencrypted JSON files in local download directories expose all credentials to local disk malware. **Rejected.**
 3. **D1 Rolling Snapshots (Max 5 versions) with OCC Rollback + Offline Physical Emergency Kit (Selected Option):**
    - **D1 Snapshots:** Every `PUT /api/vault` call atomically archives the preceding state in `vault_snapshots` and automatically prunes entries exceeding 5 versions per user. Atomic rollback (`POST /api/vault/restore/:vault_version`) assigns `version = current.version + 1`, maintaining optimistic concurrency control monotonicity.
-   - **Printable Physical Emergency Kit:** Offline client-side in-memory generator assembling an HTML document optimized for `window.print()`, containing an encrypted vault payload vector SVG QR code and step-by-step instructions, reserving a physical box for handwritten Master Password storage (*air-gapped storage*).
+   - **Printable Physical Emergency Kit:** Offline client-side in-memory generator assembling an HTML document optimized for `window.print()`, containing a vector SVG QR code (updated in `v2.5.1` to encode exclusively `instanceUrl`, keeping vault ciphertext off printed paper) and step-by-step instructions, reserving a physical box for handwritten Master Password storage (*air-gapped storage*).
 
 ### Decision
 1. Create the `vault_snapshots` table in Cloudflare D1 and implement `GET /api/vault/snapshots` and `POST /api/vault/restore/:vault_version` with monotonic OCC versioning (`version = current.version + 1`).
@@ -492,3 +493,19 @@ Under physical coercion or forced device inspection, refusing to unlock a vault 
 1. **Constant-Size Padded Envelope (16 KiB + 16B GCM Tag = 16,400 bytes):** Both active decoy vaults (`createDuressVaultEnvelope`) and unconfigured slots (`generateChaffDuressEnvelope`) pad plaintext to exactly `16,384 bytes` with CSPRNG noise prior to AES-256-GCM encryption.
 2. **Default Cryptographic Chaff (IND-CCA2):** Every installation initializes a 16,400-byte chaff envelope encrypted with a discarded ephemeral key. Because AES-256-GCM output is computationally indistinguishable from uniform random noise (~7.98 bits/byte Shannon entropy) and shares identical IV (12B), Salt (16B), and Ciphertext (16,400B) dimensions, it is mathematically impossible to determine whether a Duress Password has been configured.
 3. **Decoy Session Isolation & Silent Coercion Alert:** Unlocking with the Duress Password loads realistic decoy accounts into volatile memory, prevents destructive overwrites of the primary vault in IndexedDB/D1 (`isDuressSessionRef`), and silently dispatches a background coercion alert (`triggerSilentDuressAuditAlert` with `keepalive: true`) without altering any UI indicator.
+
+---
+
+## ADR-020: Zero-Knowledge Authentication Verifier (HKDF-SHA256) and Mandatory `X-Session-Token` Validation
+
+### Status
+**Accepted**
+
+### Context and Problem Statement
+In prior releases (`v1.0`–`v2.5.0`), protected endpoints skipped session verification if callers omitted `X-Session-Token` (trusting `X-User-Id` alone), and `POST /api/auth/session` issued or reused active tokens knowing only `user_id` (or matching `User-Agent`), enabling unauthorized ciphertext pulls or metadata access if a user ID leaked.
+
+### Decision
+1. **HKDF-SHA256 Authentication Key Derivation:** On the client, `deriveAuthKey` (`src/lib/crypto/kdf.ts`) derives an isolated 256-bit Base64 authentication secret from the vault `MasterKey` (`salt = "revolt-pass-zk-auth-v1"`, `info = "revolt-pass-auth-verifier"`). Neither the Master Password nor the vault AES encryption key ever crosses the wire.
+2. **Hashed Verifier in D1 (`auth_verifier_hash`):** Cloudflare D1 persists only the **SHA-256** digest of `auth_key` in `users.auth_verifier_hash` and checks incoming requests in constant time inside `POST /api/auth/session`, blocking unauthenticated `User-Agent` session hijacking.
+3. **Mandatory `X-Session-Token` Enforcement:** `checkSessionValidity()` rejects any protected API call missing `X-Session-Token` with HTTP `401 MISSING_SESSION_TOKEN`.
+4. **Safe Legacy Account Auto-Enrollment:** Accounts created before `v2.5.1` (`auth_verifier_hash IS NULL`) receive a short-lived 5-minute bootstrap token without displacing active sessions; the client decrypts the vault first and only then transmits `enroll_verifier: true`, preventing accidental lockouts from password typos.

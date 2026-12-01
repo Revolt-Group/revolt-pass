@@ -4,7 +4,7 @@
 | Metadato | Detalle |
 | :--- | :--- |
 | **Identificador de Documento** | `RP-PRD-001` |
-| **Versión** | `2.5.0-PROD` |
+| **Versión** | `2.5.1-PROD` |
 | **Estado** | Aprobado / Especificación Canónica |
 | **Organización** | Revolt Group |
 | **Dominio Productivo** | `https://<tu-dominio-o-subdominio>.workers.dev` |
@@ -44,12 +44,12 @@ El diseño y desarrollo de Revolt Pass se rige de forma inflexible por cinco pri
 
 ## 3. Alcance del Producto (Scope Management)
 
-### 3.1 In-Scope (Alcance Comprometido e Implementado v1.0 — v2.0.0)
+### 3.1 In-Scope (Alcance Comprometido e Implementado v1.0 — v2.5.1)
 * **Suite de Secretos Polimórficos (v2.0.0):** Soporte canónico completo para 6 tipos de secretos: `totp`, `login` (con usuario, contraseña, generador CSPRNG, URLs, token 2FA integrado e historial cronológico de contraseñas), `card` (tarjeta, titular, caducidad, CVV/PIN con detección automática de marca), `note` (markdown seguro), `server_key` (host, puerto, usuario, clave pública, clave privada y passphrase) e `identity` (nombres, documentos, emails, teléfonos y direcciones).
-* **Cifrado de Sobre por Elemento (`item_key`):** Cada elemento posee una clave simétrica independiente AES-256 de 32 bytes envuelta bajo la clave maestra de la bóveda, garantizando aislamiento granular de secretos y compatibilidad para compartición asimétrica (v2.5).
+* **Cifrado de Sobre por Elemento (`item_key`):** Cada elemento posee una clave simétrica independiente AES-256 de 32 bytes envuelta bajo la clave maestra de la bóveda, garantizando aislamiento granular de secretos y compatibilidad para compartición asimétrica (v2.5.0).
 * **Papelera de Reciclaje con Purga Criptográfica a los 30 Días:** Borrado suave con marcado `deleted_at`, visualización con cuenta regresiva de expiración, restauración en 1 clic y destrucción definitiva automática tras 30 días sin residuos en el texto cifrado.
 * **Snapshots Históricos en Cloudflare D1 y Rollback Optimista:** Almacenamiento transaccional de los últimos 5 estados de la bóveda en la tabla `vault_snapshots` de D1. Restauración en 1 clic mediante `POST /api/vault/restore/:vault_version` asignando `version = current.version + 1` para preservar la coherencia de concurrencia optimista.
-* **Emergency Kit Físico Imprimible:** Generador offline en el cliente de hoja de recuperación de alta resolución con código QR vectorial de la bóveda cifrada y recuadro manuscrito para la contraseña maestra, sin llamadas a servicios de red externos (`window.print()`).
+* **Emergency Kit Físico Imprimible:** Generador offline en el cliente de hoja de recuperación de alta resolución con código QR vectorial de acceso rápido (`instanceUrl`) y recuadro manuscrito para la contraseña maestra, sin llamadas a servicios de red externos (`window.print()`).
 * **Motor Criptográfico TOTP:** Soporte completo de RFC 6238 con HMAC-SHA1 y HMAC-SHA256, dígitos configurables (6 u 8), intervalos de rotación (default 30s) y decodificador Base32 puro RFC 4648 sin librerías externas obsoletas.
 * **Cifrado Simétrico y KDF:** Derivación de clave mediante **Argon2id (64 MB RAM, 3 rondas recomendadas por OWASP 2024)** con soporte y auto-upgrade transparente para cuentas legadas **PBKDF2-SHA256 (600,000 iteraciones)**, y cifrado autenticado de la bóveda completa vía AES-256-GCM.
 * **Alertas Proactivas Zero-Knowledge:** Notificaciones push nativas en tiempo real mediante Web Push (RFC 8291/8292 con VAPID) y notificaciones por correo bajo modelo BYOK (Resend / Cloudflare).
@@ -84,17 +84,19 @@ El diseño y desarrollo de Revolt Pass se rige de forma inflexible por cinco pri
   * Service Worker con Workbox configurado para cache agresivo de activos estáticos.
   * Almacenamiento local mediante IndexedDB (`idb`).
   * Manifiesto Web completo e instalable en Windows, macOS, iOS y Android.
-* **Sincronización Cloudflare:**
-  * Endpoints REST en Cloudflare Workers con persistencia en Cloudflare D1.
-  * Modelo de resolución de concurrencia optimista con detección de conflictos por versión.
+* **Sincronización Cloudflare y Colaboración ZK:**
+  * Endpoints REST en Cloudflare Workers con persistencia en Cloudflare D1 (`vaults`, `sessions`, `passkeys`, `audit_logs`, `shared_items`, `folders`).
+  * Modelo de resolución de concurrencia optimista con detección de conflictos por versión y verificador de autenticación HKDF-SHA256 (`ADR-020`, `v2.5.1`).
+  * Compartición asimétrica segura entre cuentas (`ECDH P-384` + `ECIES`, `ADR-014`, entregada en `v2.5.0`) con recuperación multidispositivo de clave privada envuelta (`v2.5.1`).
+  * Contraseña bajo coacción y bóveda señuelo de tamaño constante (`16,400 bytes` Chaff, `ADR-019`, entregada en `v2.5.0`) persistida en D1 con alertas silentes reales y KDF `argon2id` por defecto (`v2.5.1`).
+  * Extensión de navegador Manifest V3 (`ADR-018`, entregada en `v2.5.0` / empaquetable en `v2.5.1`) con aislamiento `eTLD+1`, sincronización remota ZK y desbloqueo por PIN rápido.
+  * Carpetas organizacionales cifradas extremo a extremo (`GET/POST/DELETE /api/folders`, `v2.5.1`).
+  * Auditoría de contraseñas filtradas HaveIBeenPwned (HIBP) bajo k-Anonymity SHA-1 (`ADR-011`, `v1.3.0` / `v2.5.0`).
 
-### 3.2 Out-of-Scope (Diferido a Versiones Posteriores v2.0+)
-* Bóvedas compartidas multifamiliares o directorios centralizados LDAP/SSO corporativos (diferidos a v3.0+; la compartición asimétrica segura de ítems individuales entre cuentas se aborda formalmente en el **Hito v2.5** bajo el esquema ECDH P-384 / ADR-014).
-* Extensión para navegadores Chromium/Firefox con inyección de scripts en páginas de terceros (planificado para **Hito v2.1**).
-* Aplicación de escritorio compilada nativa con integración a Windows Hello / Touch ID directo en Rust (planificado para **Hito v2.2**).
-* Herramienta CLI de terminal (`rpctl`) e inyección en variables de entorno (planificado para **Hito v2.3**).
-* Contraseña bajo coacción y bóveda señuelo (planificado para **Hito v2.4**).
-* Integración con la API en tiempo real de HaveIBeenPwned (HIBP) para auditoría masiva de contraseñas (implementada en v1.3.0 bajo k-Anonymity / ADR-011).
+### 3.2 Out-of-Scope (Diferido a Versiones Futuras v2.6.0 / v2.7.0 / v3.0.0+)
+* Herramienta CLI de terminal (`rpctl`), inyección de secretos en variables de entorno y Agente SSH (planificada para **Hito v2.6.0**).
+* Aplicación de escritorio compilada nativa con integración a Windows Hello / Touch ID directo en Rust (`Tauri v2`) y auto-updater firmado (planificada para **Hito v2.7.0**).
+* Backend Self-Hosted desacoplado (`Docker Compose / VPS`), bóvedas organizacionales multiempresa o directorios centralizados LDAP/SSO corporativos (diferidos a **Hito v3.0.0+**).
 * Soporte para tokens de hardware U2F propietarios que no implementen la capa estándar FIDO2/WebAuthn.
 
 ---
@@ -234,7 +236,7 @@ El diseño y desarrollo de Revolt Pass se rige de forma inflexible por cinco pri
 ### RF-22: Emergency Kit Físico Imprimible
 * **RF-22.1:** El usuario podrá generar en cualquier momento un kit físico de recuperación de emergencia imprimible desde el modal de seguridad.
 * **RF-22.2:** Generación 100% offline en el cliente: El documento HTML se ensambla en memoria local y se abre mediante `window.print()` sin realizar peticiones a servicios de terceros.
-* **RF-22.3:** El documento incluirá un código QR vectorial SVG con la carga cifrada actual de la bóveda (`vault_data`), instrucciones de recuperación paso a paso y un recuadro físico de alta visibilidad para que el usuario escriba a mano su Contraseña Maestra.
+* **RF-22.3:** El documento incluirá un código QR vectorial SVG con la URL de acceso rápido de la instancia (`instanceUrl`) para recuperar la conexión desde cualquier dispositivo, instrucciones de recuperación paso a paso y un recuadro físico de alta visibilidad para que el usuario escriba a mano su Contraseña Maestra.
 * **RF-22.4:** Por imperativo Zero-Knowledge, la Contraseña Maestra y las claves derivadas jamás se renderizan en el DOM del kit ni en el código QR impreso.
 
 ---

@@ -49,6 +49,27 @@
         font-size: 12px;
         margin-bottom: 12px;
       }
+      .banner-error {
+        display: none;
+        background: rgba(239, 68, 68, 0.14);
+        border: 1px solid rgba(239, 68, 68, 0.4);
+        color: #f87171;
+        padding: 10px 12px;
+        border-radius: 10px;
+        font-size: 12px;
+        margin-bottom: 12px;
+      }
+      .hint {
+        font-size: 11px;
+        color: #a1a1aa;
+        margin-bottom: 10px;
+        line-height: 1.4;
+      }
+      .btn-secondary {
+        background: rgba(255, 255, 255, 0.08);
+        color: #e4e4e7;
+        margin-top: 8px;
+      }
       .card {
         background: rgba(255, 255, 255, 0.04);
         border: 1px solid rgba(255, 255, 255, 0.08);
@@ -90,7 +111,52 @@
       El Service Worker en segundo plano se suspendió por inactividad. Ingresá tu Contraseña Maestra para reautenticar tu sesión.
     </div>
 
+    <div id="error-banner" class="banner-error"></div>
+
+    <div id="sync-view" class="card" style="display: none">
+      <div class="hint">
+        Vinculá la extensión con tu instancia Zero-Knowledge de Revolt Pass para sincronizar una instantánea cifrada local.
+      </div>
+      <form id="sync-form">
+        <input
+          id="sync-instance-input"
+          type="url"
+          placeholder="URL de instancia (ej. https://vault.midominio.com)"
+          required
+        />
+        <input
+          id="sync-username-input"
+          type="text"
+          placeholder="Usuario"
+          autocomplete="username"
+          required
+        />
+        <input
+          id="sync-password-input"
+          type="password"
+          placeholder="Contraseña Maestra"
+          autocomplete="current-password"
+          required
+        />
+        <button type="submit">Sincronizar y Desbloquear</button>
+      </form>
+      <button id="cancel-sync-button" type="button" class="btn-secondary" style="display: none">
+        Volver al Desbloqueo Local
+      </button>
+    </div>
+
     <div id="unlock-view" class="card">
+      <form id="pin-unlock-form" style="display: none; margin-bottom: 12px">
+        <input
+          id="pin-input"
+          type="password"
+          inputmode="numeric"
+          placeholder="PIN rápido de extensión"
+          required
+        />
+        <button type="submit">Desbloquear con PIN</button>
+      </form>
+
       <form id="unlock-form">
         <input
           id="master-password-input"
@@ -101,10 +167,29 @@
         />
         <button type="submit">Desbloquear Bóveda</button>
       </form>
+
+      <button id="open-sync-button" type="button" class="btn-secondary">
+        Sincronizar / Vincular Instancia
+      </button>
     </div>
 
     <div id="credentials-view" style="display: none">
       <div id="credentials-list"></div>
+      <div class="card" style="margin-top: 10px">
+        <form id="setup-pin-form">
+          <input
+            id="setup-pin-input"
+            type="password"
+            inputmode="numeric"
+            placeholder="Configurar PIN rápido local (mín. 4 dígitos)"
+            minlength="4"
+            required
+          />
+          <button type="submit" class="btn-secondary" style="margin-top: 0">
+            Guardar PIN de Extensión
+          </button>
+        </form>
+      </div>
       <button id="lock-button" type="button" style="background: rgba(239, 68, 68, 0.2); color: #f87171">
         Bloquear Ahora
       </button>

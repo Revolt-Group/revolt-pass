@@ -81,8 +81,10 @@ export function TotpCard({
   }, [item.secret, item.digits, item.period, item.algorithm, period]);
 
   useEffect(() => {
-    updateCode();
-    const interval = setInterval(updateCode, 1000);
+    void Promise.resolve().then(() => updateCode());
+    const interval = setInterval(() => {
+      void updateCode();
+    }, 1000);
     return () => clearInterval(interval);
   }, [updateCode]);
 

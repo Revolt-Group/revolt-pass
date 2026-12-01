@@ -49,15 +49,19 @@ export interface RegisterRequestBody {
   username: string;
   kdf_salt: string;
   kdf_algorithm?: KdfAlgorithm;
+  auth_key?: string;
   encrypted_blob: string;
   iv: string;
   passkey_credential_id?: string;
   device_name?: string;
   ecdh_public_key?: string;
+  wrapped_ecdh_private_key?: string;
+  duress_envelope?: string;
 }
 
 export interface RegisterEcdhKeyRequestBody {
   ecdh_public_key: string;
+  wrapped_ecdh_private_key?: string;
 }
 
 export type SharedPermission = 'read' | 'write';
@@ -99,8 +103,10 @@ export interface SharedItemDbRecord {
 export interface UpgradeKdfRequestBody {
   kdf_salt: string;
   kdf_algorithm: KdfAlgorithm;
+  auth_key?: string;
   encrypted_blob: string;
   iv: string;
+  wrapped_ecdh_private_key?: string;
 }
 
 export interface PushSubscriptionRequestBody {
@@ -186,6 +192,10 @@ export interface AuditLogRecord {
 }
 
 export interface CreateSessionRequestBody {
+  user_id?: string;
+  username?: string;
+  auth_key?: string;
+  enroll_verifier?: boolean;
   device_name?: string;
   session_token?: string;
   passkey_id?: string;
@@ -219,6 +229,19 @@ export interface FolderRecord {
   user_id: string;
   encrypted_name: string;
   created_at: number;
+}
+
+export interface CreateFolderRequestBody {
+  id?: string;
+  encrypted_name: string;
+}
+
+export interface UpsertDuressEnvelopeRequestBody {
+  encrypted_blob: string;
+  iv: string;
+  kdf_salt: string;
+  kdf_algorithm: KdfAlgorithm;
+  kdf_iterations: number;
 }
 
 

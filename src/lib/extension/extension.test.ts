@@ -12,6 +12,7 @@ import {
   MAX_MV3_IDLE_LOCK_MINUTES,
   MV3_AUTOLOCK_ALARM_NAME,
   Mv3SessionManager,
+  syncRemoteVaultSnapshot,
   type EncryptedVaultSnapshot,
   type ExtensionAlarmsAdapter,
   type ExtensionSessionStorageAdapter,
@@ -68,6 +69,9 @@ const SAMPLE_ITEMS: VaultItem[] = [
     issuer: 'GitHub',
     account: 'dev@revolt.org',
     secret: 'JBSWY3DPEHPK3PXP',
+    digits: 6,
+    period: 30,
+    algorithm: 'SHA1',
     login_data: {
       username: 'dev@revolt.org',
       password: 'gh-secret-password-123',
@@ -83,6 +87,9 @@ const SAMPLE_ITEMS: VaultItem[] = [
     issuer: 'ARCA / AFIP',
     account: '20123456789',
     secret: '',
+    digits: 6,
+    period: 30,
+    algorithm: 'SHA1',
     login_data: {
       username: '20123456789',
       password: 'afip-clave-fiscal',
@@ -97,6 +104,9 @@ const SAMPLE_ITEMS: VaultItem[] = [
     issuer: 'amazonaws.com',
     account: 'prod-root',
     secret: 'JBSWY3DPEHPK3PXP',
+    digits: 6,
+    period: 30,
+    algorithm: 'SHA1',
     created_at: 1700000000,
     updated_at: 1700000000,
   },
@@ -106,11 +116,14 @@ const SAMPLE_ITEMS: VaultItem[] = [
     issuer: 'Visa Corporate',
     account: '4111',
     secret: '',
+    digits: 6,
+    period: 30,
+    algorithm: 'SHA1',
     card_data: {
       cardholder_name: 'Jane Doe',
-      number: '4111222233334444',
-      expiry_month: '12',
-      expiry_year: '2029',
+      card_number: '4111222233334444',
+      exp_month: '12',
+      exp_year: '2029',
       cvv: '999',
     },
     created_at: 1700000000,
@@ -333,6 +346,180 @@ describe('Milestone v2.1 — Browser Extension MV3 Domain Matcher & Session Mana
           now + POST_SUBMIT_TOTP_TTL_MS + 1
         )
       ).toBe(false);
+    });
+  });
+
+  describe('Extension PIN key wrapping & Zero-Knowledge Remote Sync (v2.5.1)', () => {
+    it('wraps active MasterKey with a quick PIN and unlocks after lock while rejecting wrong PINs', async () => {
+      const salt = generateSalt();
+      const masterPassword = 'correct-horse-battery-staple!';
+      const key = await deriveMasterKeyDirect(masterPassword, salt, {
+        algorithm: 'pbkdf2',
+        iterations: 1000,
+      });
+      const encrypted = await encryptVault(SAMPLE_ITEMS, key);
+      const pinSnapshot: EncryptedVaultSnapshot = {
+        encrypted_blob: encrypted.encryptedBlob,
+        iv: encrypted.iv,
+        kdf_salt: bytesToBase64(salt),
+        kdf_algorithm: 'pbkdf2',
+        kdf_iterations: 1000,
+      };
+
+      const alarms = new MockAlarms();
+      const storage = new MockSessionStorage();
+      const manager = new Mv3SessionManager(alarms, storage);
+
+      // Must unlock first before configuring PIN
+      const lockedSetup = await manager.wrapActiveMasterKeyWithPin('1234');
+      expect(lockedSetup.ok).toBe(false);
+
+      await manager.unlockWithMasterPassword(masterPassword, pinSnapshot);
+
+      // Rejects PIN < 4 chars
+      const shortPin = await manager.wrapActiveMasterKeyWithPin('12');
+      expect(shortPin.ok).toBe(false);
+
+      const pinRes = await manager.wrapActiveMasterKeyWithPin('246810');
+      expect(pinRes.ok).toBe(true);
+      if (!pinRes.ok) throw new Error('Expected PIN setup success');
+
+      // Lock & unlock with wrong PIN -> INVALID_CREDENTIALS
+      await manager.lock();
+      const wrongPin = await manager.unlockWithPin('999999', pinRes.data, pinSnapshot);
+      expect(wrongPin.ok).toBe(false);
+      if (!wrongPin.ok) {
+        expect(wrongPin.errorCode).toBe('INVALID_CREDENTIALS');
+      }
+
+      // Unlock with valid PIN
+      const rightPin = await manager.unlockWithPin('246810', pinRes.data, pinSnapshot);
+      expect(rightPin.ok).toBe(true);
+      if (rightPin.ok) {
+        expect(rightPin.data.itemCount).toBe(SAMPLE_ITEMS.length);
+      }
+    });
+
+    it('rejects insecure HTTP remote instances and authenticates HTTPS remote sync via ADR-020 auth_key', async () => {
+      const alarms = new MockAlarms();
+      const storage = new MockSessionStorage();
+      const manager = new Mv3SessionManager(alarms, storage);
+
+      // 1. Plaintext HTTP origin is rejected before network I/O
+      const insecureRes = await manager.syncAndUnlockRemoteVault({
+        instanceUrl: 'http://vault.example.com',
+        username: 'alice',
+        masterPassword: 'password-123456',
+      });
+      expect(insecureRes.ok).toBe(false);
+      if (!insecureRes.ok) {
+        expect(insecureRes.errorCode).toBe('INSECURE_ORIGIN');
+      }
+
+      // 2. Valid HTTPS remote flow derives auth_key != masterPassword and unlocks vault
+      const salt = generateSalt();
+      const masterPassword = 'Extension-Sync-Password-2026!';
+      const key = await deriveMasterKeyDirect(masterPassword, salt, {
+        algorithm: 'pbkdf2',
+        iterations: 600_000,
+      });
+      const encrypted = await encryptVault(SAMPLE_ITEMS, key);
+
+      const calls: Array<{ url: string; headers?: HeadersInit; body?: unknown }> = [];
+      const mockFetch = async (input: string, init?: RequestInit) => {
+        const parsedBody =
+          typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : undefined;
+        calls.push({ url: input, headers: init?.headers, body: parsedBody });
+
+        if (input.includes('/api/auth/salt')) {
+          return new Response(
+            JSON.stringify({
+              success: true,
+              data: {
+                user_id: 'usr_ext_1',
+                kdf_salt: bytesToBase64(salt),
+                kdf_algorithm: 'pbkdf2',
+              },
+            }),
+            { status: 200 }
+          );
+        }
+        if (input.includes('/api/auth/session')) {
+          return new Response(
+            JSON.stringify({
+              success: true,
+              data: {
+                session_token: 'tok_ext_valid',
+                verifier_enrolled: true,
+              },
+            }),
+            { status: 200 }
+          );
+        }
+        if (input.includes('/api/vault')) {
+          return new Response(
+            JSON.stringify({
+              success: true,
+              data: {
+                encrypted_blob: encrypted.encryptedBlob,
+                iv: encrypted.iv,
+              },
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response('{}', { status: 404 });
+      };
+
+      const synced = await syncRemoteVaultSnapshot(
+        {
+          instanceUrl: 'https://vault.revolt.org/',
+          username: 'alice',
+          masterPassword,
+        },
+        mockFetch
+      );
+      expect(synced.userId).toBe('usr_ext_1');
+      expect(synced.items).toHaveLength(SAMPLE_ITEMS.length);
+
+      const sessionCall = calls.find((c) => c.url.includes('/api/auth/session'));
+      expect(sessionCall).toBeDefined();
+      const sentBody = sessionCall?.body as { auth_key?: string } | undefined;
+      expect(typeof sentBody?.auth_key).toBe('string');
+      expect(sentBody?.auth_key).toHaveLength(44);
+      expect(sentBody?.auth_key).not.toBe(masterPassword);
+
+      const vaultCall = calls.find((c) => c.url.includes('/api/vault'));
+      expect(vaultCall?.headers).toEqual({
+        'X-User-Id': 'usr_ext_1',
+        'X-Session-Token': 'tok_ext_valid',
+      });
+
+      // 3. Session rejection (401) maps to AUTH_ERROR
+      const rejectFetch = async (input: string) => {
+        if (input.includes('/api/auth/salt')) {
+          return new Response(
+            JSON.stringify({
+              success: true,
+              data: { user_id: 'usr_ext_1', kdf_salt: bytesToBase64(salt), kdf_algorithm: 'pbkdf2' },
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response(JSON.stringify({ success: false }), { status: 401 });
+      };
+      const authFail = await manager.syncAndUnlockRemoteVault(
+        {
+          instanceUrl: 'https://vault.revolt.org',
+          username: 'alice',
+          masterPassword,
+        },
+        rejectFetch
+      );
+      expect(authFail.ok).toBe(false);
+      if (!authFail.ok) {
+        expect(authFail.errorCode).toBe('AUTH_ERROR');
+      }
     });
   });
 });

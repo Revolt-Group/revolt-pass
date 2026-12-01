@@ -12,7 +12,7 @@ Only the latest active minor release receives security patches and proactive vul
 
 | Version | Supported          | Status |
 | :------ | :----------------- | :----- |
-| `2.5.x` | :white_check_mark: | Currently Supported & Maintained (ECDH P-384 Secure Sharing, MV3 Browser Extension, Duress Decoy Vault) |
+| `2.5.x` (`v2.5.1`) | :white_check_mark: | Currently Supported & Maintained (ZK Auth Verifier `ADR-020` + Mandatory `X-Session-Token`, Multi-Device ECDH P-384 Sharing, MV3 Extension `eTLD+1` + PIN, Server-Backed Duress Vault & E2EE Folders) |
 | `2.0.x` | :white_check_mark: | Maintained (Polymorphic Suite, Envelope Wrapping, D1 Snapshots, Emergency Kit) |
 | `1.5.x` | :white_check_mark: | Maintained (Argon2id + Web Push) |
 | `< 1.5` | :x:                | End of Life (Upgrade Recommended) |
@@ -53,11 +53,14 @@ Please allow us reasonable time to investigate and remediate before publicly dis
 ## 🎯 Scope
 
 ### In-Scope
-* **Client-Side Cryptography:** Implementation flaws in WebCrypto / WASM primitives, AES-256-GCM mode, Argon2id (64 MB RAM, 3 iterations) / PBKDF2-HMAC-SHA256 (600,000 iterations), per-item envelope encryption (`item_key` symmetrically wrapped under Master Key), WebAuthn key wrapping, RFC 8291/8292 Web Push encryption (AES-128-GCM + ECDH P-256 + VAPID), or entropy generation.
-* **Authentication, Authorization & Snapshots:** Session token forgery, replay attacks, broken access control, version tampering, or privilege escalation on `/api/*` Cloudflare Worker endpoints (including `/api/vault/snapshots` and `/api/vault/restore/:vault_version`).
+* **Client-Side Cryptography:** Implementation flaws in WebCrypto / WASM primitives, AES-256-GCM mode (IV/nonce reuse), Argon2id (64 MB RAM, 3 iterations) / PBKDF2-HMAC-SHA256 (600,000 iterations), Zero-Knowledge `HKDF-SHA256` authentication verifier (`ADR-020` / `deriveAuthKey`), per-item envelope encryption (`item_key`), client-side folder name encryption (`folders.ts`), WebAuthn key wrapping (`['encrypt', 'decrypt', 'wrapKey', 'unwrapKey']`), RFC 8291/8292 Web Push encryption (AES-128-GCM + ECDH P-256 + VAPID), or entropy generation.
+* **Authentication, Authorization & Snapshots (`ADR-020`):** Bypass or forgery of `auth_verifier_hash` and mandatory `X-Session-Token` enforcement (`401 MISSING_SESSION_TOKEN`), `User-Agent` session hijacking, rate-limiter bypass (`session:${ip}`), flaws in the 5-minute legacy bootstrap flow, replay attacks, privilege escalation, or version tampering on `/api/*` Cloudflare Worker endpoints (including `/api/auth/session`, `/api/auth/upgrade-kdf`, `/api/vault/snapshots`, `/api/vault/restore/:vault_version`, and `/api/folders`).
+* **Asymmetric Sharing (`ECDH P-384` + `ECIES` — `ADR-014`):** Weaknesses in ECDH/HKDF derivation, `item_key` wrapping/unwrapping in `shared_items`, encrypted multi-device sync of `wrapped_ecdh_private_key` (`GET/POST /api/users/me/ecdh-key`), `SHA-256` fingerprint verification (`VEC-NEW-01`), or disk persistence leaks of decrypted received shared items (must remain strictly in volatile RAM).
+* **Duress Decoy Vault (`ADR-019`):** Statistical or size distinguishability between active Duress envelopes and Chaff envelopes (exact `16,400 bytes`, `12B` IV, `16B` salt, default `argon2id` in `GET/PUT /api/vault/duress`), accidental real-vault overwrites during decoy sessions, or failures in silent coercion alert dispatch (`POST /api/security/duress-alert`).
+* **Manifest V3 Browser Extension (`ADR-018`):** Bypass of strict registrable domain (`eTLD+1`) isolation, credential leakage to cross-origin iframes (`CROSS_ORIGIN_MISMATCH`), 2-minute auto-lock (`chrome.alarms`) bypass, local PIN wrapping flaws, or CSP regressions in `dist-extension/`.
 * **Memory, Trash & Storage Hygiene:** Plaintext secret leakage in IndexedDB, `localStorage`, application logs, un-cleared clipboard buffers, improper data retention after item deletion (cryptographic shredding after 30 days), or persistent RAM retention after vault lock.
-* **Emergency Kit Generation:** Plaintext secret leakage during physical Emergency Kit generation and printing (the kit must be generated 100% client-side and offline without sending master passwords or unencrypted payloads to cloud print services).
-* **Cross-Site Scripting (XSS) / Injection:** Vulnerabilities allowing malicious code execution within the authenticated PWA origin.
+* **Emergency Kit Generation:** Plaintext secret or unintended blob leakage during physical Emergency Kit generation and printing (the kit must be generated 100% client-side offline, encoding exclusively `instanceUrl` in the QR code without transmitting master passwords or unencrypted payloads).
+* **Cross-Site Scripting (XSS) / Injection:** Vulnerabilities allowing malicious code execution within the authenticated PWA or extension origin.
 
 ### Out-of-Scope
 * Attacks requiring physical control, local root/administrator compromise, or pre-existing malware/keyloggers on the client operating system.

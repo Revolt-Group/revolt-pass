@@ -7,6 +7,27 @@ y este proyecto se rige por [Control Semántico de Versiones (SemVer)](https://s
 
 ---
 
+## [2.5.1] - 2026-11-30
+
+### Seguridad y Criptografía
+- **Verificador de Autenticación Zero-Knowledge (ADR-020):** Derivación de `auth_key` independiente vía `HKDF-SHA256` (`deriveAuthKey` en `src/lib/crypto/kdf.ts`) separada de la clave de cifrado de la bóveda; almacenamiento del hash SHA-256 `auth_verifier_hash` en Cloudflare D1 (`users`).
+- **Endurecimiento de Sesiones (`POST /api/auth/session` & `checkSessionValidity`):**
+  - Exigencia estricta del header `X-Session-Token` en todos los endpoints autenticados (`401 MISSING_SESSION_TOKEN`).
+  - Rate limiting perimetral (`session:${ip}`), verificación en tiempo constante del `auth_verifier_hash`, bloqueo de reutilización de sesión por `User-Agent` sin prueba criptográfica, y flujo seguro de bootstrap temporal (5 min) + auto-enrolamiento para cuentas legadas (`v1.0`–`v2.5.0`).
+- **Verificación de Contraseña en Upgrade KDF Manual (`SecurityModal.tsx`):** Validación obligatoria de la Contraseña Maestra actual y actualización atómica de `auth_key` y `wrapped_ecdh_private_key` en `POST /api/auth/upgrade-kdf`.
+- **Resiliencia WebAuthn (`src/lib/crypto/webauthn.ts`):** Paridad de usos de `unwrapMasterKey` (`['encrypt', 'decrypt', 'wrapKey', 'unwrapKey']`) permitiendo compartir y gestionar llaves ECDH tras desbloquear con Passkey.
+
+### Añadido y Corregido
+- **Sincronización Multidispositivo de Claves ECDH P-384 (`sharingClient.ts` & `api.ts`):** Persistencia cifrada de `wrapped_ecdh_private_key` en D1 mediante `GET/POST /api/users/me/ecdh-key` y recuperación transparente en segundos dispositivos.
+- **Extensión MV3 Empaquetada y Lista para Instalar (`scripts/build-extension.mjs`):** Typechecking aislado (`tsconfig.extension.json`), build Vite programático hacia `dist-extension/`, CSP `'wasm-unsafe-eval'`, `host_permissions`, sincronización remota ZK (`syncRemoteVaultSnapshot`) y desbloqueo local rápido con PIN (`wrapActiveMasterKeyWithPin` / `unlockWithPin`).
+- **Persistencia Remota D1 y Alertas Reales para Duress Vault (`duressVault.ts` & `api.ts`):**
+  - Nuevo endpoint `POST /api/security/duress-alert` con registro `SESSION_VERIFICATION` en `audit_logs` y alerta `DURESS_ALERT` (reemplazando la llamada previa a ruta inexistente).
+  - Endpoints `GET/PUT /api/vault/duress` con validación estricta de `16,400 bytes` + KDF `argon2id` por defecto en sobres Duress y Chaff.
+- **Carpetas Cifradas End-to-End (`folders.ts`, `VaultList.tsx`, `EditAccountModal.tsx`, `api.ts`):** Endpoints `GET/POST/DELETE /api/folders`, cifrado AES-GCM cliente del nombre de carpeta e interfaz de creación/asignación/filtrado/borrado.
+- **Emergency Kit QR, Optimización de Bundle y Calidad de Código:** Emergency Kit QR codificando exclusivamente `instanceUrl`; code-splitting con `React.lazy` para modales pesados (`QrModal`, `PasswordGeneratorModal`, `BackupModal`, `SecurityModal`, `EmergencyKitModal`, `ShareItemModal`), dejando el chunk inicial en `~118 kB` gzip y extrayendo `@zxing` del bundle principal; limpieza completa de 62 advertencias de Oxlint (`0` errores, `0` advertencias), `0` errores en `tsc -b --noEmit` (incluyendo `tsconfig.extension.json`), y suite de pruebas ampliada a **212/212 pruebas aprobadas en 28 archivos de test** (`vitest run --coverage`).
+
+---
+
 ## [2.5.0] - 2026-10-21
 
 ### Añadido

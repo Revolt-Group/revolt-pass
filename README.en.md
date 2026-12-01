@@ -5,33 +5,36 @@
 # Revolt Pass — Zero-Knowledge Password, 2FA & Secrets Vault
 
 [![License: AGPLv3](https://img.shields.io/badge/License-AGPLv3-blue.svg)](./LICENSE)
-[![Version](https://img.shields.io/github/package-json/v/Revolt-Group/revolt-pass)](./CHANGELOG.md)
+[![Version: v2.5.1](https://img.shields.io/badge/Version-v2.5.1-0ea5e9.svg)](./CHANGELOG.md)
 [![CI](https://github.com/Revolt-Group/revolt-pass/actions/workflows/ci.yml/badge.svg)](https://github.com/Revolt-Group/revolt-pass/actions/workflows/ci.yml)
 [![TypeScript: Strict](https://img.shields.io/badge/TypeScript-Strict_6.0-3178C6.svg)](./tsconfig.app.json)
 [![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers_%2B_D1-F38020.svg)](./docs/en/02-ARCHITECTURE.md)
-[![Tests passing](https://img.shields.io/badge/Tests-Passing-brightgreen.svg)](./CHANGELOG.md)
+[![Tests: 212/212 Passing](https://img.shields.io/badge/Tests-212%2F212_Passing-brightgreen.svg)](./CHANGELOG.md)
 
-> Enterprise-grade cybersecurity Progressive Web App (PWA) designed under a **Zero-Knowledge** cryptographic architecture for sovereign management of passwords, two-factor authentication (TOTP - RFC 6238), payment cards, secure notes, SSH/server keys, and personal identities. Features per-item envelope encryption (`item_key`), automatic rolling snapshots on Cloudflare D1 with optimistic rollback, 30-day soft-delete trash bin with cryptographic auto-purge, 100% client-side printable physical Emergency Kit, **Argon2id WASM (64 MB)** memory-hard key derivation, proactive **Web Push RFC 8291/8292** and **BYOK Email (Resend / Cloudflare)** security alerts, universal cross-platform importers/exporters, YubiKey/FIDO2 hardware key support, and native biometric hardware unlock (Windows Hello / Passkeys).
+> Enterprise-grade cybersecurity Progressive Web App (PWA) designed under a **Zero-Knowledge** cryptographic architecture for sovereign management of passwords, two-factor authentication (TOTP - RFC 6238), payment cards, secure notes, SSH/server keys, and personal identities. Features a Zero-Knowledge authentication verifier (`ADR-020` HKDF-SHA256), multi-device **ECDH P-384** asymmetric sharing, plausible-deniability Duress Vault (`16,400B` Chaff in D1), installable **Manifest V3** browser extension with PIN unlock and remote sync, end-to-end encrypted folders, per-item envelope encryption (`item_key`), automatic rolling snapshots on Cloudflare D1 with optimistic rollback, 30-day soft-delete trash bin with cryptographic auto-purge, 100% client-side printable physical Emergency Kit, **Argon2id WASM (64 MB)** memory-hard key derivation, proactive **Web Push RFC 8291/8292** and **BYOK Email (Resend / Cloudflare)** security alerts, universal cross-platform importers/exporters, YubiKey/FIDO2 hardware key support, and native biometric hardware unlock (Windows Hello / Passkeys).
 
 ---
 
 ## 🌟 Key Features
 
-* **Cross-Account Zero-Knowledge Secret Sharing (ECDH P-384 + ECIES — v2.5.0):**
-  - **Asymmetric Zero-Knowledge Key Agreement (`ADR-014`):** Client-side `NIST P-384` keypair generation (`Web Crypto API`), ECDH shared secret agreement, and `HKDF-SHA256` derivation to wrap each item's symmetric `item_key` under `AES-256-GCM`. Cloudflare D1 never accesses plaintext secrets or private keys.
+* **Zero-Knowledge Auth Hardening (`ADR-020`) & Encrypted Folders (v2.5.1):**
+  - **HKDF-SHA256 Authentication Verifier (`ADR-020`):** Domain-separated client `auth_key` derivation (`deriveAuthKey`) isolated from the vault AES-GCM encryption key; Cloudflare D1 verifies only its SHA-256 digest (`auth_verifier_hash`) in constant time, enforces mandatory `X-Session-Token` on all protected endpoints (`401 MISSING_SESSION_TOKEN`), applies edge rate limiting (`session:${ip}`), and eliminates `User-Agent` session reuse, with a safe 5-minute bootstrap + post-decryption auto-enrollment flow for legacy (`v1.0`–`v2.5.0`) accounts.
+  - **End-to-End Encrypted Folders & Bundle Optimization:** Full creation, assignment, filtering, and deletion of organizational folders (`GET/POST/DELETE /api/folders`) with client-side AES-256-GCM folder name encryption (`folders.ts`). `React.lazy` code-splitting for heavy modals (`~118 kB` gzipped initial chunk, keeping `@zxing` out of the main bundle) with `0` Oxlint/TypeScript warnings (`212/212` passing tests across `28` test suites).
+* **Cross-Account Zero-Knowledge Secret Sharing (ECDH P-384 + ECIES — v2.5.0 / v2.5.1):**
+  - **Asymmetric Zero-Knowledge Key Agreement (`ADR-014`):** Client-side `NIST P-384` keypair generation (`Web Crypto API`), ECDH shared secret agreement, and `HKDF-SHA256` derivation to wrap each item's symmetric `item_key` under `AES-256-GCM`. As of `v2.5.1`, the MasterKey-wrapped private key (`wrapped_ecdh_private_key`) syncs encrypted in D1 (`GET/POST /api/users/me/ecdh-key`) for seamless multi-device recovery and atomic re-wrapping during `upgrade-kdf`.
   - **Cryptographic Fingerprint Verification & Granular Permissions:** Visual `SHA-256` public key fingerprint verification (mitigating `VEC-NEW-01`), `read` / `write` permissions, instant owner revocation or recipient rejection audited in `audit_logs`, and strict volatile-RAM-only decryption for received items.
-* **Duress Password & Plausible Deniability Decoy Vault (v2.4.0):**
-  - **Constant-Size Chaff Indistinguishability (`ADR-019`):** Fixed `16,400-byte` `AES-256-GCM` envelope (`16 KiB` CSPRNG-padded plaintext + 16B GCM tag). Every installation initializes a default uniform-entropy (>7.95 bits/byte) chaff envelope, making it mathematically impossible to detect whether a secondary duress vault exists.
-  - **Decoy Session Isolation & Silent Coercion Alert:** Entering the duress password unlocks a believable decoy vault in volatile RAM (shielding the real vault from overwrites) and optionally dispatches a silent background alert (`keepalive: true`).
-* **Browser Extension Manifest V3 (v2.1.0):**
+* **Duress Password & Plausible Deniability Decoy Vault (delivered in v2.5.0 / consolidated in v2.5.1):**
+  - **Constant-Size Chaff Indistinguishability (`ADR-019`):** Fixed `16,400-byte` `AES-256-GCM` envelope (`16 KiB` CSPRNG-padded plaintext + 16B GCM tag) with `argon2id` default KDF and remote D1 persistence (`GET/PUT /api/vault/duress`). Every installation initializes a default uniform-entropy (>7.95 bits/byte) chaff envelope, making it mathematically impossible to detect whether a secondary duress vault exists.
+  - **Decoy Session Isolation & Real Silent Coercion Alert:** Entering the duress password unlocks a believable decoy vault in volatile RAM (shielding the real vault from overwrites) and optionally dispatches a silent background alert to `POST /api/security/duress-alert`, recording `SESSION_VERIFICATION` in `audit_logs` and triggering `DURESS_ALERT` notifications.
+* **Installable Browser Extension Manifest V3 (delivered in v2.5.0 / consolidated in v2.5.1):**
   - **Strict Registrable Domain (`eTLD+1`) & Cross-Origin Isolation (`ADR-018`):** Context-aware DOM login and 2FA field detection (`autofillEngine.ts`), HTTPS/localhost enforcement, multi-part ccSLD support (`.gob.ar`, `.co.uk`), and cross-origin iframe blocking.
-  - **2-Minute Ephemeral Auto-Lock:** MV3 Service Worker session state machine with a deterministic 2-minute `chrome.alarms` timer and explicit non-silent reauthentication (`LOCKED_REAUTH_REQUIRED`) if the browser terminates the idle Service Worker.
+  - **Packaged Build, Remote ZK Sync & Quick PIN Unlock:** Dedicated build pipeline via `pnpm build:extension` outputting `dist-extension/` (validated by `tsconfig.extension.json` with `'wasm-unsafe-eval'` CSP), Zero-Knowledge remote vault sync (`syncRemoteVaultSnapshot`), local quick PIN unlock (`wrapActiveMasterKeyWithPin` / `unlockWithPin`), deterministic 2-minute `chrome.alarms` auto-lock, and explicit non-silent reauthentication (`LOCKED_REAUTH_REQUIRED`).
 * **Polymorphic Secrets Suite (v2.0.0):**
   - **6 Canonical Secret Types:** Full lifecycle management for Passwords/Logins (with CSPRNG generator, website URLs, integrated 2FA token, and password history), 2FA/TOTP Factors, Credit/Debit Cards (with auto brand detection and CVV/PIN reveal), Encrypted Markdown Secure Notes, Server/SSH Keys (host, port, username, public/private keys, and passphrase), and Personal Identity Profiles.
   - **Per-Item Envelope Encryption (`item_key`):** Every individual item possesses a unique 256-bit symmetric key wrapped under the master key, laying the cryptographic foundation for ECDH asymmetric sharing (v2.5).
   - **30-Day Trash Bin with Cryptographic Auto-Purge:** Soft deletion with 1-click restore and automated permanent shredding after 30 days leaving zero residual leakage in the ciphertext.
   - **Cloudflare D1 Rolling Snapshots & Optimistic Rollback:** Automated history of the last 5 vault versions stored in D1 with 1-click restoration and optimistic version assignment (`current.version + 1`).
-  - **100% Client-Side Printable Physical Emergency Kit:** Offline vector SVG recovery sheet generator featuring encrypted vault payload QR and handwritten master password field.
+  - **100% Client-Side Printable Physical Emergency Kit:** Offline vector SVG recovery sheet generator featuring a quick-recovery instance URL QR code (`instanceUrl`) and handwritten master password field.
 
 * **Argon2id KDF & Proactive Zero-Knowledge Alerts (v1.5.0):**
   - **Argon2id WASM:** Memory-hard master key derivation (64 MB, 3 rounds) compiled to WebAssembly via `hash-wasm`, impervious to GPU/ASIC cluster cracking. Features seamless, silent background auto-upgrade of legacy PBKDF2 vaults on next login or unlock, re-encrypting the vault and re-wrapping biometric Passkeys.
@@ -119,8 +122,18 @@ The complete and canonical technical specification is available in Spanish and E
 | **[01-PRD.md](./docs/en/01-PRD.md)** | **[01-PRD.md](./docs/es/01-PRD.md)** | Product Requirements, Scope & Engineering KPIs |
 | **[02-ARCHITECTURE.md](./docs/en/02-ARCHITECTURE.md)** | **[02-ARCHITECTURE.md](./docs/es/02-ARCHITECTURE.md)** | C4 Architecture, End-to-End Data Flows & D1 Schema |
 | **[03-SECURITY-AND-THREAT-MODEL.md](./docs/en/03-SECURITY-AND-THREAT-MODEL.md)** | **[03-SECURITY-AND-THREAT-MODEL.md](./docs/es/03-SECURITY-AND-THREAT-MODEL.md)** | Cryptography, STRIDE Threat Model & Memory Hygiene |
-| **[04-ADRS.md](./docs/en/04-ADRS.md)** | **[04-ADRS.md](./docs/es/04-ADRS.md)** | Architecture Decision Records (ADR-001 to ADR-019) |
+| **[04-ADRS.md](./docs/en/04-ADRS.md)** | **[04-ADRS.md](./docs/es/04-ADRS.md)** | Architecture Decision Records (ADR-001 to ADR-020) |
 | **[05-ROADMAP.md](./docs/en/05-ROADMAP.md)** | **[05-ROADMAP.md](./docs/es/05-ROADMAP.md)** | Sequential Phases Execution Plan & Definition of Done |
+
+---
+
+## 🗺️ Upcoming Roadmap Horizons (Strictly Increasing SemVer)
+
+Following the consolidation of `v2.5.1`, future milestones progress in logical, strictly increasing SemVer order (full specifications in **[05-ROADMAP.md](./docs/en/05-ROADMAP.md)**):
+
+1. **`v2.6.0` — CLI Tool (`rpctl`) & SSH Agent:** Headless terminal client reusing the TypeScript/WebCrypto core and `ADR-020` verifier for secret lookups, TOTP generation, in-memory environment injection (`rpctl run -- <cmd>`), and SSH Agent key serving.
+2. **`v2.7.0` — Native Desktop Application (`Tauri v2 + Rust`):** Ultralight binary (`<10 MB`) with system tray, global floating quick-search palette, auto-type, native OS Windows Hello / Touch ID integration, and cryptographically signed auto-updater.
+3. **`v3.0.0` — Decoupled Self-Hosted Backend (`Docker Compose / VPS`):** Standalone server outside Cloudflare Workers/D1 backed by SQLite/PostgreSQL with full compatibility across the PWA, MV3 extension, and CLI.
 
 ---
 
@@ -130,11 +143,17 @@ The complete and canonical technical specification is available in Spanish and E
 # Start frontend development server (Vite)
 pnpm dev
 
-# Run complete test suite (Vitest)
+# Run complete test suite (212/212 passing in Vitest)
 pnpm test
 
-# Build and strict TypeScript typechecking
+# Strict TypeScript typechecking (including tsconfig.extension.json) & Oxlint
+pnpm typecheck && pnpm lint
+
+# Build production PWA (Vite + Workbox)
 pnpm build
+
+# Build and package the Manifest V3 browser extension (dist-extension/)
+pnpm build:extension
 
 # Run Worker and D1 database locally
 pnpm wrangler dev

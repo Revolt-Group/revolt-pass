@@ -26,6 +26,9 @@ import type {
   UpdateNotificationSettingsRequestBody,
   TestEmailRequestBody,
   VaultSnapshotRecord,
+  FolderRecord,
+  CreateFolderRequestBody,
+  UpsertDuressEnvelopeRequestBody,
 } from './types.ts';
 import { getOrCreateVapidKeys, sendWebPushNotification } from './push.ts';
 import { dispatchEmailAlert } from './email.ts';
@@ -108,6 +111,30 @@ export async function hashToken(token: string): Promise<string> {
   return Array.from(new Uint8Array(digest))
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('');
+}
+
+/**
+ * Constant-time string comparison to prevent timing side-channels when verifying hashes.
+ */
+function constantTimeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+/**
+ * Decodes a Base64 string into byte length without throwing on invalid padding.
+ */
+function getBase64ByteLength(b64: string): number | null {
+  try {
+    const bin = atob(b64);
+    return bin.length;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -278,7 +305,13 @@ async function checkSessionValidity(
 ): Promise<Response | null> {
   const sessionToken = request.headers.get('X-Session-Token');
   if (!sessionToken) {
-    return null;
+    return errorResponse(
+      'MISSING_SESSION_TOKEN',
+      'Autenticación requerida: cabecera X-Session-Token ausente.',
+      401,
+      undefined,
+      env
+    );
   }
 
   const tokenHash = await hashToken(sessionToken);
@@ -317,7 +350,7 @@ async function checkSessionValidity(
 }
 
 export interface SecurityAlertEvent {
-  type: 'NEW_COUNTRY' | 'NEW_SESSION' | 'PASSKEY_ADDED' | 'SESSION_REVOKED';
+  type: 'NEW_COUNTRY' | 'NEW_SESSION' | 'PASSKEY_ADDED' | 'SESSION_REVOKED' | 'DURESS_ALERT';
   titleEs: string;
   titleEn: string;
   bodyEs: string;
@@ -588,6 +621,31 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
         );
       }
 
+      if (body.auth_key && body.auth_key.trim()) {
+        const authVerifierHash = await hashToken(body.auth_key.trim());
+        batchStatements.push(
+          env.DB.prepare(
+            'UPDATE users SET auth_verifier_hash = ? WHERE id = ?'
+          ).bind(authVerifierHash, userId)
+        );
+      }
+
+      if (body.wrapped_ecdh_private_key && body.wrapped_ecdh_private_key.trim()) {
+        batchStatements.push(
+          env.DB.prepare(
+            'UPDATE users SET wrapped_ecdh_private_key = ? WHERE id = ?'
+          ).bind(body.wrapped_ecdh_private_key.trim(), userId)
+        );
+      }
+
+      if (body.duress_envelope && body.duress_envelope.trim()) {
+        batchStatements.push(
+          env.DB.prepare(
+            'UPDATE users SET duress_envelope = ? WHERE id = ?'
+          ).bind(body.duress_envelope.trim(), userId)
+        );
+      }
+
       await env.DB.batch(batchStatements);
 
       return jsonResponse(
@@ -647,6 +705,10 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
     // POST /api/auth/session: Generate or refresh active session upon login / unlock
     // -----------------------------------------------------------------------
     if (request.method === 'POST' && (path === '/api/auth/session' || path === '/api/v1/auth/session')) {
+      const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+      const rateLimitError = await applyRateLimit(`session:${ip}`, env);
+      if (rateLimitError) return rateLimitError;
+
       let body: CreateSessionRequestBody & {
         user_id?: string;
         username?: string;
@@ -678,7 +740,7 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
       }
 
       if (!targetUserId) {
-        return errorResponse('UNAUTHORIZED', 'Identificador de usuario requerido', 401);
+        return errorResponse('UNAUTHORIZED', 'Identificador de usuario requerido', 401, undefined, env);
       }
 
       const providedToken = request.headers.get('X-Session-Token') || body.session_token;
@@ -701,13 +763,17 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
 
         if (existingSession) {
           const updatedDeviceName = body.device_name?.trim() || existingSession.device_name;
+          const userRecord = await env.DB.prepare('SELECT id, auth_verifier_hash FROM users WHERE id = ?')
+            .bind(targetUserId)
+            .first<{ id: string; auth_verifier_hash?: string | null }>();
 
+          let verifierEnrolled = Boolean(userRecord?.auth_verifier_hash);
           const batchStatements = [
             env.DB.prepare(
               `UPDATE sessions 
-               SET last_active_at = unixepoch(), device_name = ?, user_agent = ?, ip_country = ?
+               SET last_active_at = unixepoch(), expires_at = ?, device_name = ?, user_agent = ?, ip_country = ?
                WHERE id = ?`
-            ).bind(updatedDeviceName, userAgent, ipCountry, existingSession.id),
+            ).bind(sessionExpiresAt, updatedDeviceName, userAgent, ipCountry, existingSession.id),
           ];
 
           if (body.passkey_id) {
@@ -718,29 +784,80 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
             );
           }
 
+          // Enroll ZK auth verifier for legacy accounts once decrypted locally (ADR-020)
+          if (userRecord && !userRecord.auth_verifier_hash && body.auth_key?.trim() && body.enroll_verifier) {
+            const newVerifierHash = await hashToken(body.auth_key.trim());
+            batchStatements.push(
+              env.DB.prepare(
+                'UPDATE users SET auth_verifier_hash = ? WHERE id = ?'
+              ).bind(newVerifierHash, targetUserId)
+            );
+            verifierEnrolled = true;
+          }
+
           await env.DB.batch(batchStatements);
 
           return jsonResponse({
             success: true,
             data: {
               session_token: providedToken,
+              verifier_enrolled: verifierEnrolled,
               session: {
                 ...existingSession,
                 device_name: updatedDeviceName,
                 user_agent: userAgent,
                 ip_country: ipCountry,
                 last_active_at: nowEpoch,
+                expires_at: sessionExpiresAt,
                 is_current: true,
               },
             },
             timestamp: Date.now(),
-          });
+          }, 200, {}, env);
         }
       }
 
-      // 2. If no valid session token provided, check if there's an existing active session
-      // from the exact same user_agent to reuse instead of creating duplicate devices
-      if (userAgent) {
+      // 2. Unauthenticated or expired token: Verify ZK auth_key against stored auth_verifier_hash (ADR-020)
+      const userRecord = await env.DB.prepare(
+        'SELECT id, auth_verifier_hash FROM users WHERE id = ?'
+      )
+        .bind(targetUserId)
+        .first<{ id: string; auth_verifier_hash?: string | null }>();
+
+      if (!userRecord) {
+        return errorResponse('UNAUTHORIZED', 'Usuario no encontrado o no autorizado', 401, undefined, env);
+      }
+
+      const hasVerifier = Boolean(userRecord.auth_verifier_hash);
+      if (hasVerifier && userRecord.auth_verifier_hash) {
+        const providedAuthKey = body.auth_key?.trim();
+        if (!providedAuthKey) {
+          return errorResponse(
+            'INVALID_CREDENTIALS',
+            'Se requiere verificación criptográfica (auth_key) para iniciar sesión.',
+            401,
+            undefined,
+            env
+          );
+        }
+        const candidateHash = await hashToken(providedAuthKey);
+        if (!constantTimeEqual(candidateHash, userRecord.auth_verifier_hash)) {
+          return errorResponse(
+            'INVALID_CREDENTIALS',
+            'Credenciales maestras inválidas.',
+            401,
+            undefined,
+            env
+          );
+        }
+      }
+
+      // If legacy account has no verifier yet, issue a short-lived (5m) bootstrap session
+      // and do NOT overwrite any existing active session by User-Agent.
+      const effectiveExpiresAt = hasVerifier ? sessionExpiresAt : nowEpoch + 300;
+
+      // 2b. Only reuse an existing session by User-Agent when auth_verifier_hash is verified
+      if (hasVerifier && userAgent) {
         const existingDeviceSession = await env.DB.prepare(
           `SELECT id, user_id, device_name, user_agent, ip_country, last_active_at, created_at, expires_at, is_revoked
            FROM sessions 
@@ -761,7 +878,7 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
               `UPDATE sessions 
                SET prev_token_hash = token_hash, token_hash = ?, last_active_at = unixepoch(), expires_at = ?, device_name = ?, ip_country = ?
                WHERE id = ?`
-            ).bind(tokenHash, sessionExpiresAt, updatedDeviceName, ipCountry, existingDeviceSession.id),
+            ).bind(tokenHash, effectiveExpiresAt, updatedDeviceName, ipCountry, existingDeviceSession.id),
           ];
 
           if (body.passkey_id) {
@@ -778,17 +895,18 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
             success: true,
             data: {
               session_token: sessionToken,
+              verifier_enrolled: true,
               session: {
                 ...existingDeviceSession,
                 device_name: updatedDeviceName,
                 ip_country: ipCountry,
                 last_active_at: nowEpoch,
-                expires_at: sessionExpiresAt,
+                expires_at: effectiveExpiresAt,
                 is_current: true,
               },
             },
             timestamp: Date.now(),
-          });
+          }, 200, {}, env);
         }
       }
 
@@ -811,7 +929,7 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
         env.DB.prepare(
           `INSERT INTO sessions (id, user_id, token_hash, device_name, user_agent, ip_country, last_active_at, created_at, expires_at, is_revoked)
            VALUES (?, ?, ?, ?, ?, ?, unixepoch(), unixepoch(), ?, 0)`
-        ).bind(sessionId, targetUserId, tokenHash, resolvedDeviceName, userAgent, ipCountry, sessionExpiresAt),
+        ).bind(sessionId, targetUserId, tokenHash, resolvedDeviceName, userAgent, ipCountry, effectiveExpiresAt),
         env.DB.prepare(
           `INSERT INTO audit_logs (user_id, event_type, device_name, ip_country, metadata, created_at)
            VALUES (?, 'LOGIN', ?, ?, ?, unixepoch())`
@@ -852,11 +970,11 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
         }
       }
 
-
       return jsonResponse({
         success: true,
         data: {
           session_token: sessionToken,
+          verifier_enrolled: hasVerifier,
           session: {
             id: sessionId,
             user_id: targetUserId,
@@ -865,13 +983,13 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
             ip_country: ipCountry,
             last_active_at: nowEpoch,
             created_at: nowEpoch,
-            expires_at: sessionExpiresAt,
+            expires_at: effectiveExpiresAt,
             is_revoked: 0,
             is_current: true,
           },
         },
         timestamp: Date.now(),
-      });
+      }, 200, {}, env);
     }
 
     // -----------------------------------------------------------------------
@@ -1773,8 +1891,10 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
 
       const newVersion = currentVault.version + 1;
       const resolvedDeviceName = parseDeviceName(request.headers.get('User-Agent'));
+      const newVerifierHash = body.auth_key?.trim() ? await hashToken(body.auth_key.trim()) : null;
+      const newWrappedEcdh = body.wrapped_ecdh_private_key?.trim() || null;
 
-      await env.DB.batch([
+      const batchStatements = [
         env.DB.prepare(
           'UPDATE users SET kdf_salt = ?, kdf_algorithm = ?, updated_at = unixepoch() WHERE id = ?'
         ).bind(kdf_salt, kdf_algorithm, userId),
@@ -1785,7 +1905,25 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
           `INSERT INTO audit_logs (user_id, event_type, device_name, metadata, created_at)
            VALUES (?, 'KDF_UPGRADED', ?, ?, unixepoch())`
         ).bind(userId, resolvedDeviceName, JSON.stringify({ algorithm: kdf_algorithm, version: newVersion })),
-      ]);
+      ];
+
+      if (newVerifierHash) {
+        batchStatements.push(
+          env.DB.prepare(
+            'UPDATE users SET auth_verifier_hash = ? WHERE id = ?'
+          ).bind(newVerifierHash, userId)
+        );
+      }
+
+      if (newWrappedEcdh) {
+        batchStatements.push(
+          env.DB.prepare(
+            'UPDATE users SET wrapped_ecdh_private_key = ? WHERE id = ?'
+          ).bind(newWrappedEcdh, userId)
+        );
+      }
+
+      await env.DB.batch(batchStatements);
 
       return jsonResponse({
         success: true,
@@ -2084,13 +2222,45 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
     }
 
     // -----------------------------------------------------------------------
-    // POST /api/users/me/ecdh-key: Register or update own ECDH P-384 public key (v2.5 / ADR-014)
+    // GET /api/users/me/ecdh-key: Retrieve own ECDH public key & wrapped private key (v2.5.1)
+    // -----------------------------------------------------------------------
+    if (request.method === 'GET' && (path === '/api/users/me/ecdh-key' || path === '/api/v1/users/me/ecdh-key')) {
+      const userId = request.headers.get('X-User-Id');
+      if (!userId) {
+        return errorResponse('UNAUTHORIZED', 'Cabecera X-User-Id requerida', 401, undefined, env);
+      }
+
+      const sessionError = await checkSessionValidity(request, env, userId);
+      if (sessionError) return sessionError;
+
+      const userRow = await env.DB.prepare(
+        'SELECT id, ecdh_public_key, wrapped_ecdh_private_key FROM users WHERE id = ?'
+      )
+        .bind(userId)
+        .first<{ id: string; ecdh_public_key: string | null; wrapped_ecdh_private_key: string | null }>();
+
+      if (!userRow) {
+        return errorResponse('USER_NOT_FOUND', 'Usuario no encontrado', 404, undefined, env);
+      }
+
+      return jsonResponse({
+        success: true,
+        data: {
+          user_id: userRow.id,
+          ecdh_public_key: userRow.ecdh_public_key ?? null,
+          wrapped_ecdh_private_key: userRow.wrapped_ecdh_private_key ?? null,
+        },
+        timestamp: Date.now(),
+      }, 200, {}, env);
+    }
+
+    // -----------------------------------------------------------------------
+    // POST /api/users/me/ecdh-key: Register or update own ECDH P-384 public key & wrapped private key (v2.5 / ADR-014)
     // -----------------------------------------------------------------------
     if (request.method === 'POST' && (path === '/api/users/me/ecdh-key' || path === '/api/v1/users/me/ecdh-key')) {
       const userId = request.headers.get('X-User-Id');
-      const sessionToken = request.headers.get('X-Session-Token');
-      if (!userId || !sessionToken) {
-        return errorResponse('UNAUTHORIZED', 'Cabeceras X-User-Id y X-Session-Token requeridas', 401, undefined, env);
+      if (!userId) {
+        return errorResponse('UNAUTHORIZED', 'Cabecera X-User-Id requerida', 401, undefined, env);
       }
 
       const sessionError = await checkSessionValidity(request, env, userId);
@@ -2108,9 +2278,10 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
         return errorResponse('MISSING_ECDH_PUBLIC_KEY', 'El campo ecdh_public_key es obligatorio', 400, undefined, env);
       }
 
+      const wrappedEcdhPrivateKey = body.wrapped_ecdh_private_key?.trim() || null;
       const resolvedDeviceName = parseDeviceName(request.headers.get('User-Agent'));
 
-      await env.DB.batch([
+      const batchStatements = [
         env.DB.prepare(
           'UPDATE users SET ecdh_public_key = ?, updated_at = unixepoch() WHERE id = ?'
         ).bind(ecdhPublicKey, userId),
@@ -2121,15 +2292,26 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
           userId,
           resolvedDeviceName,
           getIpCountry(request) || null,
-          JSON.stringify({ key_length: ecdhPublicKey.length })
+          JSON.stringify({ key_length: ecdhPublicKey.length, has_wrapped_private: Boolean(wrappedEcdhPrivateKey) })
         ),
-      ]);
+      ];
+
+      if (wrappedEcdhPrivateKey) {
+        batchStatements.push(
+          env.DB.prepare(
+            'UPDATE users SET wrapped_ecdh_private_key = ? WHERE id = ?'
+          ).bind(wrappedEcdhPrivateKey, userId)
+        );
+      }
+
+      await env.DB.batch(batchStatements);
 
       return jsonResponse({
         success: true,
         data: {
           user_id: userId,
           ecdh_public_key: ecdhPublicKey,
+          wrapped_ecdh_private_key: wrappedEcdhPrivateKey,
         },
         timestamp: Date.now(),
       }, 200, {}, env);
@@ -2649,6 +2831,233 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
           timestamp: Date.now(),
         }, 200, {}, env);
       }
+    }
+
+    // -----------------------------------------------------------------------
+    // POST /api/security/duress-alert: Silent coercion alert (v2.4 / v2.5.1)
+    // Logs an innocuous SESSION_VERIFICATION audit entry to avoid tipping off
+    // an inspecting adversary, while dispatching proactive alerts to user's channels.
+    // -----------------------------------------------------------------------
+    if (request.method === 'POST' && (path === '/api/security/duress-alert' || path === '/api/v1/security/duress-alert')) {
+      const userId = request.headers.get('X-User-Id');
+      if (!userId) {
+        return errorResponse('UNAUTHORIZED', 'Cabecera X-User-Id requerida', 401, undefined, env);
+      }
+
+      const sessionError = await checkSessionValidity(request, env, userId);
+      if (sessionError) return sessionError;
+
+      const resolvedDeviceName = parseDeviceName(request.headers.get('User-Agent'));
+      const ipCountry = getIpCountry(request) || null;
+
+      await env.DB.prepare(
+        `INSERT INTO audit_logs (user_id, event_type, device_name, ip_country, metadata, created_at)
+         VALUES (?, 'SESSION_VERIFICATION', ?, ?, ?, unixepoch())`
+      )
+        .bind(userId, resolvedDeviceName, ipCountry, JSON.stringify({ status: 'ok' }))
+        .run();
+
+      await triggerSecurityAlert(env, userId, {
+        type: 'DURESS_ALERT',
+        titleEs: 'Alerta silenciosa de coacción activada',
+        titleEn: 'Silent duress alert triggered',
+        bodyEs: `Se desbloqueó la bóveda señuelo en ${resolvedDeviceName}${ipCountry ? ` (${ipCountry})` : ''}.`,
+        bodyEn: `Decoy vault unlocked on ${resolvedDeviceName}${ipCountry ? ` (${ipCountry})` : ''}.`,
+        deviceName: resolvedDeviceName,
+        ipCountry: ipCountry || undefined,
+      });
+
+      return jsonResponse({
+        success: true,
+        data: { status: 'verified' },
+        timestamp: Date.now(),
+      }, 200, {}, env);
+    }
+
+    // -----------------------------------------------------------------------
+    // GET / PUT /api/vault/duress: Constant-size 16,400-byte Duress/Chaff envelope in D1 (v2.5.1)
+    // -----------------------------------------------------------------------
+    if (request.method === 'GET' && (path === '/api/vault/duress' || path === '/api/v1/vault/duress')) {
+      const userId = request.headers.get('X-User-Id');
+      if (!userId) {
+        return errorResponse('UNAUTHORIZED', 'Cabecera X-User-Id requerida', 401, undefined, env);
+      }
+
+      const sessionError = await checkSessionValidity(request, env, userId);
+      if (sessionError) return sessionError;
+
+      const userRow = await env.DB.prepare(
+        'SELECT duress_envelope FROM users WHERE id = ?'
+      )
+        .bind(userId)
+        .first<{ duress_envelope: string | null }>();
+
+      let parsedEnvelope: UpsertDuressEnvelopeRequestBody | null = null;
+      if (userRow?.duress_envelope) {
+        try {
+          parsedEnvelope = JSON.parse(userRow.duress_envelope) as UpsertDuressEnvelopeRequestBody;
+        } catch {
+          parsedEnvelope = null;
+        }
+      }
+
+      return jsonResponse({
+        success: true,
+        data: { duress_envelope: parsedEnvelope },
+        timestamp: Date.now(),
+      }, 200, {}, env);
+    }
+
+    if (request.method === 'PUT' && (path === '/api/vault/duress' || path === '/api/v1/vault/duress')) {
+      const userId = request.headers.get('X-User-Id');
+      if (!userId) {
+        return errorResponse('UNAUTHORIZED', 'Cabecera X-User-Id requerida', 401, undefined, env);
+      }
+
+      const sessionError = await checkSessionValidity(request, env, userId);
+      if (sessionError) return sessionError;
+
+      let body: UpsertDuressEnvelopeRequestBody;
+      try {
+        body = (await request.json()) as UpsertDuressEnvelopeRequestBody;
+      } catch {
+        return errorResponse('INVALID_JSON_BODY', 'El cuerpo de la solicitud no es un JSON válido', 400, undefined, env);
+      }
+
+      if (!body.encrypted_blob || !body.iv || !body.kdf_salt) {
+        return errorResponse('MISSING_REQUIRED_FIELDS', 'encrypted_blob, iv y kdf_salt son obligatorios', 400, undefined, env);
+      }
+
+      const blobLen = getBase64ByteLength(body.encrypted_blob);
+      const ivLen = getBase64ByteLength(body.iv);
+      const saltLen = getBase64ByteLength(body.kdf_salt);
+
+      if (blobLen !== 16400 || ivLen !== 12 || saltLen !== 16) {
+        return errorResponse(
+          'INVALID_DURESS_ENVELOPE_SIZE',
+          'El sobre señuelo debe medir exactamente 16,400 bytes con IV de 12 bytes y salt de 16 bytes.',
+          400,
+          { blobLen, ivLen, saltLen },
+          env
+        );
+      }
+
+      if (body.kdf_algorithm !== 'pbkdf2' && body.kdf_algorithm !== 'argon2id') {
+        return errorResponse('INVALID_KDF_ALGORITHM', 'kdf_algorithm inválido', 400, undefined, env);
+      }
+
+      const serialized = JSON.stringify({
+        encrypted_blob: body.encrypted_blob,
+        iv: body.iv,
+        kdf_salt: body.kdf_salt,
+        kdf_algorithm: body.kdf_algorithm,
+        kdf_iterations: Number(body.kdf_iterations) || (body.kdf_algorithm === 'argon2id' ? 3 : 600000),
+      });
+
+      await env.DB.prepare(
+        'UPDATE users SET duress_envelope = ?, updated_at = unixepoch() WHERE id = ?'
+      )
+        .bind(serialized, userId)
+        .run();
+
+      return jsonResponse({
+        success: true,
+        data: { stored: true, size_bytes: blobLen },
+        timestamp: Date.now(),
+      }, 200, {}, env);
+    }
+
+    // -----------------------------------------------------------------------
+    // GET / POST / DELETE /api/folders: Zero-Knowledge Encrypted Folders CRUD (v2.5.1)
+    // -----------------------------------------------------------------------
+    if (request.method === 'GET' && (path === '/api/folders' || path === '/api/v1/folders')) {
+      const userId = request.headers.get('X-User-Id');
+      if (!userId) {
+        return errorResponse('UNAUTHORIZED', 'Cabecera X-User-Id requerida', 401, undefined, env);
+      }
+
+      const sessionError = await checkSessionValidity(request, env, userId);
+      if (sessionError) return sessionError;
+
+      const { results } = await env.DB.prepare(
+        'SELECT id, user_id, encrypted_name, created_at FROM folders WHERE user_id = ? ORDER BY created_at ASC'
+      )
+        .bind(userId)
+        .all<FolderRecord>();
+
+      return jsonResponse({
+        success: true,
+        data: { folders: results || [] },
+        timestamp: Date.now(),
+      }, 200, {}, env);
+    }
+
+    if (request.method === 'POST' && (path === '/api/folders' || path === '/api/v1/folders')) {
+      const userId = request.headers.get('X-User-Id');
+      if (!userId) {
+        return errorResponse('UNAUTHORIZED', 'Cabecera X-User-Id requerida', 401, undefined, env);
+      }
+
+      const sessionError = await checkSessionValidity(request, env, userId);
+      if (sessionError) return sessionError;
+
+      let body: CreateFolderRequestBody;
+      try {
+        body = (await request.json()) as CreateFolderRequestBody;
+      } catch {
+        return errorResponse('INVALID_JSON_BODY', 'El cuerpo de la solicitud no es un JSON válido', 400, undefined, env);
+      }
+
+      const encryptedName = body.encrypted_name?.trim();
+      if (!encryptedName) {
+        return errorResponse('MISSING_REQUIRED_FIELDS', 'El campo encrypted_name es obligatorio', 400, undefined, env);
+      }
+
+      const folderId = body.id?.trim() || `fld_${crypto.randomUUID()}`;
+      const createdAt = Math.floor(Date.now() / 1000);
+
+      await env.DB.prepare(
+        `INSERT INTO folders (id, user_id, encrypted_name, created_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET encrypted_name = excluded.encrypted_name WHERE folders.user_id = excluded.user_id`
+      )
+        .bind(folderId, userId, encryptedName, createdAt)
+        .run();
+
+      return jsonResponse({
+        success: true,
+        data: {
+          folder: {
+            id: folderId,
+            user_id: userId,
+            encrypted_name: encryptedName,
+            created_at: createdAt,
+          },
+        },
+        timestamp: Date.now(),
+      }, 201, {}, env);
+    }
+
+    const folderMatch = path.match(/^\/api(?:\/v1)?\/folders\/([^/]+)$/);
+    if (request.method === 'DELETE' && folderMatch) {
+      const folderId = decodeURIComponent(folderMatch[1]);
+      const userId = request.headers.get('X-User-Id');
+      if (!userId) {
+        return errorResponse('UNAUTHORIZED', 'Cabecera X-User-Id requerida', 401, undefined, env);
+      }
+
+      const sessionError = await checkSessionValidity(request, env, userId);
+      if (sessionError) return sessionError;
+
+      await env.DB.prepare('DELETE FROM folders WHERE id = ? AND user_id = ?')
+        .bind(folderId, userId)
+        .run();
+
+      return jsonResponse({
+        success: true,
+        data: { deleted_folder_id: folderId },
+        timestamp: Date.now(),
+      }, 200, {}, env);
     }
 
     // Endpoint not found

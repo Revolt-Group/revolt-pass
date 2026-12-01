@@ -10,6 +10,16 @@ import type {
 } from './types.ts';
 
 /**
+ * Type-narrowing helper replacing non-null assertions on API response data in tests.
+ */
+function requireData<T>(res: ApiResponse<T>): T {
+  if (res.data === undefined) {
+    throw new Error(`Expected response data, got error: ${res.error?.code ?? 'unknown'}`);
+  }
+  return res.data;
+}
+
+/**
  * Robust in-memory Cloudflare D1 mock for API integration tests.
  */
 class MockD1Database {
@@ -20,8 +30,18 @@ class MockD1Database {
     kdf_algorithm: string;
     passkey_credential_id: string | null;
     ecdh_public_key?: string | null;
+    auth_verifier_hash?: string | null;
+    wrapped_ecdh_private_key?: string | null;
+    duress_envelope?: string | null;
     created_at: number;
     updated_at: number;
+  }>();
+
+  public folders = new Map<string, {
+    id: string;
+    user_id: string;
+    encrypted_name: string;
+    created_at: number;
   }>();
 
   public sharedItems = new Map<string, {
@@ -92,18 +112,16 @@ class MockD1Database {
   }>();
 
   public prepare(query: string) {
-    const db = this;
-
     return {
-      bind(...params: unknown[]) {
+      bind: (...params: unknown[]) => {
         return {
-          async first<T>(): Promise<T | null> {
+          first: async <T>(): Promise<T | null> => {
             const normalizedQuery = query.toLowerCase().replace(/\s+/g, ' ');
 
             // SELECT id FROM users WHERE username = ? COLLATE NOCASE
             if (normalizedQuery.includes('from users where username =')) {
               const usernameParam = String(params[0]).toLowerCase();
-              for (const u of db.users.values()) {
+              for (const u of this.users.values()) {
                 if (u.username.toLowerCase() === usernameParam) {
                   return {
                     id: u.id,
@@ -118,10 +136,10 @@ class MockD1Database {
               return null;
             }
 
-            // SELECT id FROM users WHERE id = ? or passkey_credential_id
+            // SELECT ... FROM users WHERE id = ?
             if (normalizedQuery.includes('from users where id =')) {
               const userId = String(params[0]);
-              const u = db.users.get(userId);
+              const u = this.users.get(userId);
               return (
                 u
                   ? {
@@ -129,6 +147,9 @@ class MockD1Database {
                       username: u.username,
                       passkey_credential_id: u.passkey_credential_id,
                       ecdh_public_key: u.ecdh_public_key || null,
+                      auth_verifier_hash: u.auth_verifier_hash ?? null,
+                      wrapped_ecdh_private_key: u.wrapped_ecdh_private_key ?? null,
+                      duress_envelope: u.duress_envelope ?? null,
                     }
                   : null
               ) as unknown as T;
@@ -140,7 +161,7 @@ class MockD1Database {
               normalizedQuery.includes('where owner_user_id = ? and recipient_user_id = ? and source_item_id = ?')
             ) {
               const [ownerId, recipientId, sourceItemId] = params as [string, string, string];
-              for (const s of db.sharedItems.values()) {
+              for (const s of this.sharedItems.values()) {
                 if (
                   s.owner_user_id === ownerId &&
                   s.recipient_user_id === recipientId &&
@@ -157,7 +178,7 @@ class MockD1Database {
               normalizedQuery.includes('from shared_items where id = ? and revoked_at is null')
             ) {
               const sharedId = String(params[0]);
-              const s = db.sharedItems.get(sharedId);
+              const s = this.sharedItems.get(sharedId);
               if (s && s.revoked_at === null) {
                 return { ...s } as unknown as T;
               }
@@ -171,7 +192,7 @@ class MockD1Database {
             ) {
               const hash = String(params[0]);
               const checkRevoked0 = normalizedQuery.includes('is_revoked = 0');
-              for (const s of db.sessions.values()) {
+              for (const s of this.sessions.values()) {
                 if ((s.token_hash === hash || s.prev_token_hash === hash) && (!checkRevoked0 || s.is_revoked === 0)) {
                   return {
                     id: s.id,
@@ -193,7 +214,7 @@ class MockD1Database {
             if (normalizedQuery.includes('from sessions where user_id =') && normalizedQuery.includes('user_agent =')) {
               const userId = String(params[0]);
               const uAgent = String(params[1]);
-              for (const s of db.sessions.values()) {
+              for (const s of this.sessions.values()) {
                 if (s.user_id === userId && s.user_agent === uAgent && s.is_revoked === 0) {
                   return { ...s } as unknown as T;
                 }
@@ -205,7 +226,7 @@ class MockD1Database {
             if (normalizedQuery.includes('from sessions where id =') && normalizedQuery.includes('user_id =')) {
               const sessionId = String(params[0]);
               const userId = String(params[1]);
-              const s = db.sessions.get(sessionId);
+              const s = this.sessions.get(sessionId);
               if (s && s.user_id === userId && s.is_revoked === 0) {
                 return { id: s.id, user_id: s.user_id, device_name: s.device_name } as unknown as T;
               }
@@ -216,7 +237,7 @@ class MockD1Database {
             if (normalizedQuery.includes('from passkeys where id =') && normalizedQuery.includes('user_id =') && normalizedQuery.includes('is_revoked = 0')) {
               const pkId = String(params[0]);
               const userId = String(params[1]);
-              const p = db.passkeys.get(pkId);
+              const p = this.passkeys.get(pkId);
               if (p && p.user_id === userId && p.is_revoked === 0) {
                 return { id: p.id, user_id: p.user_id, name: p.name, device_name: p.device_name } as unknown as T;
               }
@@ -226,35 +247,35 @@ class MockD1Database {
             // SELECT id FROM passkeys WHERE id = ? AND is_revoked = 1
             if (normalizedQuery.includes('from passkeys where id =') && normalizedQuery.includes('is_revoked = 1')) {
               const pkId = String(params[0]);
-              const p = db.passkeys.get(pkId);
+              const p = this.passkeys.get(pkId);
               return (p && p.is_revoked === 1 ? { id: p.id } : null) as unknown as T;
             }
 
             // SELECT version FROM vaults WHERE user_id = ?
             if (normalizedQuery.includes('select version from vaults where user_id =')) {
               const userId = String(params[0]);
-              const vault = db.vaults.get(userId);
+              const vault = this.vaults.get(userId);
               return (vault ? { version: vault.version } : null) as unknown as T;
             }
 
             // SELECT user_id, encrypted_blob, iv, version, updated_at FROM vaults WHERE user_id = ?
             if (normalizedQuery.includes('from vaults where user_id =')) {
               const userId = String(params[0]);
-              const vault = db.vaults.get(userId);
+              const vault = this.vaults.get(userId);
               return (vault ? { ...vault } : null) as unknown as T;
             }
 
             // SELECT value FROM app_settings WHERE key = ?
             if (normalizedQuery.includes('from app_settings where key =')) {
               const key = String(params[0]);
-              const val = db.appSettings.get(key);
+              const val = this.appSettings.get(key);
               return (val !== undefined ? { value: val } : null) as unknown as T;
             }
 
             // SELECT ... FROM user_notification_settings WHERE user_id = ?
             if (normalizedQuery.includes('from user_notification_settings where user_id =')) {
               const userId = String(params[0]);
-              const s = db.notificationSettings.get(userId);
+              const s = this.notificationSettings.get(userId);
               return (s ? { ...s } : null) as unknown as T;
             }
 
@@ -262,7 +283,7 @@ class MockD1Database {
             if (normalizedQuery.includes('from vault_snapshots where user_id =') && normalizedQuery.includes('vault_version =')) {
               const userId = String(params[0]);
               const version = Number(params[1]);
-              const found = db.vaultSnapshots
+              const found = this.vaultSnapshots
                 .filter((s) => s.user_id === userId && s.vault_version === version)
                 .sort((a, b) => b.created_at - a.created_at || b.id - a.id)[0];
               return (found ? { ...found } : null) as unknown as T;
@@ -272,7 +293,7 @@ class MockD1Database {
             if (normalizedQuery.includes('from push_subscriptions where user_id =') && normalizedQuery.includes('endpoint =')) {
               const userId = String(params[0]);
               const endpoint = String(params[1]);
-              for (const p of db.pushSubscriptions.values()) {
+              for (const p of this.pushSubscriptions.values()) {
                 if (p.user_id === userId && p.endpoint === endpoint) {
                   return { id: p.id } as unknown as T;
                 }
@@ -283,13 +304,26 @@ class MockD1Database {
             return null;
           },
 
-          async all<T>(): Promise<D1Result<T>> {
+          all: async <T>(): Promise<D1Result<T>> => {
             const normalizedQuery = query.toLowerCase().replace(/\s+/g, ' ');
+
+            // SELECT id, user_id, encrypted_name, created_at FROM folders WHERE user_id = ?
+            if (normalizedQuery.includes('from folders where user_id =')) {
+              const userId = String(params[0]);
+              const results = Array.from(this.folders.values())
+                .filter((f) => f.user_id === userId)
+                .sort((a, b) => a.created_at - b.created_at);
+              return {
+                results: results as unknown as T[],
+                success: true,
+                meta: {} as unknown as D1Meta,
+              };
+            }
 
             // SELECT id, user_id, vault_version, created_at FROM vault_snapshots WHERE user_id = ?
             if (normalizedQuery.includes('from vault_snapshots where user_id =')) {
               const userId = String(params[0]);
-              const results = db.vaultSnapshots
+              const results = this.vaultSnapshots
                 .filter((s) => s.user_id === userId)
                 .sort((a, b) => b.created_at - a.created_at || b.id - a.id);
               return {
@@ -302,7 +336,7 @@ class MockD1Database {
             // SELECT ... FROM sessions WHERE user_id = ? AND is_revoked = 0
             if (normalizedQuery.includes('from sessions where user_id =')) {
               const userId = String(params[0]);
-              const results = Array.from(db.sessions.values())
+              const results = Array.from(this.sessions.values())
                 .filter((s) => s.user_id === userId && s.is_revoked === 0)
                 .sort((a, b) => b.last_active_at - a.last_active_at);
 
@@ -316,7 +350,7 @@ class MockD1Database {
             // SELECT ... FROM passkeys WHERE user_id = ? AND is_revoked = 0
             if (normalizedQuery.includes('from passkeys where user_id =')) {
               const userId = String(params[0]);
-              const results = Array.from(db.passkeys.values())
+              const results = Array.from(this.passkeys.values())
                 .filter((p) => p.user_id === userId && p.is_revoked === 0)
                 .sort((a, b) => b.created_at - a.created_at);
 
@@ -330,7 +364,7 @@ class MockD1Database {
             // SELECT ... FROM audit_logs WHERE user_id = ?
             if (normalizedQuery.includes('from audit_logs where user_id =')) {
               const userId = String(params[0]);
-              const results = db.auditLogs
+              const results = this.auditLogs
                 .filter((l) => l.user_id === userId)
                 .sort((a, b) => b.created_at - a.created_at);
 
@@ -347,10 +381,10 @@ class MockD1Database {
               normalizedQuery.includes('where s.recipient_user_id = ? and s.revoked_at is null')
             ) {
               const recipientId = String(params[0]);
-              const results = Array.from(db.sharedItems.values())
+              const results = Array.from(this.sharedItems.values())
                 .filter((s) => s.recipient_user_id === recipientId && s.revoked_at === null)
                 .map((s) => {
-                  const owner = db.users.get(s.owner_user_id);
+                  const owner = this.users.get(s.owner_user_id);
                   return {
                     ...s,
                     owner_username: owner?.username || s.owner_user_id,
@@ -372,10 +406,10 @@ class MockD1Database {
               normalizedQuery.includes('where s.owner_user_id = ? and s.revoked_at is null')
             ) {
               const ownerId = String(params[0]);
-              const results = Array.from(db.sharedItems.values())
+              const results = Array.from(this.sharedItems.values())
                 .filter((s) => s.owner_user_id === ownerId && s.revoked_at === null)
                 .map((s) => {
-                  const recipient = db.users.get(s.recipient_user_id);
+                  const recipient = this.users.get(s.recipient_user_id);
                   return {
                     ...s,
                     recipient_username: recipient?.username || s.recipient_user_id,
@@ -394,8 +428,64 @@ class MockD1Database {
             return { results: [], success: true, meta: {} as unknown as D1Meta };
           },
 
-          async run(): Promise<D1Response> {
+          run: async (): Promise<D1Response> => {
             const normalizedQuery = query.toLowerCase().replace(/\s+/g, ' ');
+
+            // UPDATE users SET auth_verifier_hash = ? WHERE id = ?
+            if (normalizedQuery.includes('update users set auth_verifier_hash =')) {
+              const [authVerifierHash, userId] = params as [string, string];
+              const u = this.users.get(userId);
+              if (u) u.auth_verifier_hash = authVerifierHash;
+            }
+
+            // UPDATE users SET duress_envelope = ? ... WHERE id = ?
+            if (normalizedQuery.includes('update users set duress_envelope =')) {
+              const [duressEnvelope, userId] = params as [string, string];
+              const u = this.users.get(userId);
+              if (u) u.duress_envelope = duressEnvelope;
+            }
+
+            // INSERT INTO audit_logs
+            if (normalizedQuery.includes('into audit_logs')) {
+              const eventMatch = query.match(/values\s*\(\s*\?,\s*'([^']+)'/i);
+              const eventType = (eventMatch ? eventMatch[1] : String(params[1])).toUpperCase();
+              const userId = String(params[0]);
+              const deviceName = eventMatch ? (params[1] as string | null) ?? undefined : (params[2] as string | null) ?? undefined;
+              const ipCountry = eventMatch ? (params[2] as string | null) ?? undefined : (params[3] as string | null) ?? undefined;
+              const metadata = eventMatch ? (params[3] as string | null) ?? undefined : (params[4] as string | null) ?? undefined;
+              this.auditLogs.push({
+                id: this.auditLogs.length + 1,
+                user_id: userId,
+                event_type: eventType,
+                device_name: deviceName,
+                ip_country: ipCountry,
+                metadata,
+                created_at: Math.floor(Date.now() / 1000),
+              });
+            }
+
+            // INSERT INTO folders
+            if (normalizedQuery.includes('into folders')) {
+              const [id, userId, encryptedName, createdAt] = params as [string, string, string, number];
+              const existing = this.folders.get(id);
+              if (!existing || existing.user_id === userId) {
+                this.folders.set(id, {
+                  id,
+                  user_id: userId,
+                  encrypted_name: encryptedName,
+                  created_at: existing?.created_at ?? createdAt,
+                });
+              }
+            }
+
+            // DELETE FROM folders WHERE id = ? AND user_id = ?
+            if (normalizedQuery.includes('from folders where id = ? and user_id = ?')) {
+              const [folderId, userId] = params as [string, string];
+              const existing = this.folders.get(folderId);
+              if (existing && existing.user_id === userId) {
+                this.folders.delete(folderId);
+              }
+            }
 
             // UPDATE sessions SET prev_token_hash = token_hash, token_hash = ?, expires_at = ?, last_active_at = unixepoch() WHERE id = ?
             if (
@@ -405,7 +495,7 @@ class MockD1Database {
               const tokenHash = String(params[0]);
               const expiresAt = Number(params[1]);
               const sessionId = String(params[2]);
-              const s = db.sessions.get(sessionId);
+              const s = this.sessions.get(sessionId);
               if (s) {
                 s.prev_token_hash = s.token_hash;
                 s.token_hash = tokenHash;
@@ -417,7 +507,7 @@ class MockD1Database {
             // UPDATE sessions SET last_active_at = unixepoch() WHERE id = ?
             if (normalizedQuery.includes('update sessions set last_active_at =') && !normalizedQuery.includes('token_hash =')) {
               const sessionId = String(params[0]);
-              const s = db.sessions.get(sessionId);
+              const s = this.sessions.get(sessionId);
               if (s) {
                 s.last_active_at = Math.floor(Date.now() / 1000);
               }
@@ -426,7 +516,7 @@ class MockD1Database {
             // UPDATE sessions SET is_revoked = 1 WHERE id = ?
             if (normalizedQuery.includes('update sessions set is_revoked = 1 where id = ?')) {
               const sessionId = String(params[0]);
-              const s = db.sessions.get(sessionId);
+              const s = this.sessions.get(sessionId);
               if (s) s.is_revoked = 1;
             }
 
@@ -440,8 +530,8 @@ class MockD1Database {
                 number,
                 number
               ];
-              if (!db.passkeys.has(id)) {
-                db.passkeys.set(id, {
+              if (!this.passkeys.has(id)) {
+                this.passkeys.set(id, {
                   id,
                   user_id,
                   name,
@@ -456,7 +546,7 @@ class MockD1Database {
             // INSERT INTO app_settings
             if (normalizedQuery.includes('into app_settings')) {
               const [key, value] = params as [string, string];
-              db.appSettings.set(key, value);
+              this.appSettings.set(key, value);
             }
 
             // INSERT INTO push_subscriptions
@@ -469,7 +559,7 @@ class MockD1Database {
                 string,
                 string | undefined
               ];
-              db.pushSubscriptions.set(id, {
+              this.pushSubscriptions.set(id, {
                 id,
                 user_id,
                 endpoint,
@@ -484,9 +574,9 @@ class MockD1Database {
             if (normalizedQuery.includes('from push_subscriptions where user_id =') && normalizedQuery.includes('endpoint =')) {
               const userId = String(params[0]);
               const endpoint = String(params[1]);
-              for (const [k, p] of db.pushSubscriptions.entries()) {
+              for (const [k, p] of this.pushSubscriptions.entries()) {
                 if (p.user_id === userId && p.endpoint === endpoint) {
-                  db.pushSubscriptions.delete(k);
+                  this.pushSubscriptions.delete(k);
                 }
               }
             }
@@ -518,7 +608,7 @@ class MockD1Database {
                 number,
                 number
               ];
-              db.notificationSettings.set(user_id, {
+              this.notificationSettings.set(user_id, {
                 user_id,
                 push_enabled,
                 email_enabled,
@@ -575,13 +665,11 @@ class MockD1Database {
   }
 
   public createD1Wrapper(): D1Database {
-    const db = this;
-
     return {
-      prepare(query: string) {
+      prepare: (query: string) => {
         return {
-          bind(...params: unknown[]) {
-            const prepared = db.prepare(query).bind(...params);
+          bind: (...params: unknown[]) => {
+            const prepared = this.prepare(query).bind(...params);
             return {
               first: prepared.first,
               all: prepared.all,
@@ -593,39 +681,57 @@ class MockD1Database {
         } as unknown as D1PreparedStatement;
       },
 
-      async batch(statements: D1PreparedStatement[]): Promise<D1Response[]> {
+      batch: async (statements: D1PreparedStatement[]): Promise<D1Response[]> => {
         for (const st of statements) {
           const s = st as unknown as { query: string; params: unknown[] };
           const q = s.query.toLowerCase().replace(/\s+/g, ' ');
 
           if (q.includes('insert into users')) {
-            const params = s.params as any[];
-            const id = params[0];
-            const username = params[1];
-            const kdf_salt = params[2];
+            const params = s.params;
+            const id = String(params[0]);
+            const username = String(params[1]);
+            const kdf_salt = String(params[2]);
             let kdf_algorithm = 'pbkdf2';
-            let passkey_id = null;
+            let passkey_id: string | null = null;
             if (params.length >= 5) {
-              kdf_algorithm = params[3];
-              passkey_id = params[4];
+              kdf_algorithm = String(params[3]);
+              passkey_id = params[4] ? String(params[4]) : null;
             } else {
-              passkey_id = params[3];
+              passkey_id = params[3] ? String(params[3]) : null;
             }
-            db.addUser({ id, username, kdf_salt, kdf_algorithm, passkey_credential_id: passkey_id });
+            this.addUser({ id, username, kdf_salt, kdf_algorithm, passkey_credential_id: passkey_id });
           } else if (q.includes('update users set kdf_salt =')) {
             const [kdf_salt, kdf_algorithm, userId] = s.params as [string, string, string];
-            const u = db.users.get(userId);
+            const u = this.users.get(userId);
             if (u) {
               u.kdf_salt = kdf_salt;
               u.kdf_algorithm = kdf_algorithm;
             }
+          } else if (q.includes('update users set auth_verifier_hash =')) {
+            const [authVerifierHash, userId] = s.params as [string, string];
+            const u = this.users.get(userId);
+            if (u) {
+              u.auth_verifier_hash = authVerifierHash;
+            }
+          } else if (q.includes('update users set wrapped_ecdh_private_key =')) {
+            const [wrappedKey, userId] = s.params as [string | null, string];
+            const u = this.users.get(userId);
+            if (u) {
+              u.wrapped_ecdh_private_key = wrappedKey;
+            }
+          } else if (q.includes('update users set duress_envelope =')) {
+            const [duressEnvelope, userId] = s.params as [string, string];
+            const u = this.users.get(userId);
+            if (u) {
+              u.duress_envelope = duressEnvelope;
+            }
           } else if (q.includes('insert into vaults')) {
             const [user_id, encrypted_blob, iv] = s.params as [string, string, string];
-            db.addVault({ user_id, encrypted_blob, iv, version: 1 });
+            this.addVault({ user_id, encrypted_blob, iv, version: 1 });
           } else if (q.includes('insert into vault_snapshots')) {
             const [user_id, encrypted_blob, iv, vault_version] = s.params as [string, string, string, number];
-            db.vaultSnapshots.push({
-              id: db.snapshotSeq++,
+            this.vaultSnapshots.push({
+              id: this.snapshotSeq++,
               user_id,
               encrypted_blob,
               iv,
@@ -634,16 +740,16 @@ class MockD1Database {
             });
           } else if (q.includes('delete from vault_snapshots')) {
             const userId = String(s.params[0]);
-            const userSnaps = db.vaultSnapshots
+            const userSnaps = this.vaultSnapshots
               .filter((snap) => snap.user_id === userId)
               .sort((a, b) => b.created_at - a.created_at || b.id - a.id);
             const keepIds = new Set(userSnaps.slice(0, 5).map((snap) => snap.id));
-            db.vaultSnapshots = db.vaultSnapshots.filter(
+            this.vaultSnapshots = this.vaultSnapshots.filter(
               (snap) => snap.user_id !== userId || keepIds.has(snap.id)
             );
           } else if (q.includes('update vaults')) {
             const [encrypted_blob, iv, version, user_id] = s.params as [string, string, number, string];
-            db.addVault({ user_id, encrypted_blob, iv, version });
+            this.addVault({ user_id, encrypted_blob, iv, version });
           } else if (q.includes('insert into sessions')) {
             const [id, user_id, token_hash, device_name, user_agent, ip_country, expires_at] = s.params as [
               string,
@@ -654,7 +760,7 @@ class MockD1Database {
               string | undefined,
               number
             ];
-            db.sessions.set(id, {
+            this.sessions.set(id, {
               id,
               user_id,
               token_hash,
@@ -668,7 +774,7 @@ class MockD1Database {
             });
           } else if (q.includes('update sessions set last_active_at =')) {
             const [devName, uAgent, country, id] = s.params as [string, string, string, string];
-            const session = db.sessions.get(id);
+            const session = this.sessions.get(id);
             if (session) {
               session.device_name = devName;
               session.user_agent = uAgent;
@@ -677,7 +783,7 @@ class MockD1Database {
             }
           } else if (q.includes('update sessions set token_hash =') || q.includes('update sessions set prev_token_hash = token_hash, token_hash =')) {
             const [tokenHash, expAt, devName, country, id] = s.params as [string, number, string, string, string];
-            const session = db.sessions.get(id);
+            const session = this.sessions.get(id);
             if (session) {
               session.prev_token_hash = session.token_hash;
               session.token_hash = tokenHash;
@@ -688,52 +794,52 @@ class MockD1Database {
             }
           } else if (q.includes('update sessions set is_revoked = 1 where user_id = ? and user_agent = ? and id != ?')) {
             const [userId, uAgent, keepId] = s.params as [string, string, string];
-            for (const session of db.sessions.values()) {
+            for (const session of this.sessions.values()) {
               if (session.user_id === userId && session.user_agent === uAgent && session.id !== keepId) {
                 session.is_revoked = 1;
               }
             }
           } else if (q.includes('update sessions set is_revoked = 1 where id = ? and user_id = ?')) {
             const [id, user_id] = s.params as [string, string];
-            const session = db.sessions.get(id);
+            const session = this.sessions.get(id);
             if (session && session.user_id === user_id) {
               session.is_revoked = 1;
             }
           } else if (q.includes('update sessions set is_revoked = 1 where user_id = ? and token_hash != ?')) {
             const [user_id, currentHash] = s.params as [string, string];
-            for (const session of db.sessions.values()) {
+            for (const session of this.sessions.values()) {
               if (session.user_id === user_id && session.token_hash !== currentHash) {
                 session.is_revoked = 1;
               }
             }
           } else if (q.includes('update sessions set is_revoked = 1 where user_id = ? and id != ?')) {
             const [user_id, keepId] = s.params as [string, string];
-            for (const session of db.sessions.values()) {
+            for (const session of this.sessions.values()) {
               if (session.user_id === user_id && session.id !== keepId) {
                 session.is_revoked = 1;
               }
             }
           } else if (q.includes('update sessions set device_name =')) {
             const [devName, id, user_id] = s.params as [string, string, string];
-            const session = db.sessions.get(id);
+            const session = this.sessions.get(id);
             if (session && session.user_id === user_id) {
               session.device_name = devName;
             }
           } else if (q.includes('update passkeys set name =')) {
             const [pkName, id, user_id] = s.params as [string, string, string];
-            const passkey = db.passkeys.get(id);
+            const passkey = this.passkeys.get(id);
             if (passkey && passkey.user_id === user_id) {
               passkey.name = pkName;
             }
           } else if (q.includes('insert into passkeys')) {
             const [id, user_id, name, device_name] = s.params as [string, string, string, string];
-            const existing = db.passkeys.get(id);
+            const existing = this.passkeys.get(id);
             if (existing) {
               existing.is_revoked = 0;
               existing.last_used_at = Math.floor(Date.now() / 1000);
               if (!existing.name) existing.name = name;
             } else {
-              db.passkeys.set(id, {
+              this.passkeys.set(id, {
                 id,
                 user_id,
                 name,
@@ -744,23 +850,23 @@ class MockD1Database {
             }
           } else if (q.includes('update passkeys set last_used_at =')) {
             const [pkId, uId] = s.params as [string, string];
-            const passkey = db.passkeys.get(pkId);
+            const passkey = this.passkeys.get(pkId);
             if (passkey && passkey.user_id === uId) {
               passkey.last_used_at = Math.floor(Date.now() / 1000);
             }
           } else if (q.includes('update passkeys set is_revoked = 1 where id = ? and user_id = ?')) {
             const [id, user_id] = s.params as [string, string];
-            const passkey = db.passkeys.get(id);
+            const passkey = this.passkeys.get(id);
             if (passkey && passkey.user_id === user_id) {
               passkey.is_revoked = 1;
             }
           } else if (q.includes('update users set passkey_credential_id =')) {
             const [pkId, uId] = s.params as [string, string];
-            const u = db.users.get(uId);
+            const u = this.users.get(uId);
             if (u) u.passkey_credential_id = pkId;
           } else if (q.includes('update users set ecdh_public_key =')) {
             const [ecdhPubKey, uId] = s.params as [string, string];
-            const u = db.users.get(uId);
+            const u = this.users.get(uId);
             if (u) u.ecdh_public_key = ecdhPubKey;
           } else if (q.includes('insert into shared_items')) {
             const [
@@ -785,7 +891,7 @@ class MockD1Database {
               'read' | 'write'
             ];
             const nowSec = Math.floor(Date.now() / 1000);
-            db.sharedItems.set(id, {
+            this.sharedItems.set(id, {
               id,
               owner_user_id,
               recipient_user_id,
@@ -810,7 +916,7 @@ class MockD1Database {
               version,
               id,
             ] = s.params as [string, string, string, string, 'read' | 'write', number, string];
-            const existing = db.sharedItems.get(id);
+            const existing = this.sharedItems.get(id);
             if (existing) {
               existing.encrypted_item = encrypted_item;
               existing.item_iv = item_iv;
@@ -823,7 +929,7 @@ class MockD1Database {
             }
           } else if (q.includes('update shared_items') && q.includes('set revoked_at = unixepoch()')) {
             const [id] = s.params as [string];
-            const existing = db.sharedItems.get(id);
+            const existing = this.sharedItems.get(id);
             if (existing) {
               existing.revoked_at = Math.floor(Date.now() / 1000);
               existing.updated_at = Math.floor(Date.now() / 1000);
@@ -838,7 +944,7 @@ class MockD1Database {
               version,
               id,
             ] = s.params as [string, string, string, string, 'read' | 'write', number, string];
-            const existing = db.sharedItems.get(id);
+            const existing = this.sharedItems.get(id);
             if (existing) {
               existing.encrypted_item = encrypted_item;
               existing.item_iv = item_iv;
@@ -873,8 +979,8 @@ class MockD1Database {
               metadata = s.params[4] as string;
             }
 
-            db.auditLogs.push({
-              id: db.auditLogs.length + 1,
+            this.auditLogs.push({
+              id: this.auditLogs.length + 1,
               user_id,
               event_type,
               device_name,
@@ -884,7 +990,7 @@ class MockD1Database {
             });
           } else if (q.includes('insert into sync_logs')) {
             const [user_id, action, client_v, server_v] = s.params as [string, string, number, number];
-            db.syncLogs.push({
+            this.syncLogs.push({
               user_id,
               action: action || 'LOG',
               client_version: client_v || 1,
@@ -896,10 +1002,10 @@ class MockD1Database {
         return [];
       },
 
-      async exec(): Promise<D1ExecResult> {
+      exec: async (): Promise<D1ExecResult> => {
         return { count: 0, duration: 0 };
       },
-      async dump(): Promise<ArrayBuffer> {
+      dump: async (): Promise<ArrayBuffer> => {
         return new ArrayBuffer(0);
       },
     } as unknown as D1Database;
@@ -916,6 +1022,21 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
       DB: mockDb.createD1Wrapper(),
     };
   });
+
+  const createLegacyBootstrapSession = async (userId: string): Promise<string> => {
+    const req = new Request('https://pass.example.com/api/auth/session', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-User-Id': userId,
+      },
+      body: JSON.stringify({ user_id: userId }),
+    });
+    const res = await handleApiRequest(req, env);
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as ApiResponse<{ session_token: string }>;
+    return requireData(json).session_token;
+  };
 
   it('GET /api/time returns server timestamp with Cache-Control no-store', async () => {
     const req = new Request('https://pass.example.com/api/time', { method: 'GET' });
@@ -961,7 +1082,7 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
     expect(json.data?.session_token.length).toBe(64);
 
     // Verify vault exists in simulated database
-    const savedVault = mockDb.getVault(json.data!.user_id);
+    const savedVault = mockDb.getVault(requireData(json).user_id);
     expect(savedVault).toBeDefined();
     expect(savedVault?.version).toBe(1);
     expect(savedVault?.encrypted_blob).toBe(payload.encrypted_blob);
@@ -1030,7 +1151,7 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
     expect(res.status).toBe(404);
   });
 
-  it('GET /api/vault requires X-User-Id and supports ETag (HTTP 304 Not Modified)', async () => {
+  it('GET /api/vault requires X-User-Id and X-Session-Token, and supports ETag (HTTP 304 Not Modified)', async () => {
     const reqUnauthorized = new Request('https://pass.example.com/api/vault', {
       method: 'GET',
     });
@@ -1046,13 +1167,29 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
       version: 1,
     });
 
-    const reqOk = new Request('https://pass.example.com/api/vault', {
+    // Request with X-User-Id alone MUST fail with 401 MISSING_SESSION_TOKEN (v2.5.1)
+    const reqMissingToken = new Request('https://pass.example.com/api/vault', {
       method: 'GET',
       headers: { 'X-User-Id': userId },
+    });
+    const resMissingToken = await handleApiRequest(reqMissingToken, env);
+    expect(resMissingToken.status).toBe(401);
+    const missingTokenJson = (await resMissingToken.json()) as ApiResponse;
+    expect(missingTokenJson.error?.code).toBe('MISSING_SESSION_TOKEN');
+
+    let sessionToken = await createLegacyBootstrapSession(userId);
+
+    const reqOk = new Request('https://pass.example.com/api/vault', {
+      method: 'GET',
+      headers: {
+        'X-User-Id': userId,
+        'X-Session-Token': sessionToken,
+      },
     });
     const resOk = await handleApiRequest(reqOk, env);
     expect(resOk.status).toBe(200);
     expect(resOk.headers.get('ETag')).toBe('"v1"');
+    sessionToken = resOk.headers.get('X-New-Session-Token') || sessionToken;
 
     const json = (await resOk.json()) as ApiResponse<{ version: number; encrypted_blob: string }>;
     expect(json.data?.version).toBe(1);
@@ -1062,6 +1199,7 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
       method: 'GET',
       headers: {
         'X-User-Id': userId,
+        'X-Session-Token': sessionToken,
         'If-None-Match': '"v1"',
       },
     });
@@ -1078,6 +1216,7 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
       iv: 'iv_inicial',
       version: 2,
     });
+    let sessionToken = await createLegacyBootstrapSession(userId);
 
     // Attempt 1: Send version 4 (skipping 3) -> 409 Conflict
     const reqConflict = new Request('https://pass.example.com/api/vault', {
@@ -1085,6 +1224,7 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
       headers: {
         'Content-Type': 'application/json',
         'X-User-Id': userId,
+        'X-Session-Token': sessionToken,
       },
       body: JSON.stringify({
         encrypted_blob: 'blob_v4',
@@ -1095,11 +1235,15 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
 
     const resConflict = await handleApiRequest(reqConflict, env);
     expect(resConflict.status).toBe(409);
+    sessionToken = resConflict.headers.get('X-New-Session-Token') || sessionToken;
 
     const jsonConflict = (await resConflict.json()) as ApiResponse;
     expect(jsonConflict.error?.code).toBe('VAULT_VERSION_CONFLICT');
-    expect((jsonConflict.error?.details as any)?.server_version).toBe(2);
-    expect((jsonConflict.error?.details as any)?.client_version).toBe(4);
+    const conflictDetails = jsonConflict.error?.details as
+      | { server_version?: number; client_version?: number }
+      | undefined;
+    expect(conflictDetails?.server_version).toBe(2);
+    expect(conflictDetails?.client_version).toBe(4);
 
     // Attempt 2: Send version 3 (exactly server.version + 1) -> 200 OK
     const reqValid = new Request('https://pass.example.com/api/vault', {
@@ -1107,6 +1251,7 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
       headers: {
         'Content-Type': 'application/json',
         'X-User-Id': userId,
+        'X-Session-Token': sessionToken,
       },
       body: JSON.stringify({
         encrypted_blob: 'blob_v3_valido',
@@ -1140,6 +1285,7 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
       iv: 'iv_v1',
       version: 1,
     });
+    let sessionToken = await createLegacyBootstrapSession(userId);
 
     // 1. Update from v1 to v2 -> v1 should be archived into vault_snapshots
     const putV2 = new Request('https://pass.example.com/api/vault', {
@@ -1147,6 +1293,7 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
       headers: {
         'Content-Type': 'application/json',
         'X-User-Id': userId,
+        'X-Session-Token': sessionToken,
       },
       body: JSON.stringify({
         encrypted_blob: 'blob_v2',
@@ -1156,6 +1303,7 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
     });
     const resV2 = await handleApiRequest(putV2, env);
     expect(resV2.status).toBe(200);
+    sessionToken = resV2.headers.get('X-New-Session-Token') || sessionToken;
 
     // Verify snapshot v1 is present
     expect(mockDb.vaultSnapshots).toHaveLength(1);
@@ -1167,7 +1315,11 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
       const putRes = await handleApiRequest(
         new Request('https://pass.example.com/api/vault', {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json', 'X-User-Id': userId },
+          headers: {
+            'Content-Type': 'application/json',
+            'X-User-Id': userId,
+            'X-Session-Token': sessionToken,
+          },
           body: JSON.stringify({
             encrypted_blob: `blob_v${ver}`,
             iv: `iv_v${ver}`,
@@ -1177,6 +1329,7 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
         env
       );
       expect(putRes.status).toBe(200);
+      sessionToken = putRes.headers.get('X-New-Session-Token') || sessionToken;
     }
 
     // Strictly capped at 5 snapshots maximum
@@ -1189,10 +1342,14 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
     // 3. GET /api/vault/snapshots -> returns list of snapshots
     const getSnapsReq = new Request('https://pass.example.com/api/vault/snapshots', {
       method: 'GET',
-      headers: { 'X-User-Id': userId },
+      headers: {
+        'X-User-Id': userId,
+        'X-Session-Token': sessionToken,
+      },
     });
     const getSnapsRes = await handleApiRequest(getSnapsReq, env);
     expect(getSnapsRes.status).toBe(200);
+    sessionToken = getSnapsRes.headers.get('X-New-Session-Token') || sessionToken;
     const snapsJson = (await getSnapsRes.json()) as ApiResponse<Array<{ vault_version: number }>>;
     expect(snapsJson.success).toBe(true);
     expect(snapsJson.data).toHaveLength(5);
@@ -1200,10 +1357,14 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
     // 4. POST /api/vault/restore/4 -> Rollback to version 4
     const restoreReq = new Request('https://pass.example.com/api/vault/restore/4', {
       method: 'POST',
-      headers: { 'X-User-Id': userId },
+      headers: {
+        'X-User-Id': userId,
+        'X-Session-Token': sessionToken,
+      },
     });
     const restoreRes = await handleApiRequest(restoreReq, env);
     expect(restoreRes.status).toBe(200);
+    sessionToken = restoreRes.headers.get('X-New-Session-Token') || sessionToken;
     const restoreJson = (await restoreRes.json()) as ApiResponse<{
       version: number;
       encrypted_blob: string;
@@ -1228,7 +1389,10 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
     // 5. Attempt to restore nonexistent version (e.g. 99) -> 404
     const badRestoreReq = new Request('https://pass.example.com/api/vault/restore/99', {
       method: 'POST',
-      headers: { 'X-User-Id': userId },
+      headers: {
+        'X-User-Id': userId,
+        'X-Session-Token': sessionToken,
+      },
     });
     const badRestoreRes = await handleApiRequest(badRestoreReq, env);
     expect(badRestoreRes.status).toBe(404);
@@ -1257,8 +1421,9 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
     const resSession1 = await handleApiRequest(reqSession1, env);
     expect(resSession1.status).toBe(200);
     const jsonS1 = (await resSession1.json()) as ApiResponse<{ session_token: string; session: SessionItem }>;
-    const token1 = jsonS1.data!.session_token;
-    const sessionId1 = jsonS1.data!.session.id;
+    const s1Data = requireData(jsonS1);
+    const token1 = s1Data.session_token;
+    const sessionId1 = s1Data.session.id;
 
     // 2. Create Device 2 Session (e.g. Alien PC / Remote)
     const reqSession2 = new Request('https://pass.example.com/api/auth/session', {
@@ -1273,8 +1438,9 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
     const resSession2 = await handleApiRequest(reqSession2, env);
     expect(resSession2.status).toBe(200);
     const jsonS2 = (await resSession2.json()) as ApiResponse<{ session_token: string; session: SessionItem }>;
-    const token2 = jsonS2.data!.session_token;
-    const sessionId2 = jsonS2.data!.session.id;
+    const s2Data = requireData(jsonS2);
+    const token2 = s2Data.session_token;
+    const sessionId2 = s2Data.session.id;
 
     // 3. List sessions from Device 1
     const reqList = new Request('https://pass.example.com/api/sessions', {
@@ -1373,6 +1539,7 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
   it('registers, lists, and revokes passkeys', async () => {
     const userId = 'usr_passkey_test';
     mockDb.addUser({ id: userId, username: 'passkeyuser', kdf_salt: 'salt3' });
+    const sessionToken = await createLegacyBootstrapSession(userId);
 
     // 1. Register new passkey
     const reqAdd = new Request('https://pass.example.com/api/passkeys', {
@@ -1380,6 +1547,7 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
       headers: {
         'Content-Type': 'application/json',
         'X-User-Id': userId,
+        'X-Session-Token': sessionToken,
       },
       body: JSON.stringify({
         credential_id: 'cred_laptop_pc',
@@ -1393,7 +1561,10 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
     // 2. List passkeys
     const reqList = new Request('https://pass.example.com/api/passkeys', {
       method: 'GET',
-      headers: { 'X-User-Id': userId },
+      headers: {
+        'X-User-Id': userId,
+        'X-Session-Token': sessionToken,
+      },
     });
     const resList = await handleApiRequest(reqList, env);
     expect(resList.status).toBe(200);
@@ -1404,7 +1575,10 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
     // 3. Delete passkey remotely
     const reqDelete = new Request('https://pass.example.com/api/passkeys/cred_laptop_pc', {
       method: 'DELETE',
-      headers: { 'X-User-Id': userId },
+      headers: {
+        'X-User-Id': userId,
+        'X-Session-Token': sessionToken,
+      },
     });
     const resDelete = await handleApiRequest(reqDelete, env);
     expect(resDelete.status).toBe(200);
@@ -1418,6 +1592,8 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
   it('retrieves security event audit logs with GET /api/audit', async () => {
     const userId = 'usr_audit_user';
     mockDb.addUser({ id: userId, username: 'audituser', kdf_salt: 'salt4' });
+    const sessionToken = await createLegacyBootstrapSession(userId);
+    mockDb.auditLogs.length = 0;
     mockDb.auditLogs.push(
       {
         id: 1,
@@ -1439,7 +1615,10 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
 
     const req = new Request('https://pass.example.com/api/audit', {
       method: 'GET',
-      headers: { 'X-User-Id': userId },
+      headers: {
+        'X-User-Id': userId,
+        'X-Session-Token': sessionToken,
+      },
     });
     const res = await handleApiRequest(req, env);
     expect(res.status).toBe(200);
@@ -1466,8 +1645,9 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
     const res1 = await handleApiRequest(req1, env);
     expect(res1.status).toBe(200);
     const json1 = (await res1.json()) as ApiResponse<{ session_token: string; session: SessionItem }>;
-    const sessionToken = json1.data!.session_token;
-    const initialSessionId = json1.data!.session.id;
+    const s1 = requireData(json1);
+    const sessionToken = s1.session_token;
+    const initialSessionId = s1.session.id;
     expect(mockDb.sessions.size).toBe(1);
 
     // 2. Second unlock with the same session token reuses the existing session
@@ -1498,13 +1678,17 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
       kdf_salt: 'salt_leg',
       passkey_credential_id: 'cred_legacy_windows_hello',
     });
+    const sessionToken = await createLegacyBootstrapSession(userId);
 
     expect(mockDb.passkeys.size).toBe(0);
 
     // GET /api/passkeys should detect users.passkey_credential_id and migrate it
     const req = new Request('https://pass.example.com/api/passkeys', {
       method: 'GET',
-      headers: { 'X-User-Id': userId },
+      headers: {
+        'X-User-Id': userId,
+        'X-Session-Token': sessionToken,
+      },
     });
     const res = await handleApiRequest(req, env);
     expect(res.status).toBe(200);
@@ -1794,12 +1978,12 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
   // =========================================================================
   describe('v1.3.1 Security Hardening Tests', () => {
     it('FIX-01: Static asset responses include Content-Security-Policy header', async () => {
-      const mockAssets: any = {
+      const mockAssets = {
         fetch: async () => new Response('<!DOCTYPE html><html><body>Revolt Pass</body></html>', {
           status: 200,
           headers: new Headers({ 'Content-Type': 'text/html' }),
         }),
-      };
+      } as unknown as Fetcher;
 
       const envWithAssets: Env = {
         ...env,
@@ -1918,8 +2102,9 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
       const resReg = await handleApiRequest(reqReg, env);
       expect(resReg.status).toBe(201);
       const regJson = (await resReg.json()) as ApiResponse<{ user_id: string; session_token: string }>;
-      const userId = regJson.data!.user_id;
-      const initialToken = regJson.data!.session_token;
+      const regPayload = requireData(regJson);
+      const userId = regPayload.user_id;
+      const initialToken = regPayload.session_token;
 
       // 2. Perform GET /api/vault with initialToken -> triggers rotation
       const reqSync1 = new Request('https://pass.example.com/api/vault', {
@@ -1936,13 +2121,14 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
       expect(rotatedToken).toBeDefined();
       expect(typeof rotatedToken).toBe('string');
       expect(rotatedToken).not.toBe(initialToken);
+      if (!rotatedToken) throw new Error('Expected rotated session token');
 
       // 3. Second sync using rotatedToken succeeds
       const reqSync2 = new Request('https://pass.example.com/api/vault', {
         method: 'GET',
         headers: {
           'X-User-Id': userId,
-          'X-Session-Token': rotatedToken!,
+          'X-Session-Token': rotatedToken,
           'If-None-Match': '"v1"',
         },
       });
@@ -1978,8 +2164,9 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
       const resReg = await handleApiRequest(reqReg, env);
       expect(resReg.status).toBe(201);
       const regData = (await resReg.json()) as ApiResponse<{ user_id: string; session_token: string }>;
-      const userId = regData.data!.user_id;
-      const token1 = regData.data!.session_token;
+      const regPayload = requireData(regData);
+      const userId = regPayload.user_id;
+      const token1 = regPayload.session_token;
 
       // 2. Perform sync which rotates token1 -> token2
       const reqSync = new Request('https://pass.example.com/api/vault', {
@@ -2075,8 +2262,9 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
       });
       const resReg = await handleApiRequest(reqReg, env);
       const regJson = (await resReg.json()) as ApiResponse<{ user_id: string; session_token: string }>;
-      const userId = regJson.data!.user_id;
-      const sessionToken = regJson.data!.session_token;
+      const upgradeUser = requireData(regJson);
+      const userId = upgradeUser.user_id;
+      const sessionToken = upgradeUser.session_token;
 
       // 2. Perform atomic upgrade to Argon2id
       const reqUpgrade = new Request('https://pass.example.com/api/auth/upgrade-kdf', {
@@ -2119,7 +2307,7 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
       const vapidJson = (await resVapid.json()) as ApiResponse<{ public_key: string }>;
       expect(vapidJson.success).toBe(true);
       expect(typeof vapidJson.data?.public_key).toBe('string');
-      expect(vapidJson.data!.public_key.length).toBeGreaterThan(20);
+      expect(requireData(vapidJson).public_key.length).toBeGreaterThan(20);
     });
 
     it('manages BYOK notification settings via GET and POST /api/notifications/settings', async () => {
@@ -2136,8 +2324,9 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
       });
       const resReg = await handleApiRequest(reqReg, env);
       const regJson = (await resReg.json()) as ApiResponse<{ user_id: string; session_token: string }>;
-      const userId = regJson.data!.user_id;
-      const sessionToken = regJson.data!.session_token;
+      const notifUser = requireData(regJson);
+      const userId = notifUser.user_id;
+      const sessionToken = notifUser.session_token;
 
       // 2. GET default notification settings
       const reqGet = new Request('https://pass.example.com/api/notifications/settings', {
@@ -2209,8 +2398,9 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
       });
       const resReg = await handleApiRequest(reqReg, env);
       const regJson = (await resReg.json()) as ApiResponse<{ user_id: string; session_token: string }>;
-      const userId = regJson.data!.user_id;
-      const sessionToken = regJson.data!.session_token;
+      const pushUser = requireData(regJson);
+      const userId = pushUser.user_id;
+      const sessionToken = pushUser.session_token;
 
       // 2. Subscribe to push
       const testEndpoint = 'https://fcm.googleapis.com/fcm/send/test-sub-12345';
@@ -2391,7 +2581,7 @@ describe('Milestone v2.5: ECDH P-384 Secure Item Sharing API (ADR-014)', () => {
       user_id: string;
       session_token: string;
     }>;
-    return json.data!;
+    return requireData(json);
   }
 
   it('requires valid session token for GET /api/users/:username/public-key and POST /api/users/me/ecdh-key', async () => {
@@ -2505,7 +2695,7 @@ describe('Milestone v2.5: ECDH P-384 Secure Item Sharing API (ADR-014)', () => {
     );
     expect(shareRes.status).toBe(201);
     const shareJson = (await shareRes.json()) as ApiResponse<{ shared_item_id: string }>;
-    const sharedItemId = shareJson.data!.shared_item_id;
+    const sharedItemId = requireData(shareJson).shared_item_id;
     expect(sharedItemId).toMatch(/^shi_/);
 
     // Duplicate active share returns 409 Conflict
@@ -2625,6 +2815,447 @@ describe('Milestone v2.5: ECDH P-384 Secure Item Sharing API (ADR-014)', () => {
     const auditEvents = mockDb.auditLogs.map((l) => l.event_type);
     expect(auditEvents).toContain('SHARED_ITEM_CREATED');
     expect(auditEvents).toContain('SHARED_ITEM_REVOKED');
+  });
+});
+
+describe('Milestone v2.5.1 — Hardening, Cross-Device ECDH, Duress D1 & Encrypted Folders (ADR-020)', () => {
+  let mockDb: MockD1Database;
+  let env: Env;
+
+  beforeEach(() => {
+    mockDb = new MockD1Database();
+    env = {
+      DB: mockDb.createD1Wrapper(),
+    };
+  });
+
+  it('enforces ADR-020 auth_key verification on POST /api/auth/session, blocks User-Agent hijacking, and supports legacy bootstrap + auto-enroll', async () => {
+    const authKey = 'a'.repeat(64);
+    const wrongAuthKey = 'b'.repeat(64);
+
+    // 1. Register user with ADR-020 auth_key
+    const regRes = await handleApiRequest(
+      new Request('https://pass.example.com/api/auth/register', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': 'Mozilla/5.0 Chrome/134.0.0.0',
+        },
+        body: JSON.stringify({
+          username: 'zk_hardened',
+          kdf_salt: 'salt_zk_1',
+          kdf_algorithm: 'argon2id',
+          auth_key: authKey,
+          encrypted_blob: 'blob_zk_1',
+          iv: 'iv_zk_1',
+        }),
+      }),
+      env
+    );
+    expect(regRes.status).toBe(201);
+    const regJson = (await regRes.json()) as ApiResponse<{
+      user_id: string;
+      session_token: string;
+    }>;
+    const regData = requireData(regJson);
+    expect(mockDb.users.get(regData.user_id)?.auth_verifier_hash).toBe(await hashToken(authKey));
+
+    // 2. Wrong auth_key MUST be rejected with 401 INVALID_CREDENTIALS
+    const badLoginRes = await handleApiRequest(
+      new Request('https://pass.example.com/api/auth/session', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': 'Mozilla/5.0 Chrome/134.0.0.0',
+        },
+        body: JSON.stringify({
+          user_id: regData.user_id,
+          auth_key: wrongAuthKey,
+        }),
+      }),
+      env
+    );
+    expect(badLoginRes.status).toBe(401);
+    const badLoginJson = (await badLoginRes.json()) as ApiResponse;
+    expect(badLoginJson.error?.code).toBe('INVALID_CREDENTIALS');
+
+    // 3. Matching User-Agent WITHOUT auth_key MUST NOT hijack or reuse active session
+    const uaHijackRes = await handleApiRequest(
+      new Request('https://pass.example.com/api/auth/session', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': 'Mozilla/5.0 Chrome/134.0.0.0',
+        },
+        body: JSON.stringify({
+          user_id: regData.user_id,
+        }),
+      }),
+      env
+    );
+    expect(uaHijackRes.status).toBe(401);
+    const uaHijackJson = (await uaHijackRes.json()) as ApiResponse;
+    expect(uaHijackJson.error?.code).toBe('INVALID_CREDENTIALS');
+
+    // 4. Valid auth_key issues authenticated session
+    const validLoginRes = await handleApiRequest(
+      new Request('https://pass.example.com/api/auth/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_id: regData.user_id,
+          auth_key: authKey,
+          device_label: 'Secondary Browser',
+        }),
+      }),
+      env
+    );
+    expect(validLoginRes.status).toBe(200);
+    const validLoginJson = (await validLoginRes.json()) as ApiResponse<{
+      session_token: string;
+      verifier_enrolled: boolean;
+    }>;
+    expect(requireData(validLoginJson).verifier_enrolled).toBe(true);
+
+    // 5. Legacy null-verifier user receives 5m bootstrap session and enrolls verifier after unlock
+    mockDb.addUser({
+      id: 'usr_legacy_null',
+      username: 'legacy_null',
+      kdf_salt: 'salt_leg',
+    });
+    const bootstrapRes = await handleApiRequest(
+      new Request('https://pass.example.com/api/auth/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_id: 'usr_legacy_null',
+          auth_key: authKey,
+        }),
+      }),
+      env
+    );
+    expect(bootstrapRes.status).toBe(200);
+    const bootstrapData = requireData(
+      (await bootstrapRes.json()) as ApiResponse<{
+        session_token: string;
+        verifier_enrolled: boolean;
+        session: SessionItem;
+      }>
+    );
+    expect(bootstrapData.verifier_enrolled).toBe(false);
+    const durationSec = bootstrapData.session.expires_at - bootstrapData.session.created_at;
+    expect(durationSec).toBeLessThanOrEqual(305);
+
+    const enrollRes = await handleApiRequest(
+      new Request('https://pass.example.com/api/auth/session', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-User-Id': 'usr_legacy_null',
+          'X-Session-Token': bootstrapData.session_token,
+        },
+        body: JSON.stringify({
+          user_id: 'usr_legacy_null',
+          session_token: bootstrapData.session_token,
+          auth_key: authKey,
+          enroll_verifier: true,
+        }),
+      }),
+      env
+    );
+    expect(enrollRes.status).toBe(200);
+    const enrollJson = (await enrollRes.json()) as ApiResponse<{ verifier_enrolled: boolean }>;
+    expect(requireData(enrollJson).verifier_enrolled).toBe(true);
+    expect(mockDb.users.get('usr_legacy_null')?.auth_verifier_hash).toBe(await hashToken(authKey));
+  });
+
+  it('persists wrapped ECDH private key via GET/POST /api/users/me/ecdh-key and rotates it on /api/auth/upgrade-kdf', async () => {
+    const regRes = await handleApiRequest(
+      new Request('https://pass.example.com/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: 'ecdh_sync_user',
+          kdf_salt: 'salt_ecdh_1',
+          kdf_algorithm: 'pbkdf2',
+          auth_key: '1'.repeat(64),
+          encrypted_blob: 'blob_1',
+          iv: 'iv_1',
+        }),
+      }),
+      env
+    );
+    const { user_id: userId, session_token: sessionToken } = requireData(
+      (await regRes.json()) as ApiResponse<{ user_id: string; session_token: string }>
+    );
+
+    const postKeyRes = await handleApiRequest(
+      new Request('https://pass.example.com/api/users/me/ecdh-key', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-User-Id': userId,
+          'X-Session-Token': sessionToken,
+        },
+        body: JSON.stringify({
+          ecdh_public_key: 'SPKI_PUBLIC_BASE64',
+          wrapped_ecdh_private_key: '{"iv":"abcd","ciphertext":"efgh"}',
+        }),
+      }),
+      env
+    );
+    expect(postKeyRes.status).toBe(200);
+
+    const getKeyRes = await handleApiRequest(
+      new Request('https://pass.example.com/api/users/me/ecdh-key', {
+        method: 'GET',
+        headers: {
+          'X-User-Id': userId,
+          'X-Session-Token': sessionToken,
+        },
+      }),
+      env
+    );
+    expect(getKeyRes.status).toBe(200);
+    const keyData = requireData(
+      (await getKeyRes.json()) as ApiResponse<{
+        ecdh_public_key: string | null;
+        wrapped_ecdh_private_key: string | null;
+      }>
+    );
+    expect(keyData.ecdh_public_key).toBe('SPKI_PUBLIC_BASE64');
+    expect(keyData.wrapped_ecdh_private_key).toBe('{"iv":"abcd","ciphertext":"efgh"}');
+
+    const newAuthKey = '2'.repeat(64);
+    const upgradeRes = await handleApiRequest(
+      new Request('https://pass.example.com/api/auth/upgrade-kdf', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-User-Id': userId,
+          'X-Session-Token': sessionToken,
+        },
+        body: JSON.stringify({
+          kdf_salt: 'salt_argon2id_new',
+          kdf_algorithm: 'argon2id',
+          auth_key: newAuthKey,
+          wrapped_ecdh_private_key: '{"iv":"new_iv","ciphertext":"new_ct"}',
+          encrypted_blob: 'blob_v2',
+          iv: 'iv_v2',
+        }),
+      }),
+      env
+    );
+    expect(upgradeRes.status).toBe(200);
+    expect(mockDb.users.get(userId)?.auth_verifier_hash).toBe(await hashToken(newAuthKey));
+    expect(mockDb.users.get(userId)?.wrapped_ecdh_private_key).toBe('{"iv":"new_iv","ciphertext":"new_ct"}');
+  });
+
+  it('validates 16,400-byte Duress/Chaff envelopes in D1 and logs silent coercion alerts', async () => {
+    const regRes = await handleApiRequest(
+      new Request('https://pass.example.com/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: 'duress_d1_user',
+          kdf_salt: 'salt_duress',
+          auth_key: '3'.repeat(64),
+          encrypted_blob: 'blob_1',
+          iv: 'iv_1',
+        }),
+      }),
+      env
+    );
+    const { user_id: userId, session_token: sessionToken } = requireData(
+      (await regRes.json()) as ApiResponse<{ user_id: string; session_token: string }>
+    );
+
+    // 1. Rejects non-16,400B ciphertext
+    const badSizeRes = await handleApiRequest(
+      new Request('https://pass.example.com/api/vault/duress', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-User-Id': userId,
+          'X-Session-Token': sessionToken,
+        },
+        body: JSON.stringify({
+          encrypted_blob: Buffer.from(new Uint8Array(100)).toString('base64'),
+          iv: Buffer.from(new Uint8Array(12)).toString('base64'),
+          kdf_salt: Buffer.from(new Uint8Array(16)).toString('base64'),
+          kdf_algorithm: 'argon2id',
+          kdf_iterations: 3,
+        }),
+      }),
+      env
+    );
+    expect(badSizeRes.status).toBe(400);
+    const badSizeJson = (await badSizeRes.json()) as ApiResponse;
+    expect(badSizeJson.error?.code).toBe('INVALID_DURESS_ENVELOPE_SIZE');
+
+    // 2. Persists valid 16,400B envelope and retrieves it via GET /api/vault/duress
+    const validBlob = Buffer.from(new Uint8Array(16400)).toString('base64');
+    const validIv = Buffer.from(new Uint8Array(12)).toString('base64');
+    const validSalt = Buffer.from(new Uint8Array(16)).toString('base64');
+
+    const putRes = await handleApiRequest(
+      new Request('https://pass.example.com/api/vault/duress', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-User-Id': userId,
+          'X-Session-Token': sessionToken,
+        },
+        body: JSON.stringify({
+          encrypted_blob: validBlob,
+          iv: validIv,
+          kdf_salt: validSalt,
+          kdf_algorithm: 'argon2id',
+          kdf_iterations: 3,
+        }),
+      }),
+      env
+    );
+    expect(putRes.status).toBe(200);
+
+    const getRes = await handleApiRequest(
+      new Request('https://pass.example.com/api/vault/duress', {
+        method: 'GET',
+        headers: {
+          'X-User-Id': userId,
+          'X-Session-Token': sessionToken,
+        },
+      }),
+      env
+    );
+    expect(getRes.status).toBe(200);
+    const getJson = (await getRes.json()) as ApiResponse<{
+      duress_envelope: { encrypted_blob: string; kdf_algorithm: string } | null;
+    }>;
+    expect(requireData(getJson).duress_envelope?.encrypted_blob).toBe(validBlob);
+    expect(requireData(getJson).duress_envelope?.kdf_algorithm).toBe('argon2id');
+
+    // 3. POST /api/security/duress-alert logs SESSION_VERIFICATION audit event
+    const alertRes = await handleApiRequest(
+      new Request('https://pass.example.com/api/security/duress-alert', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-User-Id': userId,
+          'X-Session-Token': sessionToken,
+        },
+        body: JSON.stringify({ reason: 'SESSION_VERIFICATION' }),
+      }),
+      env
+    );
+    expect(alertRes.status).toBe(200);
+    const alertAudit = mockDb.auditLogs.find(
+      (l) => l.user_id === userId && l.event_type === 'SESSION_VERIFICATION'
+    );
+    expect(alertAudit).toBeDefined();
+  });
+
+  it('supports encrypted folders CRUD via GET/POST/DELETE /api/folders with ownership isolation', async () => {
+    const regA = await handleApiRequest(
+      new Request('https://pass.example.com/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: 'folder_owner_a',
+          kdf_salt: 'salt_a',
+          auth_key: '4'.repeat(64),
+          encrypted_blob: 'blob_a',
+          iv: 'iv_a',
+        }),
+      }),
+      env
+    );
+    const ownerA = requireData(
+      (await regA.json()) as ApiResponse<{ user_id: string; session_token: string }>
+    );
+
+    const regB = await handleApiRequest(
+      new Request('https://pass.example.com/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: 'folder_owner_b',
+          kdf_salt: 'salt_b',
+          auth_key: '5'.repeat(64),
+          encrypted_blob: 'blob_b',
+          iv: 'iv_b',
+        }),
+      }),
+      env
+    );
+    const ownerB = requireData(
+      (await regB.json()) as ApiResponse<{ user_id: string; session_token: string }>
+    );
+
+    // Create encrypted folder for A
+    const createRes = await handleApiRequest(
+      new Request('https://pass.example.com/api/folders', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-User-Id': ownerA.user_id,
+          'X-Session-Token': ownerA.session_token,
+        },
+        body: JSON.stringify({
+          encrypted_name: 'iv_b64.ct_b64',
+        }),
+      }),
+      env
+    );
+    expect(createRes.status).toBe(201);
+    const createdFolder = requireData(
+      (await createRes.json()) as ApiResponse<{ folder: { id: string; encrypted_name: string } }>
+    ).folder;
+    expect(createdFolder.id).toMatch(/^fld_/);
+
+    // List folders for A
+    const listRes = await handleApiRequest(
+      new Request('https://pass.example.com/api/folders', {
+        method: 'GET',
+        headers: {
+          'X-User-Id': ownerA.user_id,
+          'X-Session-Token': ownerA.session_token,
+        },
+      }),
+      env
+    );
+    expect(listRes.status).toBe(200);
+    const listed = requireData(
+      (await listRes.json()) as ApiResponse<{ folders: Array<{ id: string }> }>
+    ).folders;
+    expect(listed).toHaveLength(1);
+
+    // Owner B cannot delete Owner A's folder
+    await handleApiRequest(
+      new Request(`https://pass.example.com/api/folders/${createdFolder.id}`, {
+        method: 'DELETE',
+        headers: {
+          'X-User-Id': ownerB.user_id,
+          'X-Session-Token': ownerB.session_token,
+        },
+      }),
+      env
+    );
+    expect(mockDb.folders.has(createdFolder.id)).toBe(true);
+
+    // Owner A deletes own folder cleanly
+    const delRes = await handleApiRequest(
+      new Request(`https://pass.example.com/api/folders/${createdFolder.id}`, {
+        method: 'DELETE',
+        headers: {
+          'X-User-Id': ownerA.user_id,
+          'X-Session-Token': ownerA.session_token,
+        },
+      }),
+      env
+    );
+    expect(delRes.status).toBe(200);
+    expect(mockDb.folders.has(createdFolder.id)).toBe(false);
   });
 });
 

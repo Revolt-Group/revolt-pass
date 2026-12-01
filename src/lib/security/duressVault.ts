@@ -193,8 +193,9 @@ export async function createDuressVaultEnvelope(
     );
   }
 
-  const kdfAlgorithm = options.kdfAlgorithm ?? 'pbkdf2';
-  const kdfIterations = options.kdfIterations ?? 600000;
+  const kdfAlgorithm = options.kdfAlgorithm ?? 'argon2id';
+  const kdfIterations =
+    options.kdfIterations ?? (kdfAlgorithm === 'argon2id' ? 3 : 600000);
   const saltBytes = generateSalt();
   const ivBytes = generateIv();
 
@@ -242,9 +243,11 @@ export async function createDuressVaultEnvelope(
  * an active Duress Vault slot.
  */
 export async function generateChaffDuressEnvelope(
-  kdfAlgorithm: KdfAlgorithm = 'pbkdf2',
-  kdfIterations = 600000
+  kdfAlgorithm: KdfAlgorithm = 'argon2id',
+  kdfIterations?: number
 ): Promise<DuressEnvelopeRecord> {
+  const resolvedIterations =
+    kdfIterations ?? (kdfAlgorithm === 'argon2id' ? 3 : 600000);
   const saltBytes = generateSalt();
   const ivBytes = generateIv();
   const ephemeralKey = await crypto.subtle.generateKey(
@@ -271,7 +274,7 @@ export async function generateChaffDuressEnvelope(
     iv: bytesToBase64(ivBytes),
     kdf_salt: bytesToBase64(saltBytes),
     kdf_algorithm: kdfAlgorithm,
-    kdf_iterations: kdfIterations,
+    kdf_iterations: resolvedIterations,
   };
 }
 
@@ -398,7 +401,7 @@ export async function triggerSilentDuressAuditAlert(options: {
 
   if (options.sessionToken && options.userId) {
     tasks.push(
-      fetcher('/api/notifications/test', {
+      fetcher('/api/security/duress-alert', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -406,7 +409,6 @@ export async function triggerSilentDuressAuditAlert(options: {
           'X-Session-Token': options.sessionToken,
         },
         body: JSON.stringify({
-          channel: 'all',
           reason: 'SESSION_VERIFICATION',
         }),
         keepalive: true,
@@ -432,4 +434,58 @@ export async function triggerSilentDuressAuditAlert(options: {
   }
 
   await Promise.allSettled(tasks);
+}
+
+/**
+ * Syncs a local Duress/Chaff 16,400-byte envelope to Cloudflare D1 (`PUT /api/vault/duress`).
+ */
+export async function syncDuressEnvelopeToServer(
+  userId: string,
+  sessionToken: string | undefined,
+  envelope: DuressEnvelopeRecord,
+  apiBaseUrl = ''
+): Promise<boolean> {
+  if (!userId || !sessionToken) return false;
+  try {
+    const res = await fetch(`${apiBaseUrl}/api/vault/duress`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-User-Id': userId,
+        'X-Session-Token': sessionToken,
+      },
+      body: JSON.stringify(envelope),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Fetches the stored Duress/Chaff envelope from Cloudflare D1 (`GET /api/vault/duress`).
+ */
+export async function fetchDuressEnvelopeFromServer(
+  userId: string,
+  sessionToken: string | undefined,
+  apiBaseUrl = ''
+): Promise<DuressEnvelopeRecord | null> {
+  if (!userId || !sessionToken) return null;
+  try {
+    const res = await fetch(`${apiBaseUrl}/api/vault/duress`, {
+      method: 'GET',
+      headers: {
+        'X-User-Id': userId,
+        'X-Session-Token': sessionToken,
+      },
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      success?: boolean;
+      data?: { duress_envelope?: DuressEnvelopeRecord | null };
+    };
+    return json.data?.duress_envelope ?? null;
+  } catch {
+    return null;
+  }
 }

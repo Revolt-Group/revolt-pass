@@ -1,5 +1,4 @@
-﻿import fs from 'node:fs';
-import path from 'node:path';
+﻿import path from 'node:path';
 import sharp from 'sharp';
 
 const width = 1200;
@@ -106,4 +105,4 @@ await sharp(Buffer.from(svg))
   .png({ quality: 95 })
   .toFile(path.resolve('public/og-image.png'));
 
-console.log('og-image.png generated successfully (1200x630)');
+process.stdout.write('og-image.png generated successfully (1200x630)\n');

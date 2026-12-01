@@ -109,42 +109,42 @@ function getSvg(size, isMaskable = false) {
 }
 
 async function run() {
-  console.log('Generating Revolt Pass PWA Icons...');
+  process.stdout.write('Generating Revolt Pass PWA Icons...\n');
 
   // 1. Favicon SVG (Standard 64px representation)
   const faviconSvg = getSvg(64, false);
   fs.writeFileSync(path.join(publicDir, 'favicon.svg'), faviconSvg, 'utf-8');
-  console.log('✓ public/favicon.svg created');
+  process.stdout.write('✓ public/favicon.svg created\n');
 
   // 2. pwa-192x192.png
   const svg192 = getSvg(192, false);
   await sharp(Buffer.from(svg192))
     .png()
     .toFile(path.join(publicDir, 'pwa-192x192.png'));
-  console.log('✓ public/pwa-192x192.png created');
+  process.stdout.write('✓ public/pwa-192x192.png created\n');
 
   // 3. pwa-512x512.png
   const svg512 = getSvg(512, false);
   await sharp(Buffer.from(svg512))
     .png()
     .toFile(path.join(publicDir, 'pwa-512x512.png'));
-  console.log('✓ public/pwa-512x512.png created');
+  process.stdout.write('✓ public/pwa-512x512.png created\n');
 
   // 4. maskable-icon-512x512.png (with safe padding)
   const svgMaskable = getSvg(512, true);
   await sharp(Buffer.from(svgMaskable))
     .png()
     .toFile(path.join(publicDir, 'maskable-icon-512x512.png'));
-  console.log('✓ public/maskable-icon-512x512.png created');
+  process.stdout.write('✓ public/maskable-icon-512x512.png created\n');
 
   // 5. apple-touch-icon.png (180x180)
   const svg180 = getSvg(180, false);
   await sharp(Buffer.from(svg180))
     .png()
     .toFile(path.join(publicDir, 'apple-touch-icon.png'));
-  console.log('✓ public/apple-touch-icon.png created');
+  process.stdout.write('✓ public/apple-touch-icon.png created\n');
 
-  console.log('All icons generated successfully!');
+  process.stdout.write('All icons generated successfully!\n');
 }
 
 run().catch((err) => {

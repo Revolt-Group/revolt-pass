@@ -29,26 +29,29 @@ interface QrCarouselModalProps {
   items: VaultItem[];
 }
 
+const EMPTY_BATCH: VaultItem[] = [];
+
 export function QrCarouselModal({ isOpen, onClose, items }: QrCarouselModalProps) {
   const { t } = useTranslation();
   const [currentBatchIndex, setCurrentBatchIndex] = useState(0);
   const [copiedUri, setCopiedUri] = useState(false);
 
   // Stable batch ID per modal open session
-  const batchId = useMemo(() => Math.floor(Math.random() * 1000000), [isOpen]);
+  const [batchId, setBatchId] = useState(() => Math.floor(Math.random() * 1000000));
 
   // Split items into chunks of 7 accounts per QR code
   const batches = useMemo(() => chunkAccountsForMigration(items, 7), [items]);
   const totalBatches = Math.max(1, batches.length);
-  const activeBatch = batches[currentBatchIndex] || [];
+  const activeBatch = batches[currentBatchIndex] ?? EMPTY_BATCH;
 
-  // Reset index when opened
-  useEffect(() => {
-    if (isOpen) {
+  const handleOpenChange = (open: boolean) => {
+    if (!open) {
       setCurrentBatchIndex(0);
       setCopiedUri(false);
+      setBatchId(Math.floor(Math.random() * 1000000));
+      onClose();
     }
-  }, [isOpen]);
+  };
 
   // Compute current batch migration URI
   const currentMigrationUri = useMemo(() => {
@@ -81,7 +84,7 @@ export function QrCarouselModal({ isOpen, onClose, items }: QrCarouselModalProps
   if (!isOpen) return null;
 
   return (
-    <Dialog.Root open={isOpen} onOpenChange={(open) => !open && onClose()}>
+    <Dialog.Root open={isOpen} onOpenChange={handleOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 animate-fade-in" />
         <Dialog.Content className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[calc(100vw-1.5rem)] sm:w-full max-w-lg bg-zinc-950 border border-zinc-800 rounded-2xl p-4 sm:p-6 shadow-2xl z-50 focus:outline-none max-h-[92vh] overflow-y-auto">

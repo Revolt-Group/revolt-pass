@@ -4,7 +4,7 @@
 | Metadata | Detail |
 | :--- | :--- |
 | **Identificador de Documento / Document Identifier** | `RP-SEC-003` |
-| **Version** | `2.5.0-PROD` |
+| **Version** | `2.5.1-PROD` |
 | **Status** | Approved / Cryptographic Grade Security Specification |
 | **Frameworks & Standards** | OWASP ASVS v4.0, NIST SP 800-63B, RFC 6238, RFC 5869, RFC 9106 (Argon2), RFC 8291, RFC 8292, W3C WebAuthn Level 3 |
 | **Production Domain** | `https://<your-domain-or-subdomain>.workers.dev` |
@@ -165,7 +165,7 @@ flowchart TD
 2. **Key Pair Generation:**
    $$\text{KeyPair} = \text{crypto.subtle.generateKey}(\{ \text{name: "ECDH"}, \text{namedCurve: "P-384"} \}, \text{extractable: true}, [\text{"deriveKey"}, \text{"deriveBits"} ])$$
    * Public key is exported in `spki` format (Base64 encoded) and registered in Cloudflare D1 column `users.ecdh_public_key`.
-   * Private key is exported in `pkcs8` format, symmetrically encrypted with user's `MasterKey`, and stored inside the user's `encrypted_blob` in IndexedDB. It is never exposed to the server in plaintext.
+   * Private key is exported in `pkcs8` format, symmetrically encrypted with the user's `MasterKey`, and stored inside the user's `encrypted_blob` in IndexedDB as well as (since `v2.5.1`) wrapped in `users.wrapped_ecdh_private_key` (`GET/POST /api/users/me/ecdh-key`) for seamless multi-device recovery. It is never exposed to the server in plaintext.
 3. **Diffie-Hellman Shared Secret Agreement (ECDH):**
    $$\mathcal{Z} = \text{ECDH}(\text{PrivKey}_A, \text{PubKey}_B) \in \mathbb{F}_p \quad (48 \text{ bytes})$$
 4. **Key Derivation Function (HKDF-SHA256 - RFC 5869):**
@@ -215,10 +215,10 @@ Disaster recovery, data corruption mitigation, and accidental deletion protectio
 
 ---
 
-### 1.9 Security Model of the Physical Printable Emergency Kit (v2.0)
+### 1.9 Security Model of the Physical Printable Emergency Kit (v2.0 / v2.5.1)
 To eliminate the catastrophic risk of permanent account lockout due to master password amnesia, biometric device loss, or unexpected incapacitation, Revolt Pass provides a physical Emergency Kit generator:
 1. **100% Client-Side & Offline Execution:** The kit is generated strictly in local browser memory and dispatched via `window.print()`. No document render payloads, images, or master credentials are ever transmitted to third-party PDF rendering services.
-2. **Vector SVG QR Code Payload:** The rendered high-definition vector SVG QR code encodes the encrypted vault payload (`vault_data`), identical to the blob at rest. Without the handwritten Master Password, scanning the QR code yields zero plaintext secrets to unauthorized third parties.
+2. **Minimal Vector SVG QR Code Payload (`v2.5.1`):** The rendered high-definition vector SVG QR code encodes exclusively the quick-recovery instance URL (`instanceUrl`), keeping encrypted vault blobs and secret material completely off printed paper.
 3. **Air-Gapped Handwritten Principle:** The Master Password is **NEVER** printed, rendered into the DOM, or encoded in the QR code. The document reserves a prominent physical handwritten box for manual pen entry after printing, strictly decoupling the master secret from the digital plane.
 
 ---
@@ -333,6 +333,7 @@ This algorithm prevents inadvertent secret leaks into messaging applications, of
 ### 3.4 Session Security and Cryptographic Token Hashing (D1)
 * **Session Tokens:** Each authenticated client possesses an ephemeral session token generated on the client with high entropy (`crypto.getRandomValues`).
 * **Database Breach Resistance:** Session tokens are never stored in plaintext within Cloudflare D1. The Worker computes a **SHA-256** hash of the token (`token_hash`) prior to database storage and indexing in the `sessions` table.
+* **HKDF-SHA256 Authentication Verifier & Mandatory Session Token (`ADR-020` / `v2.5.1`):** Creating or refreshing a session without a valid token (`POST /api/auth/session`) requires cryptographic proof of `auth_key` (derived via HKDF-SHA256 from `MasterKey`), verified in constant time against `users.auth_verifier_hash` while blocking unauthenticated `User-Agent` session reuse. Every protected endpoint rejects requests omitting `X-Session-Token` with HTTP `401 MISSING_SESSION_TOKEN`.
 * **Immediate Granular Revocation:** If a session token is revoked individually (`is_revoked = 1`), any subsequent API request presenting that token is immediately rejected with HTTP `401 Unauthorized`.
 
 ### 3.5 Biometric Re-entry Mitigation & Hardware Passkeys Lifecycle (FIDO2)
@@ -347,8 +348,8 @@ This algorithm prevents inadvertent secret leaks into messaging applications, of
 
 ---
 
-### 3.7 Extension of the Trust Model (Cross-Account Secure Sharing v2.5: Relationship Metadata vs. ZK Content)
-Milestone v2.5 introduces asymmetric cross-account secret sharing. As an engineering transparency principle, we rigorously delineate what the central infrastructure learns versus what remains strictly inviolable under Zero-Knowledge:
+### 3.7 Extension of the Trust Model (Cross-Account Secure Sharing v2.5 & v2.5.1 Hardening)
+Milestones v2.5 and v2.5.1 introduce asymmetric cross-account secret sharing, multi-device ECDH recovery, Duress D1 persistence, encrypted folders, and HKDF authentication verifiers. As an engineering transparency principle, we rigorously delineate what the central infrastructure learns versus what remains strictly inviolable under Zero-Knowledge:
 
 #### 1. Information Learned by the Server / Cloudflare D1 (Relationship Metadata):
 * **Transaction Participants:** Who shares (`owner_user_id`) and with whom (`recipient_user_id`).
@@ -358,8 +359,11 @@ Milestone v2.5 introduces asymmetric cross-account secret sharing. As an enginee
 * **ECDH P-384 Public Keys:** Public SPKI key representations required to perform Diffie-Hellman key agreement.
 
 #### 2. Information 100% Shielded Under Zero-Knowledge (Content & Key Confidentiality):
-* **Secret Content:** Usernames, passwords, TOTP seeds, backup codes, and notes (`encrypted_item`).
-* **Item Symmetric Key (`item_key`):** Encapsulated (`encrypted_item_key`) under an AES-256-GCM wrapping key derived strictly in the browser RAM of the two parties via ECDH + HKDF.
-* **Resilience to Centralized Breaches:** Even with a full database dump of D1 or compromised Worker execution at the edge, an attacker cannot decrypt items or extract symmetric keys, as no ECDH private key ever reaches the server or leaves the client unencrypted.
+* **Authentication Key Verifier (`auth_verifier_hash`):** D1 stores only the SHA-256 hash of the HKDF-derived `auth_key`; even if compromised, it cannot unlock vault ciphertexts (`ADR-020`).
+* **Wrapped ECDH Private Key (`wrapped_ecdh_private_key`):** Encrypted client-side under the user's `MasterKey` before syncing (`GET/POST /api/users/me/ecdh-key`) so secondary devices recover sharing keys without plaintext server exposure.
+* **Duress Vault / Chaff Envelope (`duress_envelope`):** Stored in D1 (`GET/PUT /api/vault/duress`) as an exact `16,400-byte` AES-GCM ciphertext indistinguishable from random noise (`ADR-019`), with silent coercion notifications dispatched via `POST /api/security/duress-alert`.
+* **Encrypted Folder Names (`folders`):** Folder names are encrypted client-side with AES-256-GCM before persisting in D1 (`GET/POST/DELETE /api/folders`).
+* **Secret Content & Symmetric Item Key (`item_key`):** Usernames, passwords, TOTP seeds, recovery codes, notes (`encrypted_item`), and wrapped `item_key` (`encrypted_item_key`) remain sealed end-to-end.
+* **Resilience to Centralized Breaches:** Even with a full database dump of D1 or compromised Worker execution at the edge, an attacker cannot decrypt vaults, folders, duress decoys, or shared items.
 * **Volatile RAM Lifecycle:** Received shared items are decrypted in real time and retained **strictly in volatile client RAM**; they are never persisted as plaintext in IndexedDB, mitigating forensic recovery risks from lost or stolen devices.
 

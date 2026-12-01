@@ -15,10 +15,13 @@ import {
   Terminal,
   User,
   Trash2,
+  Folder as FolderIcon,
+  FolderPlus,
+  X,
 } from 'lucide-react';
 import { PolymorphicItemCard } from './PolymorphicItemCard.tsx';
 import { useTranslation } from '../i18n/index.ts';
-import type { VaultItem, VaultItemType } from '../types/vault.ts';
+import type { VaultItem, VaultItemType, Folder } from '../types/vault.ts';
 
 type CategoryFilter = 'all' | VaultItemType | 'trash';
 
@@ -33,6 +36,9 @@ interface VaultListProps {
   onOpenAddModal: () => void;
   onEditAccount: (item: VaultItem) => void;
   onShareItem?: (item: VaultItem) => void;
+  folders?: Folder[];
+  onCreateFolder?: (name: string) => Promise<Folder | null>;
+  onDeleteFolder?: (id: string) => Promise<void>;
 }
 
 export function VaultList({
@@ -46,10 +52,17 @@ export function VaultList({
   onOpenAddModal,
   onEditAccount,
   onShareItem,
+  folders = [],
+  onCreateFolder,
+  onDeleteFolder,
 }: VaultListProps) {
   const { t } = useTranslation();
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
+  const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
+  const [isCreatingFolder, setIsCreatingFolder] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [isSavingFolder, setIsSavingFolder] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<CategoryFilter>('all');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
 
@@ -123,12 +136,13 @@ export function VaultList({
         (item.note_data?.title && item.note_data.title.toLowerCase().includes(q)) ||
         (item.server_key_data?.host && item.server_key_data.host.toLowerCase().includes(q));
 
-      // 3. Tag Filter
+      // 3. Tag & Folder Filters
       const matchTag = !selectedTag || item.tags?.includes(selectedTag);
+      const matchFolder = !selectedFolderId || item.folder_id === selectedFolderId;
 
-      return matchSearch && matchTag;
+      return matchSearch && matchTag && matchFolder;
     });
-  }, [items, searchQuery, selectedCategory, selectedTag]);
+  }, [items, searchQuery, selectedCategory, selectedTag, selectedFolderId]);
 
   const pinnedItems = selectedCategory === 'trash' ? [] : filteredItems.filter((i) => i.pinned);
   const regularItems = selectedCategory === 'trash' ? filteredItems : filteredItems.filter((i) => !i.pinned);
@@ -257,6 +271,124 @@ export function VaultList({
           )}
         </div>
       </div>
+
+      {/* Folder Filter Pills */}
+      {selectedCategory !== 'trash' && (folders.length > 0 || onCreateFolder) && (
+        <div className="flex items-center flex-wrap gap-1.5 pb-1 text-xs select-none">
+          <span className="text-zinc-500 flex items-center gap-1 px-1 text-[11px] font-mono uppercase">
+            <FolderIcon className="w-3 h-3" />
+            Carpetas
+          </span>
+          <button
+            type="button"
+            onClick={() => setSelectedFolderId(null)}
+            className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+              selectedFolderId === null
+                ? 'bg-white text-black font-semibold shadow-sm'
+                : 'bg-[#16181d] border border-white/[0.08] text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            {t('common.filterAll')}
+          </button>
+          {folders.map((folder) => {
+            const isSelected = selectedFolderId === folder.id;
+            return (
+              <div
+                key={folder.id}
+                className={`inline-flex items-center rounded-md text-xs font-medium transition-colors ${
+                  isSelected
+                    ? 'bg-white text-black font-semibold shadow-sm'
+                    : 'bg-[#16181d] border border-white/[0.08] text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setSelectedFolderId(isSelected ? null : folder.id)}
+                  className="px-2.5 py-1 flex items-center gap-1.5"
+                >
+                  <FolderIcon className="w-3 h-3" />
+                  <span>{folder.name}</span>
+                </button>
+                {onDeleteFolder && (
+                  <button
+                    type="button"
+                    aria-label={`Eliminar carpeta ${folder.name}`}
+                    onClick={() => {
+                      if (selectedFolderId === folder.id) {
+                        setSelectedFolderId(null);
+                      }
+                      void onDeleteFolder(folder.id);
+                    }}
+                    className={`pr-1.5 pl-0.5 py-1 opacity-70 hover:opacity-100 ${
+                      isSelected ? 'text-black' : 'text-zinc-500 hover:text-red-400'
+                    }`}
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+          {onCreateFolder && (
+            isCreatingFolder ? (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const trimmed = newFolderName.trim();
+                  if (!trimmed || isSavingFolder) return;
+                  setIsSavingFolder(true);
+                  try {
+                    const created = await onCreateFolder(trimmed);
+                    if (created) {
+                      setNewFolderName('');
+                      setIsCreatingFolder(false);
+                    }
+                  } finally {
+                    setIsSavingFolder(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1"
+              >
+                <input
+                  type="text"
+                  value={newFolderName}
+                  onChange={(e) => setNewFolderName(e.target.value)}
+                  placeholder="Nombre..."
+                  maxLength={50}
+                  autoFocus
+                  className="w-28 bg-[#08090a] border border-white/[0.15] rounded-md px-2 py-0.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-white/40"
+                />
+                <button
+                  type="submit"
+                  disabled={isSavingFolder || !newFolderName.trim()}
+                  className="px-2 py-0.5 rounded-md bg-white text-black text-[11px] font-semibold disabled:opacity-50"
+                >
+                  OK
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsCreatingFolder(false);
+                    setNewFolderName('');
+                  }}
+                  className="p-0.5 text-zinc-500 hover:text-zinc-200"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </form>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setIsCreatingFolder(true)}
+                className="px-2 py-1 rounded-md text-xs font-medium bg-[#16181d] border border-dashed border-white/[0.14] text-zinc-400 hover:text-zinc-200 hover:border-white/30 flex items-center gap-1 transition-colors"
+              >
+                <FolderPlus className="w-3 h-3" />
+                <span>Nueva</span>
+              </button>
+            )
+          )}
+        </div>
+      )}
 
       {/* Tag Filter Pills */}
       {allTags.length > 0 && selectedCategory !== 'trash' && (

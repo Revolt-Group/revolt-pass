@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useRef, lazy, Suspense } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import {
   X,
@@ -31,11 +31,11 @@ import {
   Server,
   Lock,
   Share2,
+  Folder as FolderIcon,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { toast } from 'sonner';
 import { BrandIcon } from './BrandIcon.tsx';
-import { AccountQrModal } from './AccountQrModal.tsx';
 import { copyToClipboardSecurely } from '../lib/security/clipboardGuard.ts';
 import { resizeImageFile } from '../lib/utils/image.ts';
 import { recordPasswordHistory } from '../lib/crypto/vault.ts';
@@ -48,7 +48,12 @@ import type {
   TotpAlgorithm,
   CardBrand,
   PasswordHistoryEntry,
+  Folder,
 } from '../types/vault.ts';
+
+const AccountQrModal = lazy(() =>
+  import('./AccountQrModal.tsx').then((m) => ({ default: m.AccountQrModal }))
+);
 
 interface EditAccountModalProps {
   item: VaultItem | null;
@@ -58,6 +63,8 @@ interface EditAccountModalProps {
   initialType?: VaultItemType;
   onOpenQrScanner?: () => void;
   onShare?: (item: VaultItem) => void;
+  folders?: Folder[];
+  onCreateFolder?: (name: string) => Promise<Folder | null>;
 }
 
 function generateQuickPassword(length = 20): string {
@@ -84,191 +91,141 @@ export function EditAccountModal({
   initialType = 'login',
   onOpenQrScanner,
   onShare,
+  folders = [],
+  onCreateFolder,
 }: EditAccountModalProps) {
+  return (
+    <Dialog.Root open={isOpen} onOpenChange={(open) => !open && onClose()}>
+      <AnimatePresence>
+        {isOpen && (
+          <EditAccountModalInner
+            key={`${item?.id ?? 'new'}_${initialType}`}
+            item={item}
+            onClose={onClose}
+            onSave={onSave}
+            initialType={initialType}
+            onOpenQrScanner={onOpenQrScanner}
+            onShare={onShare}
+            folders={folders}
+            onCreateFolder={onCreateFolder}
+          />
+        )}
+      </AnimatePresence>
+    </Dialog.Root>
+  );
+}
+
+interface EditAccountModalInnerProps {
+  item: VaultItem | null;
+  onClose: () => void;
+  onSave: (updatedItem: VaultItem) => Promise<void>;
+  initialType: VaultItemType;
+  onOpenQrScanner?: () => void;
+  onShare?: (item: VaultItem) => void;
+  folders: Folder[];
+  onCreateFolder?: (name: string) => Promise<Folder | null>;
+}
+
+function EditAccountModalInner({
+  item,
+  onClose,
+  onSave,
+  initialType,
+  onOpenQrScanner,
+  onShare,
+  folders,
+  onCreateFolder,
+}: EditAccountModalInnerProps) {
   const { t } = useTranslation();
   const isEditing = Boolean(item);
 
   // Core Type & Common Fields
-  const [itemType, setItemType] = useState<VaultItemType>(initialType);
-  const [issuer, setIssuer] = useState('');
-  const [account, setAccount] = useState('');
-  const [iconUrl, setIconUrl] = useState('');
+  const [itemType, setItemType] = useState<VaultItemType>(() => item?.type || initialType);
+  const [issuer, setIssuer] = useState(() => item?.issuer || '');
+  const [account, setAccount] = useState(() => item?.account || '');
+  const [iconUrl, setIconUrl] = useState(() => item?.icon_url || '');
   const [showUrlInput, setShowUrlInput] = useState(false);
-  const [notes, setNotes] = useState('');
-  const [tagsInput, setTagsInput] = useState('');
+  const [notes, setNotes] = useState(() => item?.notes || '');
+  const [tagsInput, setTagsInput] = useState(() => item?.tags?.join(', ') || '');
+  const [folderId, setFolderId] = useState(() => item?.folder_id || '');
+  const [isAddingFolder, setIsAddingFolder] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [isCreatingFolder, setIsCreatingFolder] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [showQrModal, setShowQrModal] = useState(false);
 
   // Login Secret State
-  const [password, setPassword] = useState('');
+  const [password, setPassword] = useState(() => item?.login_data?.password || '');
   const [showPassword, setShowPassword] = useState(false);
-  const [websiteUrl, setWebsiteUrl] = useState('');
-  const [totpSeed, setTotpSeed] = useState('');
+  const [websiteUrl, setWebsiteUrl] = useState(() => item?.login_data?.urls?.[0] || '');
+  const [totpSeed, setTotpSeed] = useState(() => item?.login_data?.totp_seed || '');
   const [showPasswordHistory, setShowPasswordHistory] = useState(false);
-  const [passwordHistory, setPasswordHistory] = useState<PasswordHistoryEntry[]>([]);
+  const [passwordHistory] = useState<PasswordHistoryEntry[]>(() =>
+    item?.login_data?.password_history ? [...item.login_data.password_history] : []
+  );
 
   // Card Secret State
-  const [cardholderName, setCardholderName] = useState('');
-  const [cardNumber, setCardNumber] = useState('');
-  const [cardBrand, setCardBrand] = useState<CardBrand>('visa');
-  const [expMonth, setExpMonth] = useState('');
-  const [expYear, setExpYear] = useState('');
-  const [cvv, setCvv] = useState('');
+  const [cardholderName, setCardholderName] = useState(() => item?.card_data?.cardholder_name || '');
+  const [cardNumber, setCardNumber] = useState(() => item?.card_data?.card_number || '');
+  const [cardBrand, setCardBrand] = useState<CardBrand>(() => item?.card_data?.brand || 'visa');
+  const [expMonth, setExpMonth] = useState(() => item?.card_data?.exp_month || '');
+  const [expYear, setExpYear] = useState(() => item?.card_data?.exp_year || '');
+  const [cvv, setCvv] = useState(() => item?.card_data?.cvv || '');
   const [showCvv, setShowCvv] = useState(false);
-  const [pin, setPin] = useState('');
+  const [pin, setPin] = useState(() => item?.card_data?.pin || '');
   const [showPin, setShowPin] = useState(false);
 
   // Note Secret State
-  const [contentMarkdown, setContentMarkdown] = useState('');
+  const [contentMarkdown, setContentMarkdown] = useState(() => item?.note_data?.content_markdown || '');
 
   // Server Key State
-  const [serverHost, setServerHost] = useState('');
-  const [serverPort, setServerPort] = useState('22');
-  const [serverUsername, setServerUsername] = useState('');
-  const [publicKey, setPublicKey] = useState('');
-  const [privateKey, setPrivateKey] = useState('');
+  const [serverHost, setServerHost] = useState(() => item?.server_key_data?.host || '');
+  const [serverPort, setServerPort] = useState(() => String(item?.server_key_data?.port ?? 22));
+  const [serverUsername, setServerUsername] = useState(() => item?.server_key_data?.username || '');
+  const [publicKey, setPublicKey] = useState(() => item?.server_key_data?.public_key || '');
+  const [privateKey, setPrivateKey] = useState(() => item?.server_key_data?.private_key || '');
   const [showPrivateKey, setShowPrivateKey] = useState(false);
-  const [passphrase, setPassphrase] = useState('');
+  const [passphrase, setPassphrase] = useState(() => item?.server_key_data?.passphrase || '');
   const [showPassphrase, setShowPassphrase] = useState(false);
-  const [apiToken, setApiToken] = useState('');
+  const [apiToken] = useState(() => item?.server_key_data?.api_token || '');
 
   // Identity State
-  const [firstName, setFirstName] = useState('');
-  const [lastName, setLastName] = useState('');
-  const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState('');
-  const [idNumber, setIdNumber] = useState('');
-  const [address, setAddress] = useState('');
+  const [firstName, setFirstName] = useState(() => item?.identity_data?.first_name || '');
+  const [lastName, setLastName] = useState(() => item?.identity_data?.last_name || '');
+  const [email, setEmail] = useState(() => item?.identity_data?.email || '');
+  const [phone, setPhone] = useState(() => item?.identity_data?.phone || '');
+  const [idNumber, setIdNumber] = useState(() => item?.identity_data?.id_number || '');
+  const [address, setAddress] = useState(() => item?.identity_data?.address || '');
 
   // TOTP State
-  const [secret, setSecret] = useState('');
-  const [digits, setDigits] = useState<6 | 8>(6);
-  const [period, setPeriod] = useState(30);
-  const [algorithm, setAlgorithm] = useState<TotpAlgorithm>('SHA1');
-  const [recoveryCodes, setRecoveryCodes] = useState<RecoveryCode[]>([]);
+  const [secret, setSecret] = useState(() => item?.secret || '');
+  const [digits, setDigits] = useState<6 | 8>(() => item?.digits || 6);
+  const [period, setPeriod] = useState(() => item?.period || 30);
+  const [algorithm, setAlgorithm] = useState<TotpAlgorithm>(() => item?.algorithm || 'SHA1');
+  const [recoveryCodes, setRecoveryCodes] = useState<RecoveryCode[]>(() =>
+    item?.recovery_codes ? [...item.recovery_codes] : []
+  );
   const [codeInput, setCodeInput] = useState('');
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Synchronize state on open / item change
-  useEffect(() => {
-    if (isOpen) {
-      if (item) {
-        setItemType(item.type || 'totp');
-        setIssuer(item.issuer || '');
-        setAccount(item.account || '');
-        setIconUrl(item.icon_url || '');
-        setShowUrlInput(false);
-        setNotes(item.notes || '');
-        setTagsInput(item.tags?.join(', ') || '');
-
-        // Login
-        setPassword(item.login_data?.password || '');
-        setShowPassword(false);
-        setWebsiteUrl(item.login_data?.urls?.[0] || '');
-        setTotpSeed(item.login_data?.totp_seed || '');
-        setPasswordHistory(item.login_data?.password_history ? [...item.login_data.password_history] : []);
-        setShowPasswordHistory(false);
-
-        // Card
-        setCardholderName(item.card_data?.cardholder_name || '');
-        setCardNumber(item.card_data?.card_number || '');
-        setCardBrand(item.card_data?.brand || 'visa');
-        setExpMonth(item.card_data?.exp_month || '');
-        setExpYear(item.card_data?.exp_year || '');
-        setCvv(item.card_data?.cvv || '');
-        setShowCvv(false);
-        setPin(item.card_data?.pin || '');
-        setShowPin(false);
-
-        // Note
-        setContentMarkdown(item.note_data?.content_markdown || '');
-
-        // Server Key
-        setServerHost(item.server_key_data?.host || '');
-        setServerPort(String(item.server_key_data?.port ?? 22));
-        setServerUsername(item.server_key_data?.username || '');
-        setPublicKey(item.server_key_data?.public_key || '');
-        setPrivateKey(item.server_key_data?.private_key || '');
-        setShowPrivateKey(false);
-        setPassphrase(item.server_key_data?.passphrase || '');
-        setShowPassphrase(false);
-        setApiToken(item.server_key_data?.api_token || '');
-
-        // Identity
-        setFirstName(item.identity_data?.first_name || '');
-        setLastName(item.identity_data?.last_name || '');
-        setEmail(item.identity_data?.email || '');
-        setPhone(item.identity_data?.phone || '');
-        setIdNumber(item.identity_data?.id_number || '');
-        setAddress(item.identity_data?.address || '');
-
-        // TOTP
-        setSecret(item.secret || '');
-        setDigits(item.digits || 6);
-        setPeriod(item.period || 30);
-        setAlgorithm(item.algorithm || 'SHA1');
-        setRecoveryCodes(item.recovery_codes ? [...item.recovery_codes] : []);
-        setCodeInput('');
-        setCopiedIndex(null);
-      } else {
-        // Creation Mode
-        setItemType(initialType);
-        setIssuer('');
-        setAccount('');
-        setIconUrl('');
-        setShowUrlInput(false);
-        setNotes('');
-        setTagsInput('');
-
-        setPassword('');
-        setShowPassword(false);
-        setWebsiteUrl('');
-        setTotpSeed('');
-        setPasswordHistory([]);
-        setShowPasswordHistory(false);
-
-        setCardholderName('');
-        setCardNumber('');
-        setCardBrand('visa');
-        setExpMonth('');
-        setExpYear('');
-        setCvv('');
-        setShowCvv(false);
-        setPin('');
-        setShowPin(false);
-
-        setContentMarkdown('');
-
-        setServerHost('');
-        setServerPort('22');
-        setServerUsername('');
-        setPublicKey('');
-        setPrivateKey('');
-        setShowPrivateKey(false);
-        setPassphrase('');
-        setShowPassphrase(false);
-        setApiToken('');
-
-        setFirstName('');
-        setLastName('');
-        setEmail('');
-        setPhone('');
-        setIdNumber('');
-        setAddress('');
-
-        setSecret('');
-        setDigits(6);
-        setPeriod(30);
-        setAlgorithm('SHA1');
-        setRecoveryCodes([]);
-        setCodeInput('');
-        setCopiedIndex(null);
+  const handleQuickCreateFolder = async () => {
+    const trimmed = newFolderName.trim();
+    if (!trimmed || !onCreateFolder) return;
+    setIsCreatingFolder(true);
+    try {
+      const created = await onCreateFolder(trimmed);
+      if (created) {
+        setFolderId(created.id);
+        setNewFolderName('');
+        setIsAddingFolder(false);
       }
+    } finally {
+      setIsCreatingFolder(false);
     }
-  }, [item, isOpen, initialType]);
+  };
 
   const handleCardNumberChange = (val: string) => {
     setCardNumber(val);
@@ -378,7 +335,7 @@ export function EditAccountModal({
       notes: notes.trim() || undefined,
       tags: tags.length > 0 ? tags : undefined,
       pinned: item?.pinned || false,
-      folder_id: item?.folder_id,
+      folder_id: folderId || undefined,
       deleted_at: item?.deleted_at ?? null,
       encrypted_key: item?.encrypted_key,
       created_at: item?.created_at || now,
@@ -467,20 +424,18 @@ export function EditAccountModal({
   const availableCount = recoveryCodes.length - usedCount;
 
   return (
-    <Dialog.Root open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <AnimatePresence>
-        {isOpen && (
-          <Dialog.Portal forceMount>
-            <Dialog.Overlay asChild>
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                className="fixed inset-0 bg-black/80 backdrop-blur-md z-50"
-              />
-            </Dialog.Overlay>
+    <>
+      <Dialog.Portal forceMount>
+        <Dialog.Overlay asChild>
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-black/80 backdrop-blur-md z-50"
+          />
+        </Dialog.Overlay>
 
-            <Dialog.Content asChild>
+        <Dialog.Content asChild>
               <motion.div
                 initial={{ opacity: 0, scale: 0.96, y: 12 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -1308,6 +1263,59 @@ export function EditAccountModal({
                     </div>
                   )}
 
+                  {/* COMMON: FOLDER */}
+                  {(folders.length > 0 || onCreateFolder) && (
+                    <div>
+                      <label className="text-xs font-medium text-zinc-300 mb-1 flex items-center gap-1.5">
+                        <FolderIcon className="w-3.5 h-3.5 text-zinc-500" />
+                        <span>Carpeta</span>
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <select
+                          value={folderId}
+                          onChange={(e) => setFolderId(e.target.value)}
+                          className="flex-1 bg-[#08090a] border border-white/[0.08] rounded-lg px-3 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-white/30 transition-colors"
+                        >
+                          <option value="">Sin carpeta</option>
+                          {folders.map((folder) => (
+                            <option key={folder.id} value={folder.id}>
+                              {folder.name}
+                            </option>
+                          ))}
+                        </select>
+                        {onCreateFolder && (
+                          <button
+                            type="button"
+                            onClick={() => setIsAddingFolder((prev) => !prev)}
+                            className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#16181d] border border-white/[0.08] text-zinc-300 hover:text-white hover:border-white/20 transition-colors shrink-0"
+                          >
+                            + Nueva
+                          </button>
+                        )}
+                      </div>
+                      {isAddingFolder && onCreateFolder && (
+                        <div className="mt-2 flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={newFolderName}
+                            onChange={(e) => setNewFolderName(e.target.value)}
+                            placeholder="Nombre de la carpeta..."
+                            maxLength={50}
+                            className="flex-1 bg-[#08090a] border border-white/[0.12] rounded-lg px-3 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-white/30"
+                          />
+                          <button
+                            type="button"
+                            disabled={isCreatingFolder || !newFolderName.trim()}
+                            onClick={() => void handleQuickCreateFolder()}
+                            className="px-3 py-1.5 rounded-lg bg-white text-black text-xs font-semibold disabled:opacity-50"
+                          >
+                            {isCreatingFolder ? '...' : 'Crear'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {/* COMMON: TAGS */}
                   <div>
                     <label className="text-xs font-medium text-zinc-300 mb-1 flex items-center gap-1.5">
@@ -1379,16 +1387,16 @@ export function EditAccountModal({
               </motion.div>
             </Dialog.Content>
           </Dialog.Portal>
-        )}
-      </AnimatePresence>
 
-      {item && (
-        <AccountQrModal
-          isOpen={showQrModal}
-          onClose={() => setShowQrModal(false)}
-          item={item}
-        />
+      {item && showQrModal && (
+        <Suspense fallback={null}>
+          <AccountQrModal
+            isOpen={showQrModal}
+            onClose={() => setShowQrModal(false)}
+            item={item}
+          />
+        </Suspense>
       )}
-    </Dialog.Root>
+    </>
   );
 }

@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.5.1] - 2026-11-30
+
+### Security & Cryptography
+- **Zero-Knowledge Authentication Verifier (ADR-020):** Domain-separated `HKDF-SHA256` `auth_key` derivation (`deriveAuthKey` in `src/lib/crypto/kdf.ts`) isolated from the vault AES-GCM encryption key; server persists only its SHA-256 digest (`auth_verifier_hash`) in Cloudflare D1 (`users`).
+- **Session Hardening (`POST /api/auth/session` & `checkSessionValidity`):**
+  - Mandatory `X-Session-Token` enforcement across all protected endpoints (`401 MISSING_SESSION_TOKEN`).
+  - Edge rate limiting (`session:${ip}`), constant-time verification of `auth_verifier_hash`, removal of unauthenticated `User-Agent` session reuse, and safe 5-minute bootstrap + post-decryption auto-enrollment for legacy (`v1.0`–`v2.5.0`) accounts.
+- **Password Verification on Manual KDF Upgrade (`SecurityModal.tsx`):** Enforces current Master Password verification before re-encrypting and atomically updating `auth_key` and `wrapped_ecdh_private_key` via `POST /api/auth/upgrade-kdf`.
+- **WebAuthn Key Usage Parity (`src/lib/crypto/webauthn.ts`):** Updated `unwrapMasterKey` usages to `['encrypt', 'decrypt', 'wrapKey', 'unwrapKey']` so ECDH sharing works seamlessly after Passkey unlock.
+
+### Added & Fixed
+- **Cross-Device ECDH P-384 Keypair Persistence (`sharingClient.ts` & `api.ts`):** Stores MasterKey-wrapped private keys (`wrapped_ecdh_private_key`) in D1 via `GET/POST /api/users/me/ecdh-key` with transparent multi-device recovery.
+- **Installable MV3 Extension Build & Remote Sync (`scripts/build-extension.mjs`):** Isolated `tsconfig.extension.json` checks, programmatic Vite build outputting `dist-extension/`, `'wasm-unsafe-eval'` CSP + `host_permissions`, Zero-Knowledge remote vault sync (`syncRemoteVaultSnapshot`), and quick local PIN wrap/unlock (`wrapActiveMasterKeyWithPin` / `unlockWithPin`).
+- **D1 Persistence & Real Coercion Alerts for Duress Vault (`duressVault.ts` & `api.ts`):**
+  - Added `POST /api/security/duress-alert` logging `SESSION_VERIFICATION` audit events and triggering `DURESS_ALERT` notifications (replacing the broken endpoint call).
+  - Added `GET/PUT /api/vault/duress` enforcing exact `16,400-byte` ciphertext sizes and upgraded default Duress/Chaff KDF to `argon2id`.
+- **End-to-End Encrypted Folders (`folders.ts`, `VaultList.tsx`, `EditAccountModal.tsx`, `api.ts`):** Added `GET/POST/DELETE /api/folders` endpoints with client-side AES-GCM folder name encryption and full creation/assignment/filtering/deletion UI.
+- **Emergency Kit QR, Bundle Optimization & Code Hygiene:** Scoped Emergency Kit QR strictly to `instanceUrl`; lazy-loaded heavy modals (`QrModal`, `PasswordGeneratorModal`, `BackupModal`, `SecurityModal`, `EmergencyKitModal`, `ShareItemModal`), keeping the initial bundle at `~118 kB` gzipped with `@zxing` split out; resolved all 62 Oxlint warnings (`0` errors, `0` warnings), verified `0` errors in `tsc -b --noEmit` (including `tsconfig.extension.json`), and expanded the automated test suite to **212/212 passing tests across 28 test files** (`vitest run --coverage`).
+
+---
+
 ## [2.5.0] - 2026-10-21
 
 ### Added

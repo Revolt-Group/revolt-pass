@@ -1,7 +1,8 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { Globe } from 'lucide-react';
 import { es } from './locales/es.ts';
 import { en } from './locales/en.ts';
+import { I18nContext, useTranslation } from './useTranslation.ts';
 import type { SupportedLanguage, TranslationPath, TranslationSchema } from './types.ts';
 
 const STORAGE_KEY = 'revolt_lang';
@@ -10,15 +11,6 @@ const dictionaries: Record<SupportedLanguage, TranslationSchema> = {
   es,
   en,
 };
-
-interface I18nContextValue {
-  lang: SupportedLanguage;
-  setLang: (lang: SupportedLanguage) => void;
-  toggleLang: () => void;
-  t: (path: TranslationPath | string, params?: Record<string, string | number>) => string;
-}
-
-const I18nContext = createContext<I18nContextValue | null>(null);
 
 function getInitialLanguage(): SupportedLanguage {
   try {
@@ -111,14 +103,6 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
   );
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
-}
-
-export function useTranslation() {
-  const context = useContext(I18nContext);
-  if (!context) {
-    throw new Error('useTranslation must be used within an I18nProvider');
-  }
-  return context;
 }
 
 /**

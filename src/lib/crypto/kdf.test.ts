@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { generateSalt, deriveMasterKeyDirect, deriveMasterKey } from './kdf.ts';
+import { generateSalt, deriveMasterKeyDirect, deriveMasterKey, deriveAuthKey } from './kdf.ts';
 
 describe('Master Key Derivation (PBKDF2-HMAC-SHA256)', () => {
   it('generates non-repeating 16-byte cryptographic salts', () => {
@@ -166,6 +166,35 @@ describe('Master Key Derivation (Argon2id WASM)', () => {
 
     expect(key.algorithm.name).toBe('AES-GCM');
     expect(key.type).toBe('secret');
+  });
+});
+
+describe('Zero-Knowledge Auth Verifier Key Derivation (deriveAuthKey / ADR-020)', () => {
+  it('derives deterministic auth_key distinct from raw masterKey bytes', async () => {
+    const salt = generateSalt(16);
+    const masterKey = await deriveMasterKeyDirect('MasterPass!2026', salt, 1000);
+    const rawMasterBytes = new Uint8Array(await crypto.subtle.exportKey('raw', masterKey));
+    let rawB64 = '';
+    for (let i = 0; i < rawMasterBytes.length; i++) rawB64 += String.fromCharCode(rawMasterBytes[i]);
+    rawB64 = btoa(rawB64);
+
+    const authKey1 = await deriveAuthKey(masterKey);
+    const authKey2 = await deriveAuthKey(masterKey);
+
+    expect(authKey1).toBe(authKey2);
+    expect(authKey1).not.toBe(rawB64);
+    expect(atob(authKey1)).toHaveLength(32);
+  });
+
+  it('produces distinct auth_key values for different passwords', async () => {
+    const salt = generateSalt(16);
+    const keyA = await deriveMasterKeyDirect('Password-Alpha-123!', salt, 1000);
+    const keyB = await deriveMasterKeyDirect('Password-Beta-123!', salt, 1000);
+
+    const authA = await deriveAuthKey(keyA);
+    const authB = await deriveAuthKey(keyB);
+
+    expect(authA).not.toBe(authB);
   });
 });
 

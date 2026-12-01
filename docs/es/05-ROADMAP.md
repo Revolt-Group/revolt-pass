@@ -4,7 +4,7 @@
 | Metadato | Detalle |
 | :--- | :--- |
 | **Identificador de Documento** | `RP-RDM-005` |
-| **Versión Actual** | `2.5.0-PROD` (En Producción / Live) |
+| **Versión Actual** | `2.5.1-PROD` (En Producción / Live) |
 | **Estado** | Aprobado / Plan de Evolución Basado en Hitos de Calidad |
 | **Repositorio Remoto** | `https://github.com/Revolt-Group/revolt-pass.git` |
 | **Rama Principal** | `main` |
@@ -21,36 +21,35 @@ Cada hito o versión del proyecto se estructura en torno a una **Definición de 
 
 ```mermaid
 flowchart TD
-    subgraph COMPLETADAS ["✅ Cimientos Fundacionales en Producción (v1.0 — v2.0.0)"]
-        v10["Fases 1 a 8: Núcleo Criptográfico & PWA<br/>AES-256-GCM, PBKDF2 600k en Web Worker, Cloudflare D1 Edge, WebAuthn, AutoLock"]
-        v11["Fase 9: Multidispositivo & Auditoría (v1.1)<br/>Sesiones D1, Revocación remota granular, Passkeys FIDO2, Audit Logs"]
-        v12["Fases 10 y 11: i18n, Backups & Apertura Open Source (v1.2.1)<br/>Internacionalización ES/EN, Backups cifrados, Modo Instancia Privada, AGPLv3"]
-        v13["Fase 12: Higiene & HaveIBeenPwned (v1.3.0)<br/>k-Anonymity SHA-1, Alertas de entropía Base32, Scorecard visual"]
-        v131["Fase 13: Endurecimiento & Rotación (v1.3.1)<br/>CSP estricta, Rate Limiter perimetral, CORS restringido, Sliding Token Rotation"]
-        v14["Hito v1.4.0: Ingesta Masiva, Exportadores & YubiKey<br/>Google Auth, Aegis, 2FAS, Bitwarden + Export otpauth:// y FIDO2 roaming"]
-        v141["Hito v1.4.1: Exportador QR Masivo & Visor Individual<br/>Carrusel Protobuf compatible con Google Authenticator"]
-        v142["Hito v1.4.2: Mobile Overhaul<br/>Diseño contenido, viewport anti-zoom, dropdown táctil"]
-        v143["Hito v1.4.3: Sync Cloud Fix & Preservación de Claves<br/>Preservación total de recovery codes y sincronización reactiva"]
-        v144["Hito v1.4.4: Eliminación Bucle de Sesión & Auto-Deduplicación<br/>Fin de bucle de revocación y auto-limpieza sin pérdida de datos"]
-        v15["Hito v1.5.0: Argon2id KDF & Alertas Proactivas (Web Push + BYOK Email)<br/>Argon2id WASM 64MB, auto-upgrade silencioso, Web Push RFC 8291/8292, BYOK Resend/Cloudflare"]
-        v20["Hito v2.0.0: Suite Integral de Secretos & Bóveda Completa<br/>6 tipos canónicos, envelope encryption (item_key), snapshots D1, papelera 30d, Emergency Kit"]
-        v10 --> v11 --> v12 --> v13 --> v131 --> v14 --> v141 --> v142 --> v143 --> v144 --> v15 --> v20
+    subgraph COMPLETADAS ["✅ Cimientos Fundacionales y Capacidades en Producción (v1.0 — v2.5.1)"]
+        v10["Fases 1 a 8: Núcleo Criptográfico & PWA (v1.0.0)\nAES-256-GCM, PBKDF2 600k en Web Worker, Cloudflare D1 Edge, WebAuthn, AutoLock"]
+        v11["Fase 9: Multidispositivo & Auditoría (v1.1.0)\nSesiones D1, Revocación remota granular, Passkeys FIDO2, Audit Logs"]
+        v12["Fases 10 y 11: i18n, Backups & Apertura Open Source (v1.2.1)\nInternacionalización ES/EN, Backups cifrados, Modo Instancia Privada, AGPLv3"]
+        v13["Fase 12: Higiene & HaveIBeenPwned (v1.3.0)\nk-Anonymity SHA-1, Alertas de entropía Base32, Scorecard visual"]
+        v131["Fase 13: Endurecimiento & Rotación (v1.3.1)\nCSP estricta, Rate Limiter perimetral, CORS restringido, Sliding Token Rotation"]
+        v14["Hito v1.4.0: Ingesta Masiva, Exportadores & YubiKey\nGoogle Auth, Aegis, 2FAS, Bitwarden + Export otpauth:// y FIDO2 roaming"]
+        v141["Hito v1.4.1: Exportador QR Masivo & Visor Individual\nCarrusel Protobuf compatible con Google Authenticator"]
+        v142["Hito v1.4.2: Mobile Overhaul\nDiseño contenido, viewport anti-zoom, dropdown táctil"]
+        v143["Hito v1.4.3: Sync Cloud Fix & Preservación de Claves\nPreservación total de recovery codes y sincronización reactiva"]
+        v144["Hito v1.4.4: Eliminación Bucle de Sesión & Auto-Deduplicación\nFin de bucle de revocación y auto-limpieza sin pérdida de datos"]
+        v15["Hito v1.5.0: Argon2id KDF & Alertas Proactivas (Web Push + BYOK Email)\nArgon2id WASM 64MB, auto-upgrade silencioso, Web Push RFC 8291/8292, BYOK Resend/Cloudflare"]
+        v20["Hito v2.0.0: Suite Integral de Secretos & Bóveda Completa\n6 tipos canónicos, envelope encryption (item_key), snapshots D1, papelera 30d, Emergency Kit"]
+        v25["Hito v2.5.0: Compartición ECDH P-384 (ADR-014), Extensión MV3 (ADR-018) & Duress Vault (ADR-019)\nEntrega consolidada de capacidades planeadas originalmente como v2.1, v2.4 y v2.5 (203/203 tests)"]
+        v251["Hito v2.5.1: Hardening ZK (ADR-020), Sync ECDH/Duress, MV3 Build & Carpetas E2EE\nauth_verifier_hash, X-Session-Token estricto, MV3 sync+PIN, carpetas E2EE (212/212 tests)"]
+        v10 --> v11 --> v12 --> v13 --> v131 --> v14 --> v141 --> v142 --> v143 --> v144 --> v15 --> v20 --> v25 --> v251
     end
 
-    subgraph PROXIMAS ["🔵 Horizontes de Evolución Técnica (Próximas Versiones)"]
-        v21["Hito v2.1: Extensión para Navegadores (Manifest V3)<br/>Autofill contextual eTLD+1, inyección inline 2FA, auto-lock 2m"]
-        v22["Hito v2.2: Aplicación de Escritorio Nativa (Tauri v2 + Rust)<br/>Binario liviano <10MB, Windows Hello / Touch ID OS, auto-update firmado"]
-        v23["Hito v2.3: Herramienta de Línea de Comandos CLI (rpctl)<br/>Acceso a secretos desde terminal, inyección a variables de entorno"]
-        v24["Hito v2.4: Contraseña bajo Coacción & Bóveda Oculta<br/>Duress password, bóveda decoy plausible, auditoría silente"]
-        v25["Hito v2.5: Compartición Segura ECDH P-384 (ADR-014)<br/>Compartición de secretos entre usuarios Zero-Knowledge vía ECIES nativo"]
-        v30["Hito v3.0: Backend Self-Hosted Desacoplado<br/>Docker Compose, VPS independiente, alternativa a Cloudflare D1"]
-        v20 -.-> v21 --> v22 --> v23 --> v24 --> v25 --> v30
+    subgraph PROXIMAS ["🔵 Horizontes de Evolución Técnica (SemVer Creciente)"]
+        v26["Hito v2.6.0: Herramienta CLI (rpctl) & Agente SSH\nReutiliza núcleo TS/WebCrypto + ADR-020, inyección en env, SSH Agent"]
+        v27["Hito v2.7.0: Aplicación de Escritorio Nativa (Tauri v2 + Rust)\nBinario liviano <10MB, bandeja del sistema, Windows Hello / Touch ID OS, auto-updater firmado"]
+        v30["Hito v3.0.0: Backend Self-Hosted Desacoplado (Docker Compose / VPS)\nSalto MAJOR fuera de Cloudflare Workers/D1, SQLite/PostgreSQL"]
+        v251 -.-> v26 --> v27 --> v30
     end
 
     style COMPLETADAS fill:#0f172a,stroke:#22c55e,stroke-width:2px,color:#f8fafc
     style PROXIMAS fill:#090d16,stroke:#6366f1,stroke-width:2px,stroke-dasharray: 5 5,color:#f8fafc
-    style v10 fill:#1e293b,stroke:#3b82f6,color:#fff
-    style v11 fill:#1e293b,stroke:#3b82f6,color:#fff
+    style v10 fill:#166534,stroke:#22c55e,color:#fff
+    style v11 fill:#166534,stroke:#22c55e,color:#fff
     style v12 fill:#166534,stroke:#22c55e,color:#fff
     style v13 fill:#166534,stroke:#22c55e,color:#fff
     style v131 fill:#166534,stroke:#22c55e,color:#fff
@@ -61,20 +60,16 @@ flowchart TD
     style v144 fill:#166534,stroke:#22c55e,color:#fff
     style v15 fill:#166534,stroke:#22c55e,color:#fff
     style v20 fill:#166534,stroke:#22c55e,color:#fff
-    style v144 fill:#166534,stroke:#22c55e,color:#fff
-    style v15 fill:#166534,stroke:#22c55e,color:#fff
-    style v20 fill:#1e1b4b,stroke:#818cf8,color:#fff
-    style v21 fill:#1e1b4b,stroke:#818cf8,color:#fff
-    style v22 fill:#1e1b4b,stroke:#818cf8,color:#fff
-    style v23 fill:#1e1b4b,stroke:#818cf8,color:#fff
-    style v24 fill:#1e1b4b,stroke:#818cf8,color:#fff
-    style v25 fill:#1e1b4b,stroke:#22c55e,color:#fff
+    style v25 fill:#166534,stroke:#22c55e,color:#fff
+    style v251 fill:#166534,stroke:#22c55e,color:#fff
+    style v26 fill:#1e1b4b,stroke:#818cf8,color:#fff
+    style v27 fill:#1e1b4b,stroke:#818cf8,color:#fff
     style v30 fill:#1e1b4b,stroke:#818cf8,color:#fff
 ```
 
 ---
 
-## 2. Bloque I: Cimientos Fundacionales Desplegados (v1.0 — v1.4.4)
+## 2. Bloque I: Cimientos Fundacionales Desplegados (v1.0 — v1.5.0)
 
 Las siguientes fases iniciales representan la base estructural que se encuentra **100% implementada, auditada y en producción**:
 
@@ -237,9 +232,9 @@ Las siguientes fases iniciales representan la base estructural que se encuentra 
 
 ---
 
-## 3. Bloque II: Horizontes de Evolución Técnica y Producto
+## 3. Bloque II: Evolución v2.x Desplegada en Producción (`v2.0.0` — `v2.5.1`)
 
-Los siguientes hitos marcan el camino de desarrollo futuro. Cada hito se abordará de forma secuencial y se promoverá a producción únicamente tras alcanzar el 100% de sus criterios de calidad y seguridad:
+Los siguientes hitos consolidaron la transformación de Revolt Pass en una suite integral Zero-Knowledge y se encuentran **100% implementados, verificados y en producción**:
 
 ---
 
@@ -272,103 +267,107 @@ Los siguientes hitos marcan el camino de desarrollo futuro. Cada hito se abordar
 
 ---
 
-### 📍 Hito v2.1: Extensión de Navegador (Manifest V3) — [COMPLETADO / LIVE]
+### 📍 Hito v2.5.0: Compartición Segura ECDH P-384 (`ADR-014`), Extensión MV3 (`ADR-018`) & Bóveda Señuelo bajo Coacción (`ADR-019`) — [COMPLETADO / LIVE]
+
+> [!NOTE]
+> **Cronología Transparente:** El lanzamiento `v2.5.0` entregó de forma unificada tres capacidades planificadas inicialmente en borradores tempranos como `v2.1` (Extensión MV3), `v2.4` (Duress Vault) y `v2.5` (Compartición ECDH), posteriormente endurecidas y consolidadas en `v2.5.1`. Por estricto respeto al versionado semántico creciente (SemVer), los hitos futuros se numeran a partir de `v2.6.0`.
+
+#### 1. Compartición Segura de Ítems entre Cuentas (ECDH P-384 + ECIES — `ADR-014`)
+* **Objetivo:** Habilitar la compartición criptográficamente segura de ítems individuales (TOTPs de organización, credenciales compartidas) entre usuarios de Revolt Pass bajo estricto modelo Zero-Knowledge, posicionando a Revolt Pass como el único gestor ZK open-source gratuito con esta capacidad.
+* **Arquitectura Criptográfica:**
+  - **ECDH P-384:** Generación de par de claves en cliente (`src/lib/crypto/sharing.ts`); clave pública en D1 (`users.ecdh_public_key`), clave privada cifrada en el vault personal (y sincronizada envuelta en D1 desde `v2.5.1`).
+  - **HKDF-SHA256 & AES-256-GCM Wrapping:** Derivación de `wrapping_key` AES-256-GCM desde el secreto compartido ECDH para encapsular la `item_key` del ítem compartido. Los ítems recibidos residen **estrictamente en memoria RAM volátil**.
+* **Endpoints y Defensa:** `GET /api/users/:username/public-key`, `POST /api/users/me/ecdh-key`, `POST/GET /api/shared-items`, `GET /api/shared-items/sent`, `PUT/DELETE /api/shared-items/:id`; mitigación de `VEC-NEW-01` (verificación visual de fingerprint SHA-256), `VEC-NEW-02` (restricción única en D1) y `VEC-NEW-03` (autenticación y rate limiting).
+* **Definition of Done (DoD) — Compartición ECDH:**
+  - [x] Pruebas unitarias *round-trip* (`encryptSharedItem` → `decryptSharedItem`) y rechazo inmediato (`OperationError`) ante alteración de 1 bit.
+  - [x] Menú contextual "Compartir con..." (`ShareItemModal.tsx`), permisos `read` / `write`, pestaña "Compartidos" en `SecurityModal.tsx` con revocación/rechazo y distintivos visuales `@username`.
+  - [x] Todos los endpoints protegidos con validación estricta de sesión y trazabilidad en `audit_logs`.
+
+#### 2. Extensión de Navegador Manifest V3 (`ADR-018` — *planificada originalmente como `v2.1`, entregada en `v2.5.0` y consolidada en `v2.5.1`*)
 * **Objetivo:** Brindar integración nativa y contextual en la navegación diaria en Chrome, Edge, Brave y Firefox.
 * **Entregables Clave:**
-  1. **Arquitectura Manifest V3:**
-     - Service Worker en segundo plano compartiendo el 100% de la lógica criptográfica y de sincronización de `src/lib/`.
-     - Manejo de llaves en memoria volátil de sesión con temporizadores de auto-bloqueo a los 2 minutos mediante `chrome.alarms` y recuperación limpia ante terminación del Service Worker (`LOCKED_REAUTH_REQUIRED`).
-  2. **Autocompletado Contextual Inteligente:**
-     - Detección de campos de login en el DOM y presentación de credenciales filtradas por el dominio actual (`window.location.origin` y `eTLD+1`).
-     - Inyección o copiado automático del código 2FA de 6 dígitos inmediatamente después de enviar el formulario de autenticación.
-* **Definition of Done (DoD) - v2.1:**
-  - [x] Compatibilidad aprobada bajo las pautas de publicación de Chrome Web Store y Firefox Add-ons.
-  - [x] Cero fugas de credenciales entre pestañas o dominios cruzados (*cross-origin isolation*).
-  - [x] Auto-lock activado como máximo a los 2 minutos de inactividad (`MAX_MV3_IDLE_LOCK_MINUTES = 2`).
-  - [x] Terminación del Service Worker con bóveda abierta solicita reautenticación limpia (`LOCKED_REAUTH_REQUIRED`) — nunca falla silenciosamente.
-  - [x] Flujo de desbloqueo independiente dentro del popup de la extensión, desacoplado de pestañas abiertas de la PWA.
-  - [x] ADR-018 formalizado y documentado en `docs/es/04-ADRS.md` y `docs/en/04-ADRS.md`.
+  - Service Worker MV3 compartiendo el núcleo criptográfico de `src/lib/`, aislamiento estricto por dominio registrable (`eTLD+1`) con soporte de ccSLDs compuestos (`.gob.ar`, `.co.uk`), bloqueo de iframes de origen cruzado (`CROSS_ORIGIN_MISMATCH`), detección DOM e inyección/copiado 2FA post-submit (`autofillEngine.ts`).
+  - Auto-lock determinístico a los **2 minutos** (`chrome.alarms`) y recuperación no silenciosa (`LOCKED_REAUTH_REQUIRED`) ante suspensión del Service Worker.
+* **Definition of Done (DoD) — Extensión MV3:**
+  - [x] Compatibilidad con pautas de Chrome Web Store y Firefox Add-ons (`extension/manifest.json` + build dedicado en `v2.5.1`).
+  - [x] Cero fugas entre pestañas o dominios cruzados (`eTLD+1`), auto-lock máximo a 2 minutos (`MAX_MV3_IDLE_LOCK_MINUTES = 2`) y flujo de desbloqueo independiente en popup.
+  - [x] `ADR-018` formalizado en `docs/es/04-ADRS.md` y `docs/en/04-ADRS.md`.
+
+#### 3. Contraseña bajo Coacción & Bóveda Señuelo (`ADR-019` — *planificada originalmente como `v2.4`, entregada en `v2.5.0` y consolidada en `v2.5.1`*)
+* **Objetivo:** Proveer negación plausible (*Plausible Deniability*) en situaciones extremas de amenaza física o inspección forzada.
+* **Entregables Clave:**
+  - Sobre cifrado `AES-256-GCM` de tamaño fijo constante (`16,400 bytes` = `16 KiB` rellenados con CSPRNG + 16B tag) indistinguible de un sobre *Chaff* por defecto (>7.95 bits/byte de entropía de Shannon).
+  - Desbloqueo de bóveda señuelo en RAM protegiendo la bóveda real contra sobreescrituras (`isDuressSessionRef`) y auditoría silente en segundo plano (`keepalive: true`).
+* **Definition of Done (DoD) — Duress Vault:**
+  - [x] `ADR-019` aprobado con especificación criptográfica de indistinguibilidad IND-CCA2 y configuración voluntaria en `SecurityModal.tsx`.
+  - [x] Suite de pruebas expandida en `v2.5.0` a **203/203 pruebas aprobadas en 28 archivos de test**.
 
 ---
 
-### 📍 Hito v2.2: Aplicación de Escritorio Nativa (Tauri v2 + Rust)
+### 📍 Hito v2.5.1: Endurecimiento Zero-Knowledge (`ADR-020`), Sync ECDH/Duress, Extensión MV3 Instalable y Carpetas Cifradas — [COMPLETADO / LIVE]
+* **Objetivo:** Cerrar todas las brechas de endurecimiento, persistencia multidispositivo, empaquetado MV3 y optimización de bundle antes de avanzar hacia **`v2.6.0` (`rpctl` CLI & Agente SSH)** y **`v2.7.0` (`Tauri v2` Desktop)**.
+* **Entregables Clave y Definition of Done (DoD) - v2.5.1:**
+  - [x] Verificador de autenticación ZK por `HKDF-SHA256` (`deriveAuthKey` -> `users.auth_verifier_hash`), obligatoriedad estricta de `X-Session-Token` en todos los endpoints protegidos (`401 MISSING_SESSION_TOKEN`), rate limiting (`session:${ip}`), bloqueo de secuestro por `User-Agent` y bootstrap seguro de 5 minutos + auto-enrolamiento post-descifrado para cuentas legadas (`ADR-020`).
+  - [x] Verificación obligatoria de Contraseña Maestra en upgrade KDF manual (`SecurityModal.tsx`), actualización atómica de `auth_key` y `wrapped_ecdh_private_key`, y paridad de usos `wrapKey`/`unwrapKey` en `unwrapMasterKey` (`webauthn.ts`).
+  - [x] Recuperación multidispositivo de clave privada ECDH P-384 envuelta mediante `GET/POST /api/users/me/ecdh-key` (`sharingClient.ts`).
+  - [x] Build Vite programático de extensión MV3 (`pnpm build:extension` -> `dist-extension/`), typechecking aislado (`tsconfig.extension.json`), CSP `'wasm-unsafe-eval'` + `host_permissions`, sincronización remota ZK (`syncRemoteVaultSnapshot`) y desbloqueo rápido local con PIN (`wrapActiveMasterKeyWithPin` / `unlockWithPin`).
+  - [x] Persistencia en D1 de sobres Duress/Chaff (`GET/PUT /api/vault/duress`, `16,400 bytes` exactos), endpoint real de alertas silentes (`POST /api/security/duress-alert` -> `SESSION_VERIFICATION` + `DURESS_ALERT`) y KDF `argon2id` (`3` iteraciones) por defecto.
+  - [x] Carpetas cifradas E2EE (`src/lib/crypto/folders.ts`, `GET/POST/DELETE /api/folders`, UI en `VaultList.tsx` y `EditAccountModal.tsx`), Emergency Kit QR codificando exclusivamente `instanceUrl`, lazy-loading (`React.lazy`) para modales pesados (`~118 kB` gzip inicial, `@zxing` separado).
+  - [x] Verificación integral: **212/212 pruebas aprobadas en 28 archivos de test** (`vitest run --coverage`), `0` errores y `0` advertencias en `oxlint`, y `0` errores en `tsc -b --noEmit` (incluyendo `tsconfig.extension.json`).
+
+---
+
+## 4. Bloque III: Próximos Hitos en Orden Lógico y SemVer Creciente (`v2.6.0` → `v2.7.0` → `v3.0.0`)
+
+Los siguientes hitos siguen una secuencia SemVer estrictamente creciente y un orden de ingeniería lógico que maximiza la reutilización del núcleo criptográfico desplegado en `v2.5.1`:
+
+---
+
+### 📍 Hito v2.6.0: Herramienta de Línea de Comandos CLI (`rpctl`) & Agente SSH
+> *(Renumerado desde el borrador inicial `v2.3` — priorizado antes del cliente de escritorio nativo por reutilizar directamente el núcleo TypeScript/WebCrypto y el verificador `ADR-020` recién desplegado sin requerir toolchain nativa de escritorio.)*
+
+* **Objetivo:** Permitir a desarrolladores, equipos DevOps y administradores de sistemas consultar secretos, generar códigos TOTP, inyectar variables de entorno efímeras en procesos y servir claves SSH directamente desde la terminal bajo el modelo Zero-Knowledge.
+* **Entregables Clave:**
+  1. **Cliente CLI `rpctl`:** Interacción autenticada con el Cloudflare Worker aplicando el verificador `HKDF-SHA256` (`ADR-020`) y `X-Session-Token` deslizante. Comandos principales: `rpctl unlock`, `rpctl sync`, `rpctl list`, `rpctl get <item> [--raw|--totp]`, `rpctl share`.
+  2. **Inyección Segura en Variables de Entorno:** Comando `rpctl run -- <command>` que descifra e inyecta secretos directamente en la memoria del proceso hijo sin escribir archivos `.env` en disco.
+  3. **Agente SSH Zero-Knowledge:** Exposición de ítems `server_key` mediante socket del Agente SSH del sistema operativo (con confirmación de desbloqueo y purga en memoria al bloquear).
+* **Definition of Done (DoD) - v2.6.0:**
+  - [ ] Compatibilidad total con el protocolo `ADR-020` (`auth_verifier_hash` + `X-Session-Token`) y la API Worker existente sin duplicar infraestructura backend.
+  - [ ] Integración con keychains del sistema operativo (Windows Credential Manager, macOS Keychain, Linux Secret Service) para custodia local de sesión efímera.
+  - [ ] `rpctl run -- <command>` inyecta secretos exclusivamente en memoria de proceso hijo y limpia referencias al terminar.
+  - [ ] Agente SSH operativo para claves `server_key` con auto-lock configurable y 100% de cobertura de pruebas unitarias e integración.
+
+---
+
+### 📍 Hito v2.7.0: Aplicación de Escritorio Nativa (`Tauri v2 + Rust`)
+> *(Renumerado desde el borrador inicial `v2.2` — empaqueta la suite madura en binario nativo `<10 MB` con bandeja del sistema, atajos globales, biometría de sistema operativo y actualizaciones firmadas.)*
+
 * **Objetivo:** Proporcionar una experiencia de escritorio ultraliviana con integración directa a las APIs de seguridad del sistema operativo.
 * **Entregables Clave:**
   1. **Núcleo Nativo con Tauri v2:**
-     - Binario compilado en Rust con huella de memoria ínfima (~25 MB de RAM frente a los >150 MB típicos de Electron) y tamaño inferior a 10 MB.
-  2. **Integración con Hardware de Seguridad:**
-     - Comunicación directa con APIs nativas del SO: **Windows Hello** (`windows-rs`) y **macOS Touch ID** (`LocalAuthentication`).
-  3. **Paleta de Búsqueda Global Flotante:**
+     - Binario compilado en Rust con huella de memoria ínfima (~25 MB de RAM frente a los >150 MB típicos de Electron) y tamaño de instalador inferior a 10 MB.
+     - Bandeja del sistema (*System Tray*) con bloqueo automático al suspender el equipo.
+  2. **Integración con Hardware de Seguridad del SO:**
+     - Comunicación directa con APIs nativas: **Windows Hello** (`windows-rs`), **macOS Touch ID** (`LocalAuthentication`) y **Linux Secret Service**.
+  3. **Paleta de Búsqueda Global Flotante & Auto-Type:**
      - Atajo de teclado global a nivel de sistema operativo (`Ctrl + Shift + Espacio` o `Cmd + Shift + Espacio`) que invoca un buscador flotante sobre cualquier programa en ejecución.
      - Emulación de tecleo directo (*auto-type*) para ingresar contraseñas en terminales SSH y aplicaciones legacy.
-* **Definition of Done (DoD) - v2.2:**
-  - [ ] Paquetes de instalación oficiales generados para Windows (MSIX/EXE), macOS (DMG universal) y Linux (AppImage/Deb).
-  - [ ] Tiempo de inicio en frío inferior a 250ms.
+  4. **Sistema de Actualización Automática Firmada (`tauri-plugin-updater`):**
+     - Verificación obligatoria de firma criptográfica del paquete antes de aplicar cualquier actualización desde GitHub Releases / Cloudflare R2.
+* **Definition of Done (DoD) - v2.7.0:**
+  - [ ] Paquetes de instalación oficiales generados y firmados para Windows (MSIX/EXE), macOS (DMG universal) y Linux (AppImage/Deb), con Linux incluido en la matriz CI/CD.
+  - [ ] Tiempo de inicio en frío (*cold start*) inferior a 250ms.
+  - [ ] Verificación de firma criptográfica obligatoria antes de aplicar actualizaciones automáticas.
   - [ ] Bóveda offline protegida mediante base de datos SQLite local cifrada con SQLCipher.
 
 ---
 
-### 📍 Hito v2.3: Herramienta de Línea de Comandos CLI (`rpctl`)
-* **Objetivo:** Permitir a desarrolladores y administradores de sistemas consultar secretos y emitir tokens TOTP directamente desde la terminal.
-* **Entregables Clave:**
-  1. **Binario CLI en Rust / Go:** Interacción con el API Worker autenticado mediante tokens de sesión efímeros o llaves API locales cifradas.
-  2. **Inyección en Variables de Entorno:** Comando `rpctl run -- <command>` que inyecta secretos directamente en memoria de procesos sin tocar el disco.
+### 📍 Hito v3.0.0: Backend Self-Hosted Desacoplado (`Docker Compose / VPS`)
+> *(Salto mayor `MAJOR` fuera de la plataforma Cloudflare Workers/D1.)*
 
----
-
-### 📍 Hito v2.4: Contraseña bajo Coacción & Bóveda Oculta (Duress Password) — [COMPLETADO / LIVE]
-* **Objetivo:** Proveer negación plausible (*Plausible Deniability*) en situaciones extremas de amenaza física o inspección forzada.
-* **Entregables Clave:**
-  1. **Bóveda Decoy / Trampa:** Desbloqueo mediante contraseña alternativa que abre una bóveda legítima de señuelo con cuentas genéricas sobre un sobre cifrado de tamaño constante (16 KiB + 16B tag = 16,400 bytes) indistinguible de ruido Chaff (`ADR-019`).
-  2. **Auditoría Silente:** Registro de auditoría discreto y alerta proactiva configurable hacia contactos/webhooks de emergencia sin alterar la interfaz visual.
-* **Definition of Done (DoD) - v2.4:**
-  - [x] ADR-019 aprobado con especificación criptográfica detallada de negación plausible e indistinguibilidad IND-CCA2.
-  - [x] Configuración opcional y voluntaria desde el panel de seguridad (`SecurityModal.tsx`).
-  - [x] Imposibilidad matemática de detectar la presencia del vault señuelo frente a un sobre Chaff no configurado (16,400 bytes constantes, >7.95 bits/byte de entropía de Shannon).
-
----
-
-### 📍 Hito v2.5: Compartición Segura de Ítems entre Cuentas (ECDH P-384 + ECIES - ADR-014) — [COMPLETADO / LIVE]
-* **Objetivo:** Habilitar la compartición criptográficamente segura de ítems individuales (TOTPs de organización, credenciales compartidas) entre usuarios de Revolt Pass bajo estricto modelo Zero-Knowledge, posicionando a Revolt Pass como el único gestor ZK open-source gratuito con esta capacidad.
-* **Pre-requisitos Bloqueantes:**
-  - `v2.0` completado con modelo de clave simétrica por ítem (`item_key` en `encrypted_key`).
-  - `ADR-014` aprobado formalmente.
-* **Arquitectura Criptográfica:**
-  - **ECDH P-384:** Generación de par de claves en cliente; clave pública pública en D1, clave privada cifrada en el vault personal.
-  - **HKDF-SHA256:** Derivación de `wrapping_key` AES-256-GCM a partir del secreto compartido ECDH.
-  - **AES-256-GCM Wrapping:** Encapsulamiento de la `item_key` del ítem compartido. D1 solo almacena ciphertext y clave encapsulada.
-* **Schema de Base de Datos Cloudflare D1:**
-  - `ALTER TABLE users ADD COLUMN ecdh_public_key TEXT DEFAULT NULL;`
-  - Tabla `shared_items` (`id`, `owner_user_id`, `recipient_user_id`, `source_item_id`, `encrypted_item`, `item_iv`, `encrypted_item_key`, `key_iv`, `permissions`, `version`, `created_at`, `updated_at`, `revoked_at`).
-* **Catálogo de Endpoints API:**
-  - `GET /api/users/:username/public-key`: Obtiene clave pública ECDH (requiere sesión activa).
-  - `POST /api/users/me/ecdh-key`: Registra o actualiza clave pública propia.
-  - `POST /api/shared-items`: Comparte ítem encapsulado con destinatario.
-  - `GET /api/shared-items`: Lista ítems recibidos para descifrado en cliente.
-  - `GET /api/shared-items/sent`: Lista ítems compartidos por el usuario actual.
-  - `PUT /api/shared-items/:id`: Actualiza contenido compartido (si `permissions='write'`).
-  - `DELETE /api/shared-items/:id`: Revoca acceso del destinatario (propietario) o rechaza ítem (destinatario).
-* **Módulos Cliente:**
-  - `src/lib/crypto/sharing.ts`: Funciones `generateUserECDHKeyPair`, `deriveWrappingKey`, `encryptSharedItem`, `decryptSharedItem`.
-  - Los ítems compartidos descifrados residen **estrictamente en memoria RAM volátil**; nunca se persisten en texto plano en IndexedDB.
-* **Modelo de Revocación y Limitación ZK:**
-  - La revocación previene actualizaciones futuras y excluye el ítem del sync del destinatario, registrando el evento en `audit_logs`.
-  - La UI instruye la recomendación estándar de seguridad: rotar el secreto original en el servicio de destino si la credencial era crítica.
-* **Defensa ante Nuevos Vectores de Amenaza:**
-  - `VEC-NEW-01` (Sustitución de clave pública) → Mitigado con verificación de fingerprint visual en la UI.
-  - `VEC-NEW-02` (Replay de paquete compartido) → Mitigado con validación de sesión y constraint único en D1 (`owner + recipient + source_item_id`).
-  - `VEC-NEW-03` (Enumeración de usuarios) → Mitigado con limitador de tasa perimetral y autenticación obligatoria.
-* **Definition of Done (DoD) - v2.5:**
-  - [x] Pruebas unitarias de ida y vuelta (*round-trip*) validando que `encryptSharedItem` → `decryptSharedItem` reproduce fielmente el ítem original.
-  - [x] Manipulación de 1 bit en `encrypted_item` o `encrypted_item_key` arroja `OperationError` inmediato por autenticación AES-GCM.
-  - [x] La clave privada ECDH jamás se expone fuera del cliente ni se almacena en D1.
-  - [x] Menú contextual en `TotpCard` y `EditAccountModal` con diálogo "Compartir con..." y selección de permisos (`read` / `write`).
-  - [x] Pestaña "Compartidos" en `SecurityModal` con gestión de revocación para propietarios y rechazo para destinatarios.
-  - [x] Badges visuales distinguiendo ítems propios de compartidos recibidos.
-  - [x] Todos los endpoints protegidos con validación estricta de sesión y registro en `audit_logs`.
-  - [x] 0 errores en `tsc -b`, 100% de tests unitarios y de integración pasando.
-
----
-
-### 📍 Hito v3.0: Backend Self-Hosted Desacoplado (Docker / VPS)
-* **Objetivo:** Habilitar el despliegue del backend de sincronización en infraestructura propia fuera de Cloudflare (Docker Compose / VPS), con base de datos SQLite/PostgreSQL y compatibilidad con el cliente PWA.
+* **Objetivo:** Habilitar el despliegue soberano del backend de sincronización en infraestructura propia fuera de Cloudflare (Docker Compose / VPS), con base de datos SQLite o PostgreSQL y paridad 100% compatible con la PWA, la extensión MV3, la CLI `rpctl` y la app de escritorio Tauri.
+* **Definition of Done (DoD) - v3.0.0:**
+  - [ ] ADR formal de paridad de contratos REST/ZK aprobado e implementado.
+  - [ ] Imagen oficial de contenedor (`revolt-group/revolt-pass-server`) publicada en GHCR / Docker Hub junto con `docker-compose.yml` de referencia con TLS automático (Caddy).
+  - [ ] Utilidad guiada de migración sin pérdida de datos desde Cloudflare D1 hacia SQLite/PostgreSQL local.
+  - [ ] El cliente compila y apunta indistintamente a Cloudflare Workers o al backend self-hosted mediante `VITE_API_URL`.

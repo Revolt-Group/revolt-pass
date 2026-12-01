@@ -4,7 +4,7 @@
 | Metadato | Detalle |
 | :--- | :--- |
 | **Identificador de Documento** | `RP-ARCH-002` |
-| **Versión** | `2.5.0-PROD` |
+| **Versión** | `2.5.1-PROD` |
 | **Estado** | Aprobado / Especificación de Arquitectura |
 | **Dominio Productivo** | `https://<tu-dominio-o-subdominio>.workers.dev` |
 | **Pila Tecnológica** | React 19, TypeScript, Vite, Tailwind CSS, Workbox, Cloudflare Workers, Cloudflare D1 |
@@ -247,6 +247,15 @@ Para mantener a los usuarios al tanto de eventos de seguridad críticos sin comp
 
 ---
 
+### 2.7 Endurecimiento v2.5.1: Verificador ZK (`ADR-020`), Recuperación ECDH, Duress en D1 y Carpetas Cifradas
+* **Verificador de Autenticación (`POST /api/auth/session` / `ADR-020`):** El cliente deriva `auth_key` vía `HKDF-SHA256` (`deriveAuthKey`) y D1 valida en tiempo constante su hash SHA-256 (`auth_verifier_hash`). Todos los endpoints autenticados exigen `X-Session-Token` válido (`401 MISSING_SESSION_TOKEN`).
+* **Recuperación Multidispositivo ECDH (`GET/POST /api/users/me/ecdh-key`):** Almacenamiento de `wrapped_ecdh_private_key` (PKCS8 cifrado bajo `MasterKey`) para recuperar la identidad de compartición en segundos dispositivos y re-envolverla atómicamente en `POST /api/auth/upgrade-kdf`.
+* **Duress Vault Remoto (`GET/PUT /api/vault/duress` y `POST /api/security/duress-alert`):** Persistencia en D1 con validación estricta de `16,400 bytes` (`IV=12B`, `salt=16B`), KDF `argon2id` por defecto y registro de alertas silentes `SESSION_VERIFICATION` / `DURESS_ALERT`.
+* **Carpetas Cifradas (`GET/POST/DELETE /api/folders`):** El nombre de carpeta se cifra en cliente con AES-256-GCM (`folders.ts`) antes de almacenarse en D1.
+* **Emergency Kit QR:** El código QR SVG codifica exclusivamente `instanceUrl` para acceso rápido sin exponer blobs cifrados ni secretos en soporte impreso.
+
+---
+
 ## 3. Estrategia de Sincronización Bidireccional y Modo Offline
 
 ### 3.1 Esquema de Almacenamiento Local en IndexedDB
@@ -393,11 +402,11 @@ La API se expone bajo el prefijo `/api/v1` (o `/api`). Todas las respuestas adop
 
 #### 4. `GET /api/vault`
 * **Propósito:** Descargar el blob cifrado más reciente.
-* **Cabeceras de Solicitud:** `X-User-Id: {user_id}`, `If-None-Match: "v{version}"`.
+* **Cabeceras de Solicitud:** `X-User-Id: {user_id}`, `X-Session-Token: {session_token}` (obligatorio por `ADR-020`), `If-None-Match: "v{version}"`.
 * **Códigos HTTP:**
   * `200 OK`: Se devuelve el payload cifrado actualizado.
   * `304 Not Modified`: La versión local es idéntica a la remota.
-  * `401 Unauthorized`: Identificador de usuario ausente o no válido.
+  * `401 Unauthorized` (`MISSING_SESSION_TOKEN` / `SESSION_REVOKED`): Token de sesión ausente o inválido.
 * **Payload de Respuesta (`200 OK`):**
   ```json
   {
@@ -414,7 +423,7 @@ La API se expone bajo el prefijo `/api/v1` (o `/api`). Todas las respuestas adop
 
 #### 5. `PUT /api/vault`
 * **Propósito:** Persistir y sincronizar una nueva versión cifrada de la bóveda.
-* **Cabeceras de Solicitud:** `X-User-Id: {user_id}`.
+* **Cabeceras de Solicitud:** `X-User-Id: {user_id}`, `X-Session-Token: {session_token}` (obligatorio por `ADR-020`).
 * **Payload de Solicitud:**
   ```json
   {
@@ -426,13 +435,14 @@ La API se expone bajo el prefijo `/api/v1` (o `/api`). Todas las respuestas adop
 * **Códigos HTTP:**
   * `200 OK`: Bóveda actualizada correctamente.
   * `400 Bad Request`: Formato de base64 o versión inválido.
+  * `401 Unauthorized` (`MISSING_SESSION_TOKEN` / `SESSION_REVOKED`): Token de sesión ausente o inválido.
   * `409 Conflict`: La versión enviada no es estrictamente igual a `servidor.version + 1`.
 
 #### 6. `POST /api/auth/session`
-* **Propósito:** Registrar un nuevo dispositivo o refrescar la marca de tiempo de una sesión existente, preservando el nombre personalizado del dispositivo.
-* **Cabeceras:** `X-User-Id: {user_id}`.
-* **Payload:** `{ "session_token": "...", "device_name": "Mi PC", "device_fingerprint": "..." }`.
-* **Respuesta:** `{ "success": true, "data": { "session_id": "ses_...", "device_name": "Mi PC" } }`.
+* **Propósito:** Registrar un nuevo dispositivo o refrescar una sesión existente verificando en tiempo constante el `auth_verifier_hash` derivado vía `HKDF-SHA256` (`ADR-020`), aplicando rate limiting (`session:${ip}`), bloqueando reutilización por `User-Agent` y preservando el nombre personalizado del dispositivo. Para cuentas legadas (`v1.0`–`v2.5.0`) sin verificador, emite un token bootstrap temporal de 5 minutos hasta recibir `enroll_verifier: true` tras descifrar localmente.
+* **Cabeceras:** `X-User-Id: {user_id}` (y `X-Session-Token` si se refresca una sesión activa).
+* **Payload:** `{ "auth_key": "...", "enroll_verifier": false, "device_name": "Mi PC", "device_fingerprint": "..." }`.
+* **Respuesta:** `{ "success": true, "data": { "session_id": "ses_...", "session_token": "...", "device_name": "Mi PC" } }`.
 
 #### 7. `GET /api/auth/sessions` & `DELETE /api/auth/sessions`
 * **Propósito:** Listar todas las sesiones activas del usuario (`GET`) o revocar todas las demás sesiones remotas (`DELETE`).
@@ -485,14 +495,34 @@ La API se expone bajo el prefijo `/api/v1` (o `/api`). Todas las respuestas adop
 
 #### 19. `GET /api/vault/snapshots`
 * **Propósito:** Listar el historial de versiones archivadas de la bóveda del usuario autenticado (hasta 5 snapshots rodantes).
-* **Cabeceras:** `X-User-Id: {user_id}`.
-* **Códigos HTTP:** `200 OK` (lista de `{ id, user_id, vault_version, created_at }`).
+* **Cabeceras:** `X-User-Id: {user_id}`, `X-Session-Token: {session_token}`.
+* **Códigos HTTP:** `200 OK` (lista de `{ id, user_id, vault_version, created_at }`), `401 MISSING_SESSION_TOKEN`.
 
 #### 20. `POST /api/vault/restore/:vault_version`
 * **Propósito:** Restaurar atómicamente el estado de la bóveda a un snapshot histórico previo en Cloudflare D1.
-* **Cabeceras:** `X-User-Id: {user_id}`.
+* **Cabeceras:** `X-User-Id: {user_id}`, `X-Session-Token: {session_token}`.
 * **Comportamiento OCC:** El Worker extrae el blob cifrado del snapshot seleccionado y actualiza la tabla `vaults` asignando `version = current.version + 1` para mantener la monotonicidad del control de concurrencia optimista y permitir que los clientes sincronicen la restauración de inmediato sin colisiones.
-* **Códigos HTTP:** `200 OK` (`{ success: true, data: { restored_version, new_version } }`), `404 Not Found` (snapshot no hallado).
+* **Códigos HTTP:** `200 OK` (`{ success: true, data: { restored_version, new_version } }`), `401 MISSING_SESSION_TOKEN`, `404 Not Found` (snapshot no hallado).
+
+#### 21. `GET /api/users/me/ecdh-key` (`v2.5.1`)
+* **Propósito:** Recuperar el par ECDH P-384 (`ecdh_public_key` y `wrapped_ecdh_private_key` cifrada bajo `MasterKey`) para sincronización multidispositivo transparente.
+* **Cabeceras:** `X-User-Id: {user_id}`, `X-Session-Token: {session_token}`.
+* **Códigos HTTP:** `200 OK`, `401 MISSING_SESSION_TOKEN`.
+
+#### 22. `GET /api/vault/duress` & `PUT /api/vault/duress` (`v2.5.1`)
+* **Propósito:** Leer o persistir en Cloudflare D1 el sobre Duress/Chaff (`users.duress_envelope`) validando tamaño exacto de `16,400 bytes` (`12B` IV, `16B` salt, KDF `argon2id` por defecto).
+* **Cabeceras:** `X-User-Id: {user_id}`, `X-Session-Token: {session_token}`.
+* **Códigos HTTP:** `200 OK`, `400 Bad Request` (tamaño distinto a 16,400 bytes), `401 MISSING_SESSION_TOKEN`.
+
+#### 23. `POST /api/security/duress-alert` (`v2.5.1`)
+* **Propósito:** Registrar en segundo plano un evento `SESSION_VERIFICATION` en `audit_logs` y despachar la alerta silenciosa `DURESS_ALERT` ante desbloqueo con contraseña de coacción.
+* **Cabeceras:** `X-User-Id: {user_id}`, `X-Session-Token: {session_token}`.
+* **Códigos HTTP:** `200 OK`, `401 MISSING_SESSION_TOKEN`.
+
+#### 24. `GET /api/folders`, `POST /api/folders` & `DELETE /api/folders/:id` (`v2.5.1`)
+* **Propósito:** Listar, crear y eliminar carpetas organizacionales cuyos nombres viajan y se persisten cifrados extremo a extremo en cliente con AES-256-GCM (`folders.ts`).
+* **Cabeceras:** `X-User-Id: {user_id}`, `X-Session-Token: {session_token}`.
+* **Códigos HTTP:** `200 OK` / `201 Created`, `401 MISSING_SESSION_TOKEN`, `404 Not Found`.
 
 ---
 
@@ -749,7 +779,7 @@ El motor relacional SQLite subyacente a Cloudflare D1 se estructura mediante sen
 ```sql
 -- =====================================================================
 -- ESQUEMA D1: REVOLT PASS DATABASE (schema.sql)
--- Versión: 1.1.0 (v2.5 Architecture Ready)
+-- Versión: 2.5.1
 -- Motor: Cloudflare D1 (SQLite Serverless)
 -- =====================================================================
 
@@ -760,8 +790,12 @@ CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,                       -- Prefijo 'usr_' + UUID v4
     username TEXT NOT NULL COLLATE NOCASE,     -- Case-insensitive para login
     kdf_salt TEXT NOT NULL,                    -- 16 bytes en formato Base64
+    kdf_algorithm TEXT DEFAULT 'pbkdf2',       -- 'pbkdf2' | 'argon2id'
+    auth_verifier_hash TEXT DEFAULT NULL,      -- Hash SHA-256 de auth_key HKDF (ADR-020 / v2.5.1)
     passkey_credential_id TEXT,                -- ID de credencial FIDO2 opcional
     ecdh_public_key TEXT DEFAULT NULL,         -- Clave pública ECDH P-384 en formato SPKI Base64 (v2.5)
+    wrapped_ecdh_private_key TEXT DEFAULT NULL,-- Clave privada ECDH PKCS8 envuelta con MasterKey (v2.5.1)
+    duress_envelope TEXT DEFAULT NULL,         -- Sobre Duress/Chaff JSON de 16,400B cifrado (ADR-019 / v2.5.1)
     created_at INTEGER NOT NULL DEFAULT (unixepoch()),
     updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
     CONSTRAINT uq_users_username UNIQUE (username)

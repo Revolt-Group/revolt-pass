@@ -5,33 +5,36 @@
 # Revolt Pass — Zero-Knowledge Password, 2FA & Secrets Vault
 
 [![License: AGPLv3](https://img.shields.io/badge/License-AGPLv3-blue.svg)](./LICENSE)
-[![Version](https://img.shields.io/github/package-json/v/Revolt-Group/revolt-pass)](./CHANGELOG.md)
+[![Version: v2.5.1](https://img.shields.io/badge/Version-v2.5.1-0ea5e9.svg)](./CHANGELOG.es.md)
 [![CI](https://github.com/Revolt-Group/revolt-pass/actions/workflows/ci.yml/badge.svg)](https://github.com/Revolt-Group/revolt-pass/actions/workflows/ci.yml)
 [![TypeScript: Strict](https://img.shields.io/badge/TypeScript-Strict_6.0-3178C6.svg)](./tsconfig.app.json)
 [![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers_%2B_D1-F38020.svg)](./docs/es/02-ARCHITECTURE.md)
-[![Tests passing](https://img.shields.io/badge/Tests-Passing-brightgreen.svg)](./CHANGELOG.md)
+[![Tests: 212/212 Passing](https://img.shields.io/badge/Tests-212%2F212_Passing-brightgreen.svg)](./CHANGELOG.es.md)
 
-> Progressive Web App (PWA) de grado de ciberseguridad con arquitectura criptográfica **Zero-Knowledge (Conocimiento Cero)** para la gestión soberana de contraseñas, factores de autenticación (TOTP - RFC 6238), tarjetas de pago, notas seguras, claves SSH/servidor e identidades personales. Cuenta con cifrado de sobre por elemento (`item_key`), snapshots automáticos en Cloudflare D1 con rollback optimista, papelera con purga automática a los 30 días, Emergency Kit físico imprimible, derivación de clave con **Argon2id WASM (64 MB)**, alertas proactivas **Web Push RFC 8291/8292** y correo **BYOK (Resend / Cloudflare)**, importadores/exportadores universales, soporte YubiKey/FIDO2 y desbloqueo biométrico nativo (Windows Hello / Passkeys).
+> Progressive Web App (PWA) de grado de ciberseguridad con arquitectura criptográfica **Zero-Knowledge (Conocimiento Cero)** para la gestión soberana de contraseñas, factores de autenticación (TOTP - RFC 6238), tarjetas de pago, notas seguras, claves SSH/servidor e identidades personales. Cuenta con verificador de autenticación Zero-Knowledge (`ADR-020` HKDF-SHA256), compartición asimétrica **ECDH P-384** multidispositivo, bóveda señuelo bajo coacción (`16,400B` Chaff en D1), extensión de navegador **Manifest V3** empaquetable con PIN y sync remoto, carpetas cifradas extremo a extremo, cifrado de sobre por elemento (`item_key`), snapshots automáticos en Cloudflare D1 con rollback optimista, papelera con purga automática a los 30 días, Emergency Kit físico imprimible, derivación de clave con **Argon2id WASM (64 MB)**, alertas proactivas **Web Push RFC 8291/8292** y correo **BYOK (Resend / Cloudflare)**, importadores/exportadores universales, soporte YubiKey/FIDO2 y desbloqueo biométrico nativo (Windows Hello / Passkeys).
 
 ---
 
 ## 🌟 Características Principales
 
-* **Compartición Segura de Ítems entre Cuentas (ECDH P-384 + ECIES — v2.5.0):**
-  - **Intercambio Asimétrico Zero-Knowledge (`ADR-014`):** Generación de pares de claves `NIST P-384` en cliente (`Web Crypto API`), acuerdo de secreto compartido ECDH y derivación `HKDF-SHA256` para encapsular la `item_key` simétrica de cada secreto en `AES-256-GCM`. El servidor D1 jamás accede al secreto ni a la clave privada.
+* **Endurecimiento Zero-Knowledge (`ADR-020`) y Carpetas Cifradas (v2.5.1):**
+  - **Verificador de Autenticación HKDF-SHA256 (`ADR-020`):** Derivación independiente de `auth_key` en cliente (`deriveAuthKey`) separada de la clave AES-GCM de la bóveda; Cloudflare D1 valida en tiempo constante únicamente su digest SHA-256 (`auth_verifier_hash`), exige `X-Session-Token` obligatorio en todos los endpoints protegidos (`401 MISSING_SESSION_TOKEN`), aplica rate limiting perimetral (`session:${ip}`) y elimina la reutilización de sesión por `User-Agent`, con bootstrap seguro de 5 minutos y auto-enrolamiento post-descifrado para cuentas legadas (`v1.0`–`v2.5.0`).
+  - **Carpetas Cifradas End-to-End y Optimización de Bundle:** Creación, asignación, filtrado y borrado de carpetas organizacionales (`GET/POST/DELETE /api/folders`) cuyos nombres se cifran en cliente con AES-256-GCM (`folders.ts`). Code-splitting con `React.lazy` para modales pesados (`~118 kB` gzip inicial, extrayendo `@zxing`) y `0` errores/advertencias en Oxlint y TypeScript estricto (`212/212` pruebas en `28` suites).
+* **Compartición Segura de Ítems entre Cuentas (ECDH P-384 + ECIES — v2.5.0 / v2.5.1):**
+  - **Intercambio Asimétrico Zero-Knowledge (`ADR-014`):** Generación de pares de claves `NIST P-384` en cliente (`Web Crypto API`), acuerdo de secreto compartido ECDH y derivación `HKDF-SHA256` para encapsular la `item_key` simétrica de cada secreto en `AES-256-GCM`. En `v2.5.1`, la clave privada envuelta (`wrapped_ecdh_private_key`) se sincroniza cifrada en D1 (`GET/POST /api/users/me/ecdh-key`) para recuperación automática multidispositivo y re-envoltura atómica en `upgrade-kdf`.
   - **Verificación de Huella Criptográfica y Permisos Granulares:** Comprobación visual del fingerprint `SHA-256` del destinatario (mitigación `VEC-NEW-01`), permisos `read` / `write`, revocación inmediata por el propietario o rechazo por el destinatario con trazabilidad en `audit_logs`, y descifrado de ítems recibidos exclusivamente en memoria RAM volátil.
-* **Contraseña bajo Coacción & Bóveda Señuelo con Negación Plausible (v2.4.0):**
-  - **Indistinguibilidad Criptográfica de Tamaño Constante (`ADR-019`):** Sobre cifrado `AES-256-GCM` de exactamente `16,400 bytes` (`16 KiB` rellenado con CSPRNG + tag GCM de 16B). Toda instalación mantiene un sobre *Chaff* por defecto con entropía uniforme (>7.95 bits/byte), haciendo matemáticamente imposible detectar si existe una bóveda oculta.
-  - **Desbloqueo Señuelo y Auditoría Silente:** Al ingresar la contraseña bajo coacción, se abre una bóveda creíble de baja criticidad en RAM (protegiendo la bóveda real contra sobreescrituras) y se emite opcionalmente una alerta silente en segundo plano (`keepalive: true`).
-* **Extensión de Navegador Manifest V3 (v2.1.0):**
+* **Contraseña bajo Coacción & Bóveda Señuelo con Negación Plausible (entregado en v2.5.0 / consolidado en v2.5.1):**
+  - **Indistinguibilidad Criptográfica de Tamaño Constante (`ADR-019`):** Sobre cifrado `AES-256-GCM` de exactamente `16,400 bytes` (`16 KiB` rellenado con CSPRNG + tag GCM de 16B) con KDF `argon2id` por defecto y persistencia remota en Cloudflare D1 (`GET/PUT /api/vault/duress`). Toda instalación mantiene un sobre *Chaff* con entropía uniforme (>7.95 bits/byte), haciendo matemáticamente imposible detectar si existe una bóveda oculta.
+  - **Desbloqueo Señuelo y Auditoría Silente Real:** Al ingresar la contraseña bajo coacción, se abre una bóveda creíble de baja criticidad en RAM (protegiendo la bóveda real contra sobreescrituras) y se emite opcionalmente una alerta silente hacia `POST /api/security/duress-alert` registrando `SESSION_VERIFICATION` en `audit_logs` y disparando notificación `DURESS_ALERT`.
+* **Extensión de Navegador Manifest V3 Empaquetable (entregado en v2.5.0 / consolidado en v2.5.1):**
   - **Aislamiento Estricto por Dominio Registrable (`eTLD+1` — `ADR-018`):** Detección inteligente de formularios de login y 2FA en el DOM (`autofillEngine.ts`), validación de origen seguro (`HTTPS` / `localhost`), soporte de ccSLDs compuestos (`.gob.ar`, `.co.uk`) y bloqueo de iframes de origen cruzado.
-  - **Auto-Lock Efímero a los 2 Minutos:** Gestión de sesión en el Service Worker MV3 con alarma `chrome.alarms` de 2 minutos y recuperación explícita no silenciosa (`LOCKED_REAUTH_REQUIRED`) si el navegador suspende el Service Worker.
+  - **Build Instalable, Sync Remoto ZK y Desbloqueo con PIN:** Compilación dedicada vía `pnpm build:extension` hacia `dist-extension/` (con `tsconfig.extension.json` y CSP `'wasm-unsafe-eval'`), sincronización remota Zero-Knowledge (`syncRemoteVaultSnapshot`), desbloqueo rápido local con PIN (`wrapActiveMasterKeyWithPin` / `unlockWithPin`), auto-lock efímero a los 2 minutos (`chrome.alarms`) y recuperación explícita (`LOCKED_REAUTH_REQUIRED`).
 * **Suite Integral de Secretos Polimórficos (v2.0.0):**
   - **6 Tipos Canónicos de Secretos:** Gestión completa de Contraseñas/Logins (con generador CSPRNG, URLs web, token 2FA integrado e historial de contraseñas), Factores 2FA/TOTP, Tarjetas de Crédito/Débito (con detección automática de marca y revelación de CVV/PIN), Notas Seguras en Markdown cifradas, Claves de Servidor/SSH (host, puerto, usuario, clave pública, privada y passphrase) y Fichas de Identidad Personal.
   - **Cifrado de Sobre por Elemento (`item_key`):** Cada elemento cuenta con una clave simétrica única e independiente envuelta bajo la clave maestra, sentando las bases para el intercambio asimétrico ECDH (v2.5).
   - **Papelera de 30 Días con Purga Criptográfica:** Eliminación suave con restauración en 1 clic y destrucción definitiva automática tras 30 días sin fugas residuales en el texto cifrado.
   - **Snapshots en Cloudflare D1 y Rollback Optimista:** Historial automático de los últimos 5 estados de la bóveda en D1 con rollback en un clic e incremento optimista de versión (`current.version + 1`).
-  - **Emergency Kit Físico Imprimible:** Generador offline en cliente de hoja de recuperación de alta resolución con QR vectorial y recuadro manuscrito de contraseña maestra.
+  - **Emergency Kit Físico Imprimible:** Generador offline en cliente de hoja de recuperación de alta resolución con QR vectorial de acceso rápido (`instanceUrl`) y recuadro manuscrito de contraseña maestra.
 * **Argon2id KDF y Alertas Proactivas Zero-Knowledge (v1.5.0):**
   - **Argon2id WASM:** Derivación de clave maestra resistente a memoria (64 MB, 3 rondas) compilada a WebAssembly via `hash-wasm`, inmune a ataques con clústeres GPU/ASIC. Incluye auto-upgrade silencioso e imperceptible de cuentas legadas PBKDF2 en su próximo inicio de sesión o desbloqueo, con recifrado de bóveda y re-empaquetado biométrico de passkeys.
   - **Web Push Nativo ($0 Costo):** Alertas push en tiempo real directas desde Cloudflare Worker mediante la Push API del navegador, Service Worker y RFC 8291/8292 (VAPID + AES-128-GCM). Alerta ante inicios de sesión desde nuevos países, nuevas sesiones activas, revocaciones remotas y passkeys añadidas.
@@ -118,8 +121,18 @@ La especificación técnica exhaustiva y canónica se encuentra disponible en Es
 | **[01-PRD.md](./docs/es/01-PRD.md)** | **[01-PRD.md](./docs/en/01-PRD.md)** | Requerimientos de producto, alcance y KPIs de ingeniería |
 | **[02-ARCHITECTURE.md](./docs/es/02-ARCHITECTURE.md)** | **[02-ARCHITECTURE.md](./docs/en/02-ARCHITECTURE.md)** | Arquitectura C4, flujos integrales de datos y esquema D1 |
 | **[03-SECURITY-AND-THREAT-MODEL.md](./docs/es/03-SECURITY-AND-THREAT-MODEL.md)** | **[03-SECURITY-AND-THREAT-MODEL.md](./docs/en/03-SECURITY-AND-THREAT-MODEL.md)** | Criptografía, modelo STRIDE e higiene de memoria/portapapeles |
-| **[04-ADRS.md](./docs/es/04-ADRS.md)** | **[04-ADRS.md](./docs/en/04-ADRS.md)** | Registros de decisiones arquitectónicas (ADR-001 a ADR-019) |
+| **[04-ADRS.md](./docs/es/04-ADRS.md)** | **[04-ADRS.md](./docs/en/04-ADRS.md)** | Registros de decisiones arquitectónicas (ADR-001 a ADR-020) |
 | **[05-ROADMAP.md](./docs/es/05-ROADMAP.md)** | **[05-ROADMAP.md](./docs/en/05-ROADMAP.md)** | Plan de fases secuenciales y criterios Definition of Done |
+
+---
+
+## 🗺️ Próximos Hitos del Roadmap (SemVer Creciente)
+
+Tras consolidar la serie `v2.5.1`, la evolución sigue estrictamente un orden lógico y SemVer creciente (ver detalle completo en **[05-ROADMAP.md](./docs/es/05-ROADMAP.md)**):
+
+1. **`v2.6.0` — Herramienta CLI (`rpctl`) & Agente SSH:** Cliente de terminal headless que reutiliza el núcleo TypeScript/WebCrypto y `ADR-020` para consultar secretos, generar tokens TOTP, inyectar variables de entorno en memoria (`rpctl run -- <cmd>`) y exponer claves SSH al Agente SSH.
+2. **`v2.7.0` — Aplicación de Escritorio Nativa (`Tauri v2 + Rust`):** Binario ultraliviano (`<10 MB`) con bandeja del sistema, paleta de búsqueda global flotante, auto-type, integración nativa con Windows Hello / Touch ID y auto-updater firmado criptográficamente.
+3. **`v3.0.0` — Backend Self-Hosted Desacoplado (`Docker Compose / VPS`):** Alternativa autohospedada fuera de Cloudflare Workers/D1 respaldada por SQLite/PostgreSQL manteniendo compatibilidad total con la PWA, extensión MV3 y CLI.
 
 ---
 
@@ -129,11 +142,17 @@ La especificación técnica exhaustiva y canónica se encuentra disponible en Es
 # Iniciar servidor de desarrollo frontend (Vite)
 pnpm dev
 
-# Ejecutar la suite completa de pruebas unitarias y de integración (Vitest)
+# Ejecutar la suite completa de pruebas unitarias y de integración (212/212 en Vitest)
 pnpm test
 
-# Compilación y verificación estricta de tipos TypeScript
+# Verificar tipos estrictos (incluyendo tsconfig.extension.json) y linter Oxlint
+pnpm typecheck && pnpm lint
+
+# Compilación de producción PWA (Vite + Workbox)
 pnpm build
+
+# Compilar y empaquetar la extensión de navegador Manifest V3 (dist-extension/)
+pnpm build:extension
 
 # Ejecutar el Worker y la base de datos D1 en entorno local
 pnpm wrangler dev

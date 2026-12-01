@@ -4,7 +4,7 @@
 | Metadato | Detalle |
 | :--- | :--- |
 | **Identificador de Documento** | `RP-SEC-003` |
-| **Versión** | `2.5.0-PROD` |
+| **Versión** | `2.5.1-PROD` |
 | **Estado** | Aprobado / Especificación de Seguridad de Grado Criptográfico |
 | **Marco de Referencia** | OWASP ASVS v4.0, NIST SP 800-63B, RFC 6238, RFC 5869, RFC 9106 (Argon2), RFC 8291, RFC 8292, W3C WebAuthn Level 3 |
 | **Dominio Productivo** | `https://<tu-dominio-o-subdominio>.workers.dev` |
@@ -168,7 +168,7 @@ flowchart TD
 2. **Generación de Par de Claves:**
    $$\text{KeyPair} = \text{crypto.subtle.generateKey}(\{ \text{name: "ECDH"}, \text{namedCurve: "P-384"} \}, \text{extractable: true}, [\text{"deriveKey"}, \text{"deriveBits"} ])$$
    * La clave pública se exporta en formato `spki` (codificada en Base64) y se publica en Cloudflare D1 en la columna `users.ecdh_public_key`.
-   * La clave privada se exporta en formato `pkcs8`, se cifra simétricamente con la `MasterKey` del usuario y se almacena dentro de su propio `encrypted_blob` en IndexedDB. Jamás se envía en texto claro a la nube.
+   * La clave privada se exporta en formato `pkcs8`, se cifra simétricamente con la `MasterKey` del usuario y se almacena dentro de su propio `encrypted_blob` en IndexedDB y (desde `v2.5.1`) envuelta en `users.wrapped_ecdh_private_key` (`GET/POST /api/users/me/ecdh-key`) para recuperación automática multidispositivo. Jamás se envía en texto claro a la nube.
 3. **Acuerdo de Clave Secreta Compartida (ECDH):**
    $$\mathcal{Z} = \text{ECDH}(\text{PrivKey}_A, \text{PubKey}_B) \in \mathbb{F}_p \quad (48 \text{ bytes})$$
 4. **Función de Derivación de Clave de Envoltura (HKDF-SHA256 - RFC 5869):**
@@ -218,10 +218,10 @@ La mitigación contra desastres, corrupción de datos o sobreescritura accidenta
 
 ---
 
-### 1.9 Modelo de Seguridad del Emergency Kit Físico Imprimible (v2.0)
+### 1.9 Modelo de Seguridad del Emergency Kit Físico Imprimible (v2.0 / v2.5.1)
 Para mitigar el riesgo de pérdida irreversible de acceso ante fallecimiento, amnesia de contraseña o pérdida de dispositivos biométricos, Revolt Pass provee un generador de Kit de Emergencia físico:
 1. **Ejecución 100% Client-Side y Offline:** El kit se ensambla en la memoria local del navegador y se imprime mediante `window.print()`. Ninguna imagen, payload o dato de impresión se envía a servicios remotos de conversión de documentos.
-2. **Carga Útil en Código QR Vectorial:** El código QR renderizado en SVG vectorial de alta definición contiene la carga cifrada de la bóveda (`vault_data`), idéntica al blob en reposo. Sin la Contraseña Maestra manuscrita, el código QR es inofensivo ante el escaneo de terceros.
+2. **Carga Útil Mínima en Código QR Vectorial (`v2.5.1`):** El código QR renderizado en SVG vectorial de alta definición codifica exclusivamente la URL de la instancia (`instanceUrl`) para acceso rápido de recuperación, sin exponer blobs cifrados de la bóveda ni secretos en soporte físico impreso.
 3. **Principio de Aislamiento Manuscrito (Air-Gapped Storage):** La Contraseña Maestra **NUNCA** se imprime, no se inyecta en el DOM ni se codifica en el QR. La hoja contiene exclusivamente un recuadro físico de alto contraste para que el usuario escriba su contraseña a mano con bolígrafo tras la impresión, desacoplando completamente el secreto del plano digital.
 
 ---
@@ -336,6 +336,7 @@ Este algoritmo previene la fuga involuntaria de secretos en aplicaciones de mens
 ### 3.4 Seguridad de Sesiones y Almacenamiento Hash de Tokens (D1)
 * **Tokens de Sesión:** Cada cliente autenticado posee un token de sesión criptográfico generado en cliente con alta entropía (`crypto.getRandomValues`).
 * **Protección contra Infiltración de Base de Datos:** Los tokens de sesión jamás se almacenan en texto plano en la base de datos Cloudflare D1. El Worker computa un hash **SHA-256** del token (`token_hash`) antes de persistirlo o indexarlo en la tabla `sessions`.
+* **Verificador de Autenticación HKDF-SHA256 y Token Obligatorio (`ADR-020` / `v2.5.1`):** La creación/refresco de sesión sin token vigente (`POST /api/auth/session`) exige demostrar conocimiento de `auth_key` (derivado vía HKDF-SHA256 desde `MasterKey`), comparando en tiempo constante su hash contra `users.auth_verifier_hash` y prohibiendo la reutilización de sesiones por `User-Agent` sin prueba criptográfica. Todo endpoint autenticado rechaza peticiones sin `X-Session-Token` con HTTP `401 MISSING_SESSION_TOKEN`.
 * **Revocación Granular Inmediata:** Si un token es revocado individualmente (`is_revoked = 1`), cualquier solicitud posterior que presente ese token es denegada con código HTTP `401 Unauthorized`.
 
 ### 3.5 Mitigación de Reingreso Biométrico y Ciclo de Vida de Passkeys (FIDO2)
@@ -350,8 +351,8 @@ Este algoritmo previene la fuga involuntaria de secretos en aplicaciones de mens
 
 ---
 
-### 3.7 Extensión del Modelo de Confianza (Compartición Segura v2.5: Metadatos de Relación vs. Contenido ZK)
-El Hito v2.5 introduce la capacidad de compartir secretos entre usuarios de forma asimétrica. Es un principio de transparencia de ingeniería delimitar con rigor matemático qué información aprende la infraestructura central frente a qué información permanece inexpugnable bajo Conocimiento Cero:
+### 3.7 Extensión del Modelo de Confianza (Compartición Segura v2.5 y Endurecimiento v2.5.1)
+Los Hitos v2.5 y v2.5.1 introducen compartición asimétrica entre usuarios, recuperación multidispositivo de claves ECDH, persistencia en D1 de la bóveda señuelo, carpetas cifradas y verificador criptográfico de autenticación HKDF. Es un principio de transparencia de ingeniería delimitar con rigor matemático qué información aprende la infraestructura central frente a qué información permanece inexpugnable bajo Conocimiento Cero:
 
 #### 1. Información Conocida por el Servidor / Cloudflare D1 (Metadatos de Relación):
 * **Participantes de la Transacción:** Quién comparte (`owner_user_id`) y con quién (`recipient_user_id`).
@@ -361,8 +362,11 @@ El Hito v2.5 introduce la capacidad de compartir secretos entre usuarios de form
 * **Claves Públicas ECDH P-384:** Las representaciones SPKI públicas de las claves de los usuarios, necesarias para efectuar el acuerdo Diffie-Hellman.
 
 #### 2. Información 100% Blindada bajo Zero-Knowledge (Contenido e Integridad):
-* **Contenido del Secreto:** Nombres de usuario, contraseñas, semillas TOTP, códigos de respaldo y notas cifradas (`encrypted_item`).
-* **Clave Simétrica del Ítem (`item_key`):** Permanece encapsulada (`encrypted_item_key`) mediante una clave AES-256-GCM derivada exclusivamente en la RAM de los dos navegadores involucrados mediante ECDH + HKDF.
-* **Inviolabilidad frente a Brechas Centrales:** Incluso si un adversario obtiene un volcado completo de la base de datos D1 o compromete el Worker en el Edge, le es matemáticamente inviable descifrar los ítems o recuperar las claves simétricas, ya que ninguna clave privada ECDH reside jamás en el servidor ni abandona el dispositivo del usuario sin estar cifrada con su propia `MasterKey`.
+* **Verificador de Autenticación (`auth_verifier_hash`):** D1 almacena únicamente el digest SHA-256 de `auth_key` derivado vía HKDF (`ADR-020`), sin capacidad de descifrar la bóveda.
+* **Clave Privada ECDH Envuelta (`wrapped_ecdh_private_key`):** Cifrada en cliente con `MasterKey` antes de sincronizarse (`GET/POST /api/users/me/ecdh-key`) para habilitar recuperación segura entre dispositivos.
+* **Sobre Duress Vault / Chaff (`duress_envelope`):** Persistido en D1 (`GET/PUT /api/vault/duress`) con tamaño fijo exacto de `16,400 bytes` AES-GCM indistinguible de ruido aleatorio (`ADR-019`), enviando alertas silenciosas vía `POST /api/security/duress-alert`.
+* **Nombres de Carpetas (`folders`):** Cifrados en cliente mediante AES-256-GCM antes de su almacenamiento en D1 (`GET/POST/DELETE /api/folders`).
+* **Contenido del Secreto y Clave Simétrica (`item_key`):** Nombres de usuario, contraseñas, semillas TOTP, códigos de respaldo, notas (`encrypted_item`) e `item_key` envuelta (`encrypted_item_key`).
+* **Inviolabilidad frente a Brechas Centrales:** Incluso si un adversario obtiene un volcado completo de la base de datos D1 o compromete el Worker en el Edge, le es matemáticamente inviable descifrar bóvedas, carpetas, señuelos o secretos compartidos.
 * **Ciclo de Vida en Memoria Volátil:** Los secretos compartidos recibidos se descifran al vuelo y residen **exclusivamente en la memoria RAM del cliente**; nunca se persisten en texto plano en la base de datos local IndexedDB, mitigando ataques de extracción forense en disco.
 

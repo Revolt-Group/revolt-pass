@@ -112,5 +112,33 @@ describe('Milestone v2.4 — Duress Password & Plausible Deniability Decoy Vault
     ).resolves.toBeUndefined();
 
     expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      1,
+      '/api/security/duress-alert',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          'X-User-Id': 'usr_123',
+          'X-Session-Token': 'tok_abc',
+        }),
+      })
+    );
+  });
+
+  it('defaults both Duress and Chaff envelopes to Argon2id (3 iterations) with exact 16,400-byte ciphertexts', async () => {
+    const activeDefault = await createDuressVaultEnvelope(duressPassword);
+    const chaffDefault = await generateChaffDuressEnvelope();
+
+    expect(activeDefault.kdf_algorithm).toBe('argon2id');
+    expect(activeDefault.kdf_iterations).toBe(3);
+    expect(base64ToBytes(activeDefault.encrypted_blob).byteLength).toBe(
+      DURESS_EXPECTED_CIPHERTEXT_BYTES
+    );
+
+    expect(chaffDefault.kdf_algorithm).toBe('argon2id');
+    expect(chaffDefault.kdf_iterations).toBe(3);
+    expect(base64ToBytes(chaffDefault.encrypted_blob).byteLength).toBe(
+      DURESS_EXPECTED_CIPHERTEXT_BYTES
+    );
   });
 });

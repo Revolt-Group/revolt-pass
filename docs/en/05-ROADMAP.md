@@ -4,7 +4,7 @@
 | Metadata | Detail |
 | :--- | :--- |
 | **Identificador de Documento / Document Identifier** | `RP-RDM-005` |
-| **Current Version** | `2.5.0-PROD` (Live & Production Ready) |
+| **Current Version** | `2.5.1-PROD` (Live & Production Ready) |
 | **Status** | Approved / Quality-Driven Milestone Evolution Plan |
 | **Remote Repository** | `https://github.com/Revolt-Group/revolt-pass.git` |
 | **Primary Branch** | `main` |
@@ -21,36 +21,35 @@ Every milestone or product release is structured around a rigorous **Definition 
 
 ```mermaid
 flowchart TD
-    subgraph COMPLETADAS ["✅ Production Foundation in Production (v1.0 — v2.0.0)"]
-        v10["Phases 1 to 8: Cryptographic Core & PWA<br/>AES-256-GCM, PBKDF2 600k in Web Worker, Cloudflare D1 Edge, WebAuthn, AutoLock"]
-        v11["Phase 9: Multi-Device & Auditing (v1.1)<br/>D1 Sessions, Granular Remote Revocation, FIDO2 Passkeys, Audit Logs"]
-        v12["Phases 10 & 11: i18n, Backups & Open Source Release (v1.2.1)<br/>Bilingual i18n ES/EN, Encrypted Backups, Private Instance Mode, AGPLv3"]
-        v13["Phase 12: Hygiene & HaveIBeenPwned (v1.3.0)<br/>k-Anonymity SHA-1, Base32 Entropy Alerts, Visual Scorecard"]
-        v131["Phase 13: Hardening & Token Rotation (v1.3.1)<br/>Strict CSP, Edge Rate Limiter, Scoped CORS, Sliding Token Rotation"]
-        v14["Milestone v1.4.0: Universal Importers, Exporters & YubiKey<br/>Google Auth, Aegis, 2FAS, Bitwarden + otpauth:// export & FIDO2 roaming"]
-        v141["Milestone v1.4.1: Mass QR Exporter & Individual Viewer<br/>Protobuf carousel matching Google Authenticator"]
-        v142["Milestone v1.4.2: Mobile Overhaul<br/>Contained design, anti-zoom viewport, touch dropdowns"]
-        v143["Milestone v1.4.3: Cloud Sync Fix & Key Preservation<br/>Recovery code retention across imports and reactive sync"]
-        v144["Milestone v1.4.4: Session Revocation Fix & Auto-Deduplication<br/>End of session revocation loops & zero-data-loss deduplication"]
-        v15["Milestone v1.5.0: Argon2id KDF & Proactive Alerts (Web Push + BYOK Email)<br/>Argon2id WASM 64MB, silent auto-upgrade, Web Push RFC 8291/8292, BYOK Resend/Cloudflare"]
-        v20["Milestone v2.0.0: Full Secret Suite & Vault Evolution<br/>6 canonical types, envelope encryption (item_key), D1 snapshots, 30d trash bin, Emergency Kit"]
-        v10 --> v11 --> v12 --> v13 --> v131 --> v14 --> v141 --> v142 --> v143 --> v144 --> v15 --> v20
+    subgraph COMPLETADAS ["✅ Production Foundation & Live Capabilities (v1.0 — v2.5.1)"]
+        v10["Phases 1 to 8: Cryptographic Core & PWA (v1.0.0)\nAES-256-GCM, PBKDF2 600k in Web Worker, Cloudflare D1 Edge, WebAuthn, AutoLock"]
+        v11["Phase 9: Multi-Device & Auditing (v1.1.0)\nD1 Sessions, Granular Remote Revocation, FIDO2 Passkeys, Audit Logs"]
+        v12["Phases 10 & 11: i18n, Backups & Open Source Release (v1.2.1)\nBilingual i18n ES/EN, Encrypted Backups, Private Instance Mode, AGPLv3"]
+        v13["Phase 12: Hygiene & HaveIBeenPwned (v1.3.0)\nk-Anonymity SHA-1, Base32 Entropy Alerts, Visual Scorecard"]
+        v131["Phase 13: Hardening & Token Rotation (v1.3.1)\nStrict CSP, Edge Rate Limiter, Scoped CORS, Sliding Token Rotation"]
+        v14["Milestone v1.4.0: Universal Importers, Exporters & YubiKey\nGoogle Auth, Aegis, 2FAS, Bitwarden + otpauth:// export & FIDO2 roaming"]
+        v141["Milestone v1.4.1: Mass QR Exporter & Individual Viewer\nProtobuf carousel matching Google Authenticator"]
+        v142["Milestone v1.4.2: Mobile Overhaul\nContained design, anti-zoom viewport, touch dropdowns"]
+        v143["Milestone v1.4.3: Cloud Sync Fix & Key Preservation\nRecovery code retention across imports and reactive sync"]
+        v144["Milestone v1.4.4: Session Revocation Fix & Auto-Deduplication\nEnd of session revocation loops & zero-data-loss deduplication"]
+        v15["Milestone v1.5.0: Argon2id KDF & Proactive Alerts (Web Push + BYOK Email)\nArgon2id WASM 64MB, silent auto-upgrade, Web Push RFC 8291/8292, BYOK Resend/Cloudflare"]
+        v20["Milestone v2.0.0: Full Secret Suite & Vault Evolution\n6 canonical types, envelope encryption (item_key), D1 snapshots, 30d trash bin, Emergency Kit"]
+        v25["Milestone v2.5.0: ECDH P-384 Sharing (ADR-014), MV3 Extension (ADR-018) & Duress Vault (ADR-019)\nUnified delivery of capabilities originally drafted as v2.1, v2.4, and v2.5 (203/203 tests)"]
+        v251["Milestone v2.5.1: ZK Auth Hardening (ADR-020), ECDH/Duress Sync, MV3 Build & E2EE Folders\nauth_verifier_hash, Mandatory X-Session-Token, MV3 Remote Sync+PIN, E2EE Folders (212/212 tests)"]
+        v10 --> v11 --> v12 --> v13 --> v131 --> v14 --> v141 --> v142 --> v143 --> v144 --> v15 --> v20 --> v25 --> v251
     end
 
-    subgraph PROXIMAS ["🔵 Technical Evolution Horizons (Upcoming Versions)"]
-        v21["Milestone v2.1: Browser Extension (Manifest V3)<br/>Contextual Autofill via eTLD+1 Matching, Inline 2FA Token Injection, 2m Auto-lock"]
-        v22["Milestone v2.2: Native Desktop Application (Tauri v2 + Rust)<br/>Lightweight Binary <10MB, OS Windows Hello / Touch ID, Signed Auto-updater"]
-        v23["Milestone v2.3: Command Line Interface CLI (rpctl)<br/>Terminal secret retrieval, environment variable injection"]
-        v24["Milestone v2.4: Duress Password & Plausible Deniability<br/>Decoy vault, emergency silent auditing"]
-        v25["Milestone v2.5: ECDH P-384 Secure Sharing (ADR-014)<br/>Cross-user Zero-Knowledge secret sharing via native Web Crypto ECIES"]
-        v30["Milestone v3.0: Decoupled Self-Hosted Backend<br/>Docker Compose, standalone VPS, alternative to Cloudflare D1"]
-        v20 -.-> v21 --> v22 --> v23 --> v24 --> v25 --> v30
+    subgraph PROXIMAS ["🔵 Technical Evolution Horizons (Strictly Increasing SemVer)"]
+        v26["Milestone v2.6.0: Command Line Interface CLI (rpctl) & SSH Agent\nReuses TS/WebCrypto core + ADR-020, in-memory env injection, SSH Agent"]
+        v27["Milestone v2.7.0: Native Desktop Application (Tauri v2 + Rust)\nLightweight Binary <10MB, System Tray, OS Windows Hello / Touch ID, Signed Auto-updater"]
+        v30["Milestone v3.0.0: Decoupled Self-Hosted Backend (Docker Compose / VPS)\nMAJOR release outside Cloudflare Workers/D1, SQLite/PostgreSQL"]
+        v251 -.-> v26 --> v27 --> v30
     end
 
     style COMPLETADAS fill:#0f172a,stroke:#22c55e,stroke-width:2px,color:#f8fafc
     style PROXIMAS fill:#090d16,stroke:#6366f1,stroke-width:2px,stroke-dasharray: 5 5,color:#f8fafc
-    style v10 fill:#1e293b,stroke:#3b82f6,color:#fff
-    style v11 fill:#1e293b,stroke:#3b82f6,color:#fff
+    style v10 fill:#166534,stroke:#22c55e,color:#fff
+    style v11 fill:#166534,stroke:#22c55e,color:#fff
     style v12 fill:#166534,stroke:#22c55e,color:#fff
     style v13 fill:#166534,stroke:#22c55e,color:#fff
     style v131 fill:#166534,stroke:#22c55e,color:#fff
@@ -61,11 +60,10 @@ flowchart TD
     style v144 fill:#166534,stroke:#22c55e,color:#fff
     style v15 fill:#166534,stroke:#22c55e,color:#fff
     style v20 fill:#166534,stroke:#22c55e,color:#fff
-    style v21 fill:#1e1b4b,stroke:#818cf8,color:#fff
-    style v22 fill:#1e1b4b,stroke:#818cf8,color:#fff
-    style v23 fill:#1e1b4b,stroke:#818cf8,color:#fff
-    style v24 fill:#1e1b4b,stroke:#818cf8,color:#fff
-    style v25 fill:#1e1b4b,stroke:#22c55e,color:#fff
+    style v25 fill:#166534,stroke:#22c55e,color:#fff
+    style v251 fill:#166534,stroke:#22c55e,color:#fff
+    style v26 fill:#1e1b4b,stroke:#818cf8,color:#fff
+    style v27 fill:#1e1b4b,stroke:#818cf8,color:#fff
     style v30 fill:#1e1b4b,stroke:#818cf8,color:#fff
 ```
 
@@ -234,9 +232,9 @@ The following foundational phases represent the architectural baseline that is *
 
 ---
 
-## 3. Block II: Technical Evolution & Product Horizons
+## 3. Block II: Deployed v2.x Production Evolution (`v2.0.0` — `v2.5.1`)
 
-The following milestones define the future product evolution. Each milestone will be implemented sequentially and promoted to production strictly upon reaching 100% of its technical quality gates:
+The following milestones completed Revolt Pass's evolution into a comprehensive Zero-Knowledge secrets suite and are **100% implemented, audited, and live in production**:
 
 ---
 
@@ -269,103 +267,107 @@ The following milestones define the future product evolution. Each milestone wil
 
 ---
 
-### 📍 Milestone v2.1: Browser Extension (Manifest V3) — [COMPLETED / LIVE]
+### 📍 Milestone v2.5.0: ECDH P-384 Secure Sharing (`ADR-014`), MV3 Browser Extension (`ADR-018`) & Duress Decoy Vault (`ADR-019`) — [COMPLETED / LIVE]
+
+> [!NOTE]
+> **Transparent Chronology:** Release `v2.5.0` shipped three capabilities originally drafted in early planning notes as `v2.1` (MV3 Extension), `v2.4` (Duress Vault), and `v2.5` (ECDH Sharing), subsequently hardened and consolidated in `v2.5.1`. To strictly maintain monotonically increasing Semantic Versioning (SemVer), all upcoming milestones start at `v2.6.0`.
+
+#### 1. Cross-Account Secure Sharing (ECDH P-384 + ECIES — `ADR-014`)
+* **Objective:** Enable cryptographically secure cross-account sharing of individual items (organization TOTPs, shared credentials) between Revolt Pass users under a strict Zero-Knowledge model, establishing Revolt Pass as the only free open-source ZK manager with native cross-account sharing.
+* **Cryptographic Architecture:**
+  - **ECDH P-384:** Client-side keypair generation (`src/lib/crypto/sharing.ts`); public key stored in D1 (`users.ecdh_public_key`), private key encrypted inside user's personal vault (and synced wrapped in D1 as of `v2.5.1`).
+  - **HKDF-SHA256 & AES-256-GCM Wrapping:** Derives AES-256-GCM `wrapping_key` from ECDH shared secret to encapsulate the shared item's `item_key`. Decrypted received items reside **strictly in volatile RAM memory**.
+* **Endpoints & Mitigations:** `GET /api/users/:username/public-key`, `POST /api/users/me/ecdh-key`, `POST/GET /api/shared-items`, `GET /api/shared-items/sent`, `PUT/DELETE /api/shared-items/:id`; mitigates `VEC-NEW-01` (visual SHA-256 fingerprint verification), `VEC-NEW-02` (unique D1 constraint), and `VEC-NEW-03` (mandatory auth + rate limiting).
+* **Definition of Done (DoD) — ECDH Sharing:**
+  - [x] Round-trip unit tests (`encryptSharedItem` → `decryptSharedItem`) and immediate `OperationError` rejection upon 1-bit tampering.
+  - [x] "Share with..." modal (`ShareItemModal.tsx`), `read` / `write` permissions, "Shared Items" tab in `SecurityModal.tsx` with owner revocation / recipient rejection, and visual `@username` badges.
+  - [x] All endpoints protected by strict session validation and audited in `audit_logs`.
+
+#### 2. Browser Extension Manifest V3 (`ADR-018` — *originally drafted as `v2.1`, delivered in `v2.5.0` and consolidated in `v2.5.1`*)
 * **Objective:** Provide seamless contextual autofill across Chrome, Edge, Brave, and Firefox.
 * **Key Deliverables:**
-  1. **Manifest V3 Architecture:**
-     - Background Service Worker sharing 100% of the cryptographic and sync logic from `src/lib/`.
-     - In-memory key management with deterministic 2-minute auto-lock alarms via `chrome.alarms` and explicit non-silent SW termination recovery (`LOCKED_REAUTH_REQUIRED`).
-  2. **Context-Aware DOM Injection:**
-     - Detection of credential fields and display of accounts filtered strictly by current tab origin and registrable domain (`eTLD+1`).
-     - Automated copy or inline injection of 6-digit TOTP token upon login form submission.
-* **Definition of Done (DoD) - v2.1:**
-  - [x] Full compliance with Chrome Web Store and Firefox Add-ons extension store guidelines.
-  - [x] Strict cross-origin isolation preventing credential leakage across browser tabs (`eTLD+1` + `CROSS_ORIGIN_MISMATCH`).
-  - [x] Auto-lock triggered at most after 2 minutes of inactivity (`MAX_MV3_IDLE_LOCK_MINUTES = 2`).
-  - [x] Service Worker termination while unlocked requests clean reauthentication (`LOCKED_REAUTH_REQUIRED`) — never fails silently.
-  - [x] Independent unlock flow inside the extension popup decoupled from open PWA tabs.
-  - [x] ADR-018 formalized and documented in `docs/es/04-ADRS.md` and `docs/en/04-ADRS.md`.
+  - MV3 Service Worker reusing `src/lib/` cryptographic core, strict registrable domain (`eTLD+1`) isolation supporting multi-part ccSLDs (`.gob.ar`, `.co.uk`), cross-origin iframe blocking (`CROSS_ORIGIN_MISMATCH`), DOM login detection, and post-submit 2FA continuation (`autofillEngine.ts`).
+  - Deterministic **2-minute** auto-lock (`chrome.alarms`) and explicit non-silent reauthentication (`LOCKED_REAUTH_REQUIRED`) if the browser terminates the idle Service Worker.
+* **Definition of Done (DoD) — MV3 Extension:**
+  - [x] Compliance with Chrome Web Store and Firefox Add-ons guidelines (`extension/manifest.json` + standalone build pipeline in `v2.5.1`).
+  - [x] Strict cross-origin isolation (`eTLD+1`), max 2-minute idle auto-lock (`MAX_MV3_IDLE_LOCK_MINUTES = 2`), and standalone popup unlock decoupled from PWA tabs.
+  - [x] `ADR-018` formalized in `docs/es/04-ADRS.md` and `docs/en/04-ADRS.md`.
+
+#### 3. Duress Password & Plausible Deniability (`ADR-019` — *originally drafted as `v2.4`, delivered in `v2.5.0` and consolidated in `v2.5.1`*)
+* **Objective:** Provide plausible deniability in extreme physical coercion or forced inspection scenarios.
+* **Key Deliverables:**
+  - Constant-size `AES-256-GCM` envelope (`16,400 bytes` = `16 KiB` CSPRNG-padded plaintext + 16B tag) mathematically indistinguishable from a default *Chaff* slot (>7.95 bits/byte Shannon entropy).
+  - Decoy session isolation in volatile RAM protecting the primary vault from overwrites (`isDuressSessionRef`) plus background silent coercion alert (`keepalive: true`).
+* **Definition of Done (DoD) — Duress Vault:**
+  - [x] `ADR-019` approved with IND-CCA2 chaff indistinguishability specification and optional configuration inside `SecurityModal.tsx`.
+  - [x] Automated test suite expanded in `v2.5.0` to **203/203 passing tests across 28 test files**.
 
 ---
 
-### 📍 Milestone v2.2: Native Desktop Application (Tauri v2 + Rust)
+### 📍 Milestone v2.5.1: Zero-Knowledge Auth Hardening (`ADR-020`), Multi-Device ECDH/Duress Sync, Installable MV3 Extension & Encrypted Folders — [COMPLETED / LIVE]
+* **Objective:** Resolve all security hardening, multi-device persistence, MV3 packaging, and bundle optimization gaps prior to advancing to **`v2.6.0` (`rpctl` CLI & SSH Agent)** and **`v2.7.0` (`Tauri v2` Desktop)**.
+* **Key Deliverables & Definition of Done (DoD) - v2.5.1:**
+  - [x] Domain-separated `HKDF-SHA256` auth verifier (`deriveAuthKey` -> `users.auth_verifier_hash`), mandatory `X-Session-Token` enforcement on all protected endpoints (`401 MISSING_SESSION_TOKEN`), edge rate limiting (`session:${ip}`), elimination of `User-Agent` session reuse, and safe 5-minute legacy bootstrap + post-decryption auto-enrollment (`ADR-020`).
+  - [x] Mandatory Master Password verification on manual KDF upgrade (`SecurityModal.tsx`), atomic re-wrapping of `auth_key` and `wrapped_ecdh_private_key`, and `wrapKey`/`unwrapKey` usage parity in `unwrapMasterKey` (`webauthn.ts`).
+  - [x] Cross-device ECDH P-384 wrapped private key recovery via `GET/POST /api/users/me/ecdh-key` (`sharingClient.ts`).
+  - [x] Standalone MV3 extension Vite build (`pnpm build:extension` -> `dist-extension/`), isolated `tsconfig.extension.json`, `'wasm-unsafe-eval'` CSP + `host_permissions`, remote ZK vault sync (`syncRemoteVaultSnapshot`), and quick local PIN unlock (`wrapActiveMasterKeyWithPin` / `unlockWithPin`).
+  - [x] D1 persistence for exact `16,400-byte` Duress/Chaff envelopes (`GET/PUT /api/vault/duress`), real silent coercion alert endpoint (`POST /api/security/duress-alert` -> `SESSION_VERIFICATION` + `DURESS_ALERT`), and `argon2id` (`3` iterations) default KDF.
+  - [x] End-to-end encrypted folders (`src/lib/crypto/folders.ts`, `GET/POST/DELETE /api/folders`, UI in `VaultList.tsx` and `EditAccountModal.tsx`), Emergency Kit QR scoped exclusively to `instanceUrl`, and `React.lazy` code-splitting for heavy modals (`~118 kB` gzipped initial bundle, `@zxing` extracted).
+  - [x] Full verification: **212/212 passing tests across 28 test files** (`vitest run --coverage`), `0` errors and `0` warnings in `oxlint`, and `0` errors in `tsc -b --noEmit` (including `tsconfig.extension.json`).
+
+---
+
+## 4. Block III: Upcoming Milestones in Logical, Strictly Increasing SemVer Order (`v2.6.0` → `v2.7.0` → `v3.0.0`)
+
+The following milestones progress in strictly increasing SemVer and logical engineering order, maximizing reuse of the cryptographic core consolidated in `v2.5.1`:
+
+---
+
+### 📍 Milestone v2.6.0: Command Line Interface CLI (`rpctl`) & SSH Agent
+> *(Renumbered from early draft `v2.3` — prioritized ahead of native desktop because it directly reuses the TypeScript/WebCrypto core and newly deployed `ADR-020` verifier without requiring a native desktop toolchain.)*
+
+* **Objective:** Enable developers, DevOps engineers, and system administrators to query secrets, generate TOTP tokens, inject ephemeral environment variables into child processes, and serve SSH keys directly from the terminal under strict Zero-Knowledge guarantees.
+* **Key Deliverables:**
+  1. **Headless CLI Client (`rpctl`):** Authenticated Cloudflare Worker client implementing the `HKDF-SHA256` verifier (`ADR-020`) and sliding `X-Session-Token`. Core commands: `rpctl unlock`, `rpctl sync`, `rpctl list`, `rpctl get <item> [--raw|--totp]`, `rpctl share`.
+  2. **In-Memory Environment Variable Injection:** `rpctl run -- <command>` decrypts and injects secrets directly into child process memory without writing `.env` files to disk.
+  3. **Zero-Knowledge SSH Agent:** Serves vault `server_key` items over the OS SSH Agent socket with unlock confirmation and instant RAM wipe upon lock.
+* **Definition of Done (DoD) - v2.6.0:**
+  - [ ] Full compliance with `ADR-020` (`auth_verifier_hash` + `X-Session-Token`) and existing Worker API without duplicating backend infrastructure.
+  - [ ] Native OS keychain integration (Windows Credential Manager, macOS Keychain, Linux Secret Service) for ephemeral local session custody.
+  - [ ] `rpctl run -- <command>` injects secrets strictly in child process memory and clears references on exit.
+  - [ ] SSH Agent operational for `server_key` items with configurable auto-lock and 100% unit/integration test coverage.
+
+---
+
+### 📍 Milestone v2.7.0: Native Desktop Application (`Tauri v2 + Rust`)
+> *(Renumbered from early draft `v2.2` — packages the mature vault suite into an ultralight `<10 MB` native binary with system tray, global shortcuts, OS biometrics, and signed auto-updates.)*
+
 * **Objective:** Deliver an ultra-lightweight desktop experience with native OS hardware security integration.
 * **Key Deliverables:**
   1. **Rust-Powered Tauri v2 Core:**
      - Lightweight compiled binary with minimal memory footprint (~25 MB RAM vs >150 MB in Electron) and <10 MB installer size.
-  2. **Hardware Security Integration:**
-     - Direct communication with native OS APIs: **Windows Hello** (`windows-rs`) and **macOS Touch ID** (`LocalAuthentication`).
-  3. **Global Floating Quick-Search Palette:**
-     - Operating-system-wide shortcut (`Ctrl + Shift + Space` / `Cmd + Shift + Space`) invoking floating search overlay over any active window.
+     - System tray residency with automatic vault locking on OS sleep/lock.
+  2. **Native OS Hardware Security Integration:**
+     - Direct communication with native OS APIs: **Windows Hello** (`windows-rs`), **macOS Touch ID** (`LocalAuthentication`), and **Linux Secret Service**.
+  3. **Global Floating Quick-Search Palette & Auto-Type:**
+     - Operating-system-wide shortcut (`Ctrl + Shift + Space` / `Cmd + Shift + Space`) invoking a floating search overlay over any active window.
      - Direct keyboard simulation (*auto-type*) for injecting credentials into terminal windows and legacy applications.
-* **Definition of Done (DoD) - v2.2:**
-  - [ ] Official install packages compiled for Windows (MSIX/EXE), macOS (Universal DMG), and Linux (AppImage/Deb).
+  4. **Cryptographically Signed Auto-Updater (`tauri-plugin-updater`):**
+     - Mandatory digital signature verification prior to installing any update distributed via GitHub Releases / Cloudflare R2.
+* **Definition of Done (DoD) - v2.7.0:**
+  - [ ] Official signed install packages compiled for Windows (MSIX/EXE), macOS (Universal DMG), and Linux (AppImage/Deb), with Linux explicitly verified in CI/CD.
   - [ ] Cold start latency under 250ms.
+  - [ ] Mandatory cryptographic signature verification prior to applying automatic updates.
   - [ ] Offline vault persisted in local SQLite database encrypted with SQLCipher.
 
 ---
 
-### 📍 Milestone v2.3: Command Line Interface CLI (`rpctl`)
-* **Objective:** Enable developers and system administrators to query secrets and generate TOTP tokens directly from terminal environments.
-* **Key Deliverables:**
-  1. **CLI Binary in Rust / Go:** Interaction with the Worker API authenticated via ephemeral session tokens or local encrypted API keys.
-  2. **Environment Variable Injection:** `rpctl run -- <command>` injecting secrets directly into child process memory without writing to disk.
+### 📍 Milestone v3.0.0: Decoupled Self-Hosted Backend (`Docker Compose / VPS`)
+> *(Major `MAJOR` version jump decoupling synchronization from Cloudflare Workers/D1.)*
 
----
-
-### 📍 Milestone v2.4: Duress Password & Plausible Deniability — [COMPLETED / LIVE]
-* **Objective:** Provide plausible deniability in extreme physical coercion or forced inspection scenarios.
-* **Key Deliverables:**
-  1. **Decoy Vault:** Unlocking via an alternative duress password opens a legitimate decoy vault containing innocuous generic accounts inside a fixed 16,400-byte (`16 KiB` + 16B tag) AES-256-GCM envelope indistinguishable from random chaff (`ADR-019`).
-  2. **Silent Audit Log:** Discrete audit logging and optional proactive alert dispatched to emergency webhooks without altering UI indicators.
-* **Definition of Done (DoD) - v2.4:**
-  - [x] ADR-019 approved with detailed cryptographic specification for plausible deniability and IND-CCA2 chaff indistinguishability.
-  - [x] Optional, voluntary configuration inside the Security Modal (`SecurityModal.tsx`).
-  - [x] Mathematical impossibility of detecting the presence of the decoy vault vs. an unconfigured chaff slot (constant 16,400 bytes, >7.95 bits/byte Shannon entropy).
-
----
-
-### 📍 Milestone v2.5: Cross-Account Secure Sharing (ECDH P-384 + ECIES - ADR-014) — [COMPLETED / LIVE]
-* **Objective:** Enable cryptographically secure cross-account sharing of individual items (organization TOTPs, shared credentials) between Revolt Pass users under a strict Zero-Knowledge model, establishing Revolt Pass as the only free open-source ZK manager with native cross-account sharing capabilities.
-* **Blocking Pre-requisites:**
-  - `v2.0` completed with per-item symmetric key model (`item_key` in `encrypted_key`).
-  - `ADR-014` formally adopted.
-* **Cryptographic Architecture:**
-  - **ECDH P-384:** Client-side keypair generation; public key stored in D1, private key stored encrypted inside user's personal vault.
-  - **HKDF-SHA256:** Derivation of AES-256-GCM `wrapping_key` from ECDH shared secret with domain separation context.
-  - **AES-256-GCM Wrapping:** Encapsulation of the shared item's `item_key`. D1 stores only ciphertext and wrapped key.
-* **Cloudflare D1 Database Schema:**
-  - `ALTER TABLE users ADD COLUMN ecdh_public_key TEXT DEFAULT NULL;`
-  - Table `shared_items` (`id`, `owner_user_id`, `recipient_user_id`, `source_item_id`, `encrypted_item`, `item_iv`, `encrypted_item_key`, `key_iv`, `permissions`, `version`, `created_at`, `updated_at`, `revoked_at`).
-* **API Endpoints Catalog:**
-  - `GET /api/users/:username/public-key`: Retrieve recipient ECDH public key (requires authenticated session).
-  - `POST /api/users/me/ecdh-key`: Register or rotate user's ECDH public key.
-  - `POST /api/shared-items`: Share wrapped item with recipient.
-  - `GET /api/shared-items`: List incoming shared items for client-side unwrap and decrypt.
-  - `GET /api/shared-items/sent`: List outgoing items shared by current user.
-  - `PUT /api/shared-items/:id`: Update shared payload (if `permissions='write'`).
-  - `DELETE /api/shared-items/:id`: Revoke recipient access (owner) or decline shared item (recipient).
-* **Client-Side Modules:**
-  - `src/lib/crypto/sharing.ts`: `generateUserECDHKeyPair`, `deriveWrappingKey`, `encryptSharedItem`, `decryptSharedItem`.
-  - Decrypted shared items reside **strictly in volatile RAM memory**; never persisted as plaintext in IndexedDB.
-* **Revocation Model & ZK Inherent Limitation:**
-  - Revocation blocks future sync updates and removes the item from recipient sync, recording the event in `audit_logs`.
-  - UI displays standard security recommendation: rotate the secret on the destination service if the credential was critical.
-* **Mitigations for New Threat Vectors:**
-  - `VEC-NEW-01` (Public key substitution) → Mitigated via visual key fingerprint verification modal in UI.
-  - `VEC-NEW-02` (Replay of shared ciphertext) → Mitigated via session authentication and unique D1 constraints (`owner + recipient + source_item_id`).
-  - `VEC-NEW-03` (Recipient enumeration) → Mitigated via edge rate limiter and mandatory authentication.
-* **Definition of Done (DoD) - v2.5:**
-  - [x] Unit tests confirming round-trip: `encryptSharedItem` → `decryptSharedItem` reproduces exact original secret.
-  - [x] Tampering with 1 bit of `encrypted_item` or `encrypted_item_key` triggers immediate `OperationError` via AES-GCM tag verification.
-  - [x] ECDH private key is never transmitted outside client nor stored in D1.
-  - [x] Context menus in `TotpCard` and `EditAccountModal` offer "Share with..." flow with permission selection (`read` / `write`).
-  - [x] "Shared Items" tab in `SecurityModal` with revocation controls for owners and rejection for recipients.
-  - [x] Visual badge indicators distinguishing owned items from received shared items.
-  - [x] All endpoints protected by strict session validation and audited in `audit_logs`.
-  - [x] 0 errors in `tsc -b`, 100% automated test suite passing (203/203 tests across 28 test suites).
-
----
-
-### 📍 Milestone v3.0: Decoupled Self-Hosted Backend (Docker / VPS)
-* **Objective:** Enable deployment of the sync backend on user-controlled infrastructure outside Cloudflare (Docker Compose / VPS), utilizing SQLite or PostgreSQL while maintaining full compatibility with the PWA client.
+* **Objective:** Enable sovereign deployment of the synchronization backend on user-controlled infrastructure outside Cloudflare (Docker Compose / VPS), utilizing SQLite or PostgreSQL while maintaining 100% compatibility across the PWA, MV3 extension, `rpctl` CLI, and Tauri desktop app.
+* **Definition of Done (DoD) - v3.0.0:**
+  - [ ] Formal API parity ADR approved and implemented.
+  - [ ] Official container image (`revolt-group/revolt-pass-server`) published to GHCR / Docker Hub alongside a reference `docker-compose.yml` with automated TLS (Caddy).
+  - [ ] Guided zero-data-loss migration utility from Cloudflare D1 to local SQLite/PostgreSQL.
+  - [ ] Client builds seamlessly against either Cloudflare Workers or the self-hosted backend via `VITE_API_URL`.

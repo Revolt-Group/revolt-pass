@@ -4,7 +4,7 @@
 | Metadata | Detail |
 | :--- | :--- |
 | **Document Identifier** | `RP-ARCH-002` |
-| **Version** | `2.5.0-PROD` |
+| **Version** | `2.5.1-PROD` |
 | **Status** | Approved / Architecture Specification |
 | **Production Domain** | `https://<your-domain-or-subdomain>.workers.dev` |
 | **Tech Stack** | React 19, TypeScript, Vite, Tailwind CSS, Workbox, Cloudflare Workers, Cloudflare D1 |
@@ -227,6 +227,15 @@ To deliver instantaneous alerts for high-risk security events without sacrificin
 
 ---
 
+### 2.7 v2.5.1 Hardening: ZK Auth Verifier (`ADR-020`), ECDH Sync, Duress in D1 & Encrypted Folders
+* **ZK Authentication Verifier (`POST /api/auth/session` / `ADR-020`):** Client derives `auth_key` via `HKDF-SHA256` (`deriveAuthKey`) while D1 verifies its SHA-256 digest (`auth_verifier_hash`) in constant time. Protected endpoints strictly require `X-Session-Token` (`401 MISSING_SESSION_TOKEN`).
+* **Cross-Device ECDH Recovery (`GET/POST /api/users/me/ecdh-key`):** Persists MasterKey-wrapped private keys (`wrapped_ecdh_private_key`) in D1 so secondary devices recover sharing keys seamlessly and re-wrap them atomically on `POST /api/auth/upgrade-kdf`.
+* **Server-Backed Duress Vault (`GET/PUT /api/vault/duress` & `POST /api/security/duress-alert`):** Enforces exact `16,400-byte` padded AES-GCM envelopes (`12B` IV, `16B` salt), defaults to `argon2id`, and dispatches real silent `SESSION_VERIFICATION` / `DURESS_ALERT` events.
+* **Encrypted Organizational Folders (`GET/POST/DELETE /api/folders`):** Folder names are encrypted client-side with AES-256-GCM (`folders.ts`) prior to persistence.
+* **Emergency Kit QR:** The SVG QR code encodes `instanceUrl` exclusively for fast recovery navigation without exposing vault ciphertext or secret keys on paper.
+
+---
+
 ## 3. Bidirectional Synchronization Strategy and Offline Mode
 
 ### 3.1 Local Storage Schema in IndexedDB
@@ -373,11 +382,11 @@ The API is exposed under the `/api/v1` (or `/api`) prefix. All responses adopt a
 
 #### 4. `GET /api/vault`
 * **Purpose:** Download the latest encrypted blob.
-* **Request Headers:** `X-User-Id: {user_id}`, `If-None-Match: "v{version}"`.
+* **Request Headers:** `X-User-Id: {user_id}`, `X-Session-Token: {session_token}` (mandatory per `ADR-020`), `If-None-Match: "v{version}"`.
 * **HTTP Codes:**
   * `200 OK`: Updated encrypted payload returned.
   * `304 Not Modified`: Local version is identical to remote.
-  * `401 Unauthorized`: Missing or invalid user identifier.
+  * `401 Unauthorized` (`MISSING_SESSION_TOKEN` / `SESSION_REVOKED`): Missing or invalid session token.
 * **Response Payload (`200 OK`):**
   ```json
   {
@@ -394,7 +403,7 @@ The API is exposed under the `/api/v1` (or `/api`) prefix. All responses adopt a
 
 #### 5. `PUT /api/vault`
 * **Purpose:** Persist and synchronize a new encrypted vault version.
-* **Request Headers:** `X-User-Id: {user_id}`.
+* **Request Headers:** `X-User-Id: {user_id}`, `X-Session-Token: {session_token}` (mandatory per `ADR-020`).
 * **Request Payload:**
   ```json
   {
@@ -406,13 +415,14 @@ The API is exposed under the `/api/v1` (or `/api`) prefix. All responses adopt a
 * **HTTP Codes:**
   * `200 OK`: Vault updated successfully.
   * `400 Bad Request`: Invalid base64 format or version.
+  * `401 Unauthorized` (`MISSING_SESSION_TOKEN` / `SESSION_REVOKED`): Missing or invalid session token.
   * `409 Conflict`: Submitted version is not strictly equal to `server.version + 1`.
 
 #### 6. `POST /api/auth/session`
-* **Purpose:** Register a new device session or touch/refresh an existing session, preserving custom device names.
-* **Headers:** `X-User-Id: {user_id}`.
-* **Payload:** `{ "session_token": "...", "device_name": "My PC", "device_fingerprint": "..." }`.
-* **Response:** `{ "success": true, "data": { "session_id": "ses_...", "device_name": "My PC" } }`.
+* **Purpose:** Register a new device session or refresh an active session after constant-time verification of `auth_verifier_hash` derived via `HKDF-SHA256` (`ADR-020`), enforcing edge rate limiting (`session:${ip}`), blocking unauthenticated `User-Agent` reuse, and preserving custom device names. Legacy accounts (`v1.0`–`v2.5.0`) without a verifier receive a temporary 5-minute bootstrap token until post-decryption `enroll_verifier: true` is submitted.
+* **Headers:** `X-User-Id: {user_id}` (plus `X-Session-Token` when refreshing an active session).
+* **Payload:** `{ "auth_key": "...", "enroll_verifier": false, "device_name": "My PC", "device_fingerprint": "..." }`.
+* **Response:** `{ "success": true, "data": { "session_id": "ses_...", "session_token": "...", "device_name": "My PC" } }`.
 
 #### 7. `GET /api/auth/sessions` & `DELETE /api/auth/sessions`
 * **Purpose:** List all active user sessions (`GET`) or terminate all other remote sessions (`DELETE`).
@@ -465,14 +475,34 @@ The API is exposed under the `/api/v1` (or `/api`) prefix. All responses adopt a
 
 #### 19. `GET /api/vault/snapshots`
 * **Purpose:** List historical archived vault versions for the authenticated user (up to 5 rolling snapshots).
-* **Headers:** `X-User-Id: {user_id}`.
-* **HTTP Codes:** `200 OK` (list of `{ id, user_id, vault_version, created_at }`).
+* **Headers:** `X-User-Id: {user_id}`, `X-Session-Token: {session_token}`.
+* **HTTP Codes:** `200 OK` (list of `{ id, user_id, vault_version, created_at }`), `401 MISSING_SESSION_TOKEN`.
 
 #### 20. `POST /api/vault/restore/:vault_version`
 * **Purpose:** Atomically restore vault state to a preceding historical snapshot in Cloudflare D1.
-* **Headers:** `X-User-Id: {user_id}`.
+* **Headers:** `X-User-Id: {user_id}`, `X-Session-Token: {session_token}`.
 * **OCC Behavior:** The Worker retrieves the encrypted blob from the selected snapshot and updates the `vaults` table assigning `version = current.version + 1` to preserve optimistic concurrency control monotonicity, enabling immediate client pulling without synchronization collisions.
-* **HTTP Codes:** `200 OK` (`{ success: true, data: { restored_version, new_version } }`), `404 Not Found` (snapshot not found).
+* **HTTP Codes:** `200 OK` (`{ success: true, data: { restored_version, new_version } }`), `401 MISSING_SESSION_TOKEN`, `404 Not Found` (snapshot not found).
+
+#### 21. `GET /api/users/me/ecdh-key` (`v2.5.1`)
+* **Purpose:** Retrieve the user's ECDH P-384 keypair metadata (`ecdh_public_key` and MasterKey-wrapped `wrapped_ecdh_private_key`) for seamless multi-device recovery.
+* **Headers:** `X-User-Id: {user_id}`, `X-Session-Token: {session_token}`.
+* **HTTP Codes:** `200 OK`, `401 MISSING_SESSION_TOKEN`.
+
+#### 22. `GET /api/vault/duress` & `PUT /api/vault/duress` (`v2.5.1`)
+* **Purpose:** Fetch or persist the Duress/Chaff envelope (`users.duress_envelope`) in Cloudflare D1 enforcing exact `16,400-byte` ciphertext size (`12B` IV, `16B` salt, default `argon2id` KDF).
+* **Headers:** `X-User-Id: {user_id}`, `X-Session-Token: {session_token}`.
+* **HTTP Codes:** `200 OK`, `400 Bad Request` (invalid envelope size), `401 MISSING_SESSION_TOKEN`.
+
+#### 23. `POST /api/security/duress-alert` (`v2.5.1`)
+* **Purpose:** Record a discreet `SESSION_VERIFICATION` audit event in `audit_logs` and dispatch a silent `DURESS_ALERT` notification upon duress password unlock.
+* **Headers:** `X-User-Id: {user_id}`, `X-Session-Token: {session_token}`.
+* **HTTP Codes:** `200 OK`, `401 MISSING_SESSION_TOKEN`.
+
+#### 24. `GET /api/folders`, `POST /api/folders` & `DELETE /api/folders/:id` (`v2.5.1`)
+* **Purpose:** List, create, and delete organizational folders whose names are encrypted end-to-end client-side using AES-256-GCM (`folders.ts`).
+* **Headers:** `X-User-Id: {user_id}`, `X-Session-Token: {session_token}`.
+* **HTTP Codes:** `200 OK` / `201 Created`, `401 MISSING_SESSION_TOKEN`, `404 Not Found`.
 
 ---
 
@@ -729,7 +759,7 @@ The underlying SQLite relational engine of Cloudflare D1 is structured using pre
 ```sql
 -- =====================================================================
 -- D1 SCHEMA: REVOLT PASS DATABASE (schema.sql)
--- Version: 1.1.0 (v2.5 Architecture Ready)
+-- Version: 2.5.1
 -- Engine: Cloudflare D1 (SQLite Serverless)
 -- =====================================================================
 
@@ -740,8 +770,12 @@ CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,                       -- Prefix 'usr_' + UUID v4
     username TEXT NOT NULL COLLATE NOCASE,     -- Case-insensitive for login
     kdf_salt TEXT NOT NULL,                    -- 16 bytes in Base64 format
+    kdf_algorithm TEXT DEFAULT 'pbkdf2',       -- 'pbkdf2' | 'argon2id'
+    auth_verifier_hash TEXT DEFAULT NULL,      -- SHA-256 hash of HKDF auth_key (ADR-020 / v2.5.1)
     passkey_credential_id TEXT,                -- Optional FIDO2 credential ID
     ecdh_public_key TEXT DEFAULT NULL,         -- ECDH P-384 public key in SPKI Base64 format (v2.5)
+    wrapped_ecdh_private_key TEXT DEFAULT NULL,-- MasterKey-wrapped ECDH PKCS8 private key (v2.5.1)
+    duress_envelope TEXT DEFAULT NULL,         -- Constant-size 16,400B Duress/Chaff JSON envelope (ADR-019 / v2.5.1)
     created_at INTEGER NOT NULL DEFAULT (unixepoch()),
     updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
     CONSTRAINT uq_users_username UNIQUE (username)

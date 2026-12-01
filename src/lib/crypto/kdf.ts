@@ -14,6 +14,52 @@ export const DEFAULT_ARGON2ID_ITERATIONS = 3;
 export const DEFAULT_ARGON2ID_MEMORY_KIB = 65536; // 64 MB
 export const DEFAULT_PBKDF2_ITERATIONS = 600000;
 export const DEFAULT_SALT_LENGTH_BYTES = 16;
+export const ZK_AUTH_HKDF_SALT = new TextEncoder().encode('revolt-pass-zk-auth-salt-v1');
+export const ZK_AUTH_HKDF_INFO = new TextEncoder().encode('revolt-pass-zk-auth-key-v1');
+
+/**
+ * Derives an independent 256-bit Zero-Knowledge authentication key (`auth_key`)
+ * from `masterKey` using HKDF-SHA256 with domain separation (ADR-020).
+ *
+ * HKDF is one-way (PRF): knowledge of `auth_key` or `SHA-256(auth_key)`
+ * never reveals `masterKey` and cannot decrypt the vault.
+ */
+export async function deriveAuthKey(masterKey: CryptoKey): Promise<string> {
+  const rawMasterBuffer = await crypto.subtle.exportKey('raw', masterKey);
+  const rawMasterBytes = new Uint8Array(rawMasterBuffer);
+
+  try {
+    const hkdfBaseKey = await crypto.subtle.importKey(
+      'raw',
+      rawMasterBytes as unknown as BufferSource,
+      'HKDF',
+      false,
+      ['deriveBits']
+    );
+
+    const derivedBits = await crypto.subtle.deriveBits(
+      {
+        name: 'HKDF',
+        hash: 'SHA-256',
+        salt: ZK_AUTH_HKDF_SALT as unknown as ArrayBuffer,
+        info: ZK_AUTH_HKDF_INFO as unknown as ArrayBuffer,
+      },
+      hkdfBaseKey,
+      256
+    );
+
+    const derivedBytes = new Uint8Array(derivedBits);
+    let binary = '';
+    for (let i = 0; i < derivedBytes.byteLength; i++) {
+      binary += String.fromCharCode(derivedBytes[i]);
+    }
+    const authKeyBase64 = btoa(binary);
+    derivedBytes.fill(0);
+    return authKeyBase64;
+  } finally {
+    rawMasterBytes.fill(0);
+  }
+}
 
 /**
  * Generates a cryptographically secure 16-byte (128-bit) salt.

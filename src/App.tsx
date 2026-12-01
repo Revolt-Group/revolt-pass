@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useTransition, useMemo, useRef } from 'react';
+import { useState, useEffect, useCallback, useTransition, useMemo, useRef, lazy, Suspense } from 'react';
 import {
   Shield,
   ShieldAlert,
@@ -36,8 +36,14 @@ import {
   saveUserConfig,
   updateSessionToken,
 } from './lib/storage/idb.ts';
-import { deriveMasterKey, generateSalt } from './lib/crypto/kdf.ts';
+import { deriveMasterKey, deriveAuthKey, generateSalt } from './lib/crypto/kdf.ts';
 import { encryptVault, decryptVault, moveToTrash, restoreFromTrash } from './lib/crypto/vault.ts';
+import {
+  decryptFolderRecords,
+  fetchRemoteFolders,
+  createRemoteFolder,
+  deleteRemoteFolder,
+} from './lib/crypto/folders.ts';
 import {
   checkWebAuthnSupport,
   registerPlatformPasskey,
@@ -57,30 +63,45 @@ import {
 import { AutoLockManager } from './lib/security/autoLock.ts';
 
 import { VaultList } from './components/VaultList.tsx';
-import { QrModal } from './components/QrModal.tsx';
-import { PasswordGeneratorModal } from './components/PasswordGeneratorModal.tsx';
 import { CommandPalette } from './components/CommandPalette.tsx';
-import { BackupModal } from './components/BackupModal.tsx';
 import { EditAccountModal } from './components/EditAccountModal.tsx';
-import { SecurityModal } from './components/SecurityModal.tsx';
-import { EmergencyKitModal } from './components/EmergencyKitModal.tsx';
-import { ShareItemModal } from './components/ShareItemModal.tsx';
 import {
   fetchReceivedSharedItems,
   rejectSharedItem,
+  rewrapUserECDHKeyIfPresent,
   updateSharedVaultItem,
 } from './lib/sync/sharingClient.ts';
 import {
+  fetchDuressEnvelopeFromServer,
   loadLocalDuressEnvelope,
   resetToChaffDuressEnvelope,
+  saveLocalDuressEnvelope,
+  syncDuressEnvelopeToServer,
   triggerSilentDuressAuditAlert,
   tryUnlockDuressEnvelope,
 } from './lib/security/duressVault.ts';
 
-import type { VaultItem, VaultItemType, LocalUserConfig, SyncStatus } from './types/vault.ts';
+import type { VaultItem, VaultItemType, LocalUserConfig, SyncStatus, Folder } from './types/vault.ts';
 import type { ApiResponse } from './worker/types.ts';
 import { VERSION_NAME } from './constants/version.ts';
 import { useTranslation, LanguageSwitcher } from './i18n/index.ts';
+
+const QrModal = lazy(() => import('./components/QrModal.tsx').then((m) => ({ default: m.QrModal })));
+const PasswordGeneratorModal = lazy(() =>
+  import('./components/PasswordGeneratorModal.tsx').then((m) => ({ default: m.PasswordGeneratorModal }))
+);
+const BackupModal = lazy(() =>
+  import('./components/BackupModal.tsx').then((m) => ({ default: m.BackupModal }))
+);
+const SecurityModal = lazy(() =>
+  import('./components/SecurityModal.tsx').then((m) => ({ default: m.SecurityModal }))
+);
+const EmergencyKitModal = lazy(() =>
+  import('./components/EmergencyKitModal.tsx').then((m) => ({ default: m.EmergencyKitModal }))
+);
+const ShareItemModal = lazy(() =>
+  import('./components/ShareItemModal.tsx').then((m) => ({ default: m.ShareItemModal }))
+);
 
 type AppScreen = 'loading' | 'register' | 'locked' | 'unlocked';
 type AuthMode = 'login' | 'register';
@@ -111,6 +132,7 @@ export function App() {
   const [sharingItem, setSharingItem] = useState<VaultItem | null>(null);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [receivedSharedItems, setReceivedSharedItems] = useState<VaultItem[]>([]);
+  const [folders, setFolders] = useState<Folder[]>([]);
   const isDuressSessionRef = useRef(false);
 
   const displayItems = useMemo(
@@ -138,7 +160,14 @@ export function App() {
 
   // Mutable reference to masterKey for network listeners without re-triggering init effects
   const masterKeyRef = useRef<CryptoKey | null>(null);
-  masterKeyRef.current = masterKey;
+  useEffect(() => {
+    masterKeyRef.current = masterKey;
+  }, [masterKey]);
+
+  const tRef = useRef(t);
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   const [, startTransition] = useTransition();
 
@@ -330,11 +359,11 @@ export function App() {
 
       const unsubNet = initNetworkSyncListeners(
         () => {
-          toast.info(t('toasts.connectionRestored'));
+          toast.info(tRef.current('toasts.connectionRestored'));
           if (masterKeyRef.current) pushLocalVault('', masterKeyRef.current);
         },
         () => {
-          toast.warning(t('toasts.offlineMode'));
+          toast.warning(tRef.current('toasts.offlineMode'));
         }
       );
 
@@ -455,25 +484,6 @@ export function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [screen]);
 
-  // Master access toggle shortcut: Ctrl + Shift + U (or Cmd + Shift + U)
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'U' || e.key === 'u')) {
-        e.preventDefault();
-        setIsMasterAccessUnlocked((prev) => {
-          const next = !prev;
-          if (next) {
-            toast.info(t('auth.masterAccessUnlocked'));
-          }
-          return next;
-        });
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [t]);
-
   // -------------------------------------------------------------------------
   // 2. Login / Existing Vault Linking (Multi-Device)
   // -------------------------------------------------------------------------
@@ -516,20 +526,56 @@ export function App() {
 
       const { user_id, kdf_salt, kdf_algorithm = 'pbkdf2' } = saltData.data;
 
-      // 2. Derive MasterKey via Argon2id (or PBKDF2 if legacy)
+      // 2. Derive MasterKey and HKDF Zero-Knowledge auth_key (ADR-020)
       const saltBytes = Uint8Array.from(atob(kdf_salt), (c) => c.charCodeAt(0));
       const key = await deriveMasterKey(loginPassword, saltBytes, {
         algorithm: kdf_algorithm,
         iterations: kdf_algorithm === 'argon2id' ? 3 : 600000,
         memorySize: 65536,
       });
+      const authKey = await deriveAuthKey(key);
 
-      // 3. Download encrypted vault from Cloudflare D1
+      // 3. Authenticate session first via auth_key verifier (ADR-020)
+      let sessionToken: string | undefined;
+      let verifierEnrolled = true;
+      const sesRes = await fetch('/api/auth/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-User-Id': user_id },
+        body: JSON.stringify({ user_id, auth_key: authKey }),
+      });
+
+      if (sesRes.status === 401) {
+        throw new Error('Contraseña Maestra incorrecta');
+      }
+      if (!sesRes.ok) {
+        throw new Error('No se pudo establecer la sesión con el servidor.');
+      }
+
+      const sesData = (await sesRes.json()) as ApiResponse<{
+        session_token: string;
+        verifier_enrolled?: boolean;
+      }>;
+      if (sesData.data?.session_token) {
+        sessionToken = sesData.data.session_token;
+      }
+      verifierEnrolled = sesData.data?.verifier_enrolled !== false;
+
+      if (!sessionToken) {
+        throw new Error('El servidor no devolvió un token de sesión válido.');
+      }
+
+      // 4. Download encrypted vault from Cloudflare D1 using authenticated session token
       const vaultRes = await fetch('/api/vault', {
         headers: {
           'X-User-Id': user_id,
+          'X-Session-Token': sessionToken,
         },
       });
+
+      const rotatedOnVault = vaultRes.headers?.get?.('X-New-Session-Token');
+      if (rotatedOnVault) {
+        sessionToken = rotatedOnVault;
+      }
 
       if (!vaultRes.ok) {
         throw new Error('No se pudo descargar la bóveda desde el servidor.');
@@ -549,7 +595,7 @@ export function App() {
 
       const remoteVault = vaultData.data;
 
-      // 4. Attempt to decrypt vault with derived key (Zero-Knowledge verification)
+      // 5. Attempt to decrypt vault with derived key (Zero-Knowledge verification)
       let decryptedItems: VaultItem[] = [];
       try {
         decryptedItems = await decryptVault(
@@ -561,23 +607,40 @@ export function App() {
         throw new Error('Contraseña Maestra incorrecta');
       }
 
-      // 5. Establish active session token upon login
-      let sessionToken: string | undefined;
-      try {
-        const sesRes = await fetch('/api/auth/session', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-User-Id': user_id },
-          body: JSON.stringify({ user_id }),
-        });
-        if (sesRes.ok) {
-          const sesData = (await sesRes.json()) as ApiResponse<{ session_token: string }>;
-          if (sesData.data?.session_token) {
-            sessionToken = sesData.data.session_token;
+      // 5b. Auto-enroll ZK verifier for legacy pre-v2.5.1 accounts after local decryption succeeds
+      if (!verifierEnrolled) {
+        try {
+          const enrollRes = await fetch('/api/auth/session', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-User-Id': user_id,
+              'X-Session-Token': sessionToken,
+            },
+            body: JSON.stringify({
+              user_id,
+              session_token: sessionToken,
+              auth_key: authKey,
+              enroll_verifier: true,
+            }),
+          });
+          if (enrollRes.ok) {
+            const enrollJson = (await enrollRes.json()) as ApiResponse<{ session_token?: string }>;
+            if (enrollJson.data?.session_token) {
+              sessionToken = enrollJson.data.session_token;
+            }
           }
+        } catch {
+          // Non-blocking
         }
-      } catch {
-        // Non-blocking
       }
+
+      // 5c. Fetch remote Duress/Chaff envelope if stored in D1
+      fetchDuressEnvelopeFromServer(user_id, sessionToken).then((remoteDuress) => {
+        if (remoteDuress) {
+          saveLocalDuressEnvelope(remoteDuress);
+        }
+      }).catch(() => {});
 
       // 6. Save profile and vault into local IndexedDB
       const config: LocalUserConfig = {
@@ -626,6 +689,8 @@ export function App() {
               iterations: 3,
               memorySize: 65536,
             });
+            const newAuthKey = await deriveAuthKey(newMasterKey);
+            const rewrappedEcdh = await rewrapUserECDHKeyIfPresent(config, key, newMasterKey);
 
             const enc = await encryptVault(cleanItems, newMasterKey, remoteVault.version + 1);
 
@@ -639,8 +704,10 @@ export function App() {
               body: JSON.stringify({
                 kdf_salt: newSaltBase64,
                 kdf_algorithm: 'argon2id',
+                auth_key: newAuthKey,
                 encrypted_blob: enc.encryptedBlob,
                 iv: enc.iv,
+                ...(rewrappedEcdh ? { wrapped_ecdh_private_key: JSON.stringify(rewrappedEcdh) } : {}),
               }),
             });
 
@@ -660,6 +727,7 @@ export function App() {
                 kdf_salt: newSaltBase64,
                 kdf_algorithm: 'argon2id',
                 wrapped_master_key: updatedWrappedKey,
+                ...(rewrappedEcdh ? { wrapped_ecdh_private_key: rewrappedEcdh } : {}),
               };
               await saveUserConfig(updatedCfg);
               await saveLocalVault({
@@ -718,7 +786,7 @@ export function App() {
 
     setIsAuthenticating(true);
     try {
-      // 1. Generate 16-byte salt and derive MasterKey via Web Worker (Argon2id 64MB / 3 iterations)
+      // 1. Generate 16-byte salt and derive MasterKey + auth_key via Web Worker (Argon2id 64MB / 3 iterations)
       const salt = generateSalt(16);
       let binarySalt = '';
       for (let i = 0; i < salt.length; i++) binarySalt += String.fromCharCode(salt[i]);
@@ -728,6 +796,13 @@ export function App() {
         iterations: 3,
         memorySize: 65536,
       });
+      const authKey = await deriveAuthKey(key);
+
+      // Ensure local 16 KiB Chaff envelope exists and persist it alongside registration
+      let chaffEnvelope = loadLocalDuressEnvelope();
+      if (!chaffEnvelope) {
+        chaffEnvelope = await resetToChaffDuressEnvelope();
+      }
 
       // 2. Encrypt empty initial vault
       const initialEnc = await encryptVault([], key, 1);
@@ -742,8 +817,10 @@ export function App() {
           username: cleanUsername,
           kdf_salt: saltBase64,
           kdf_algorithm: 'argon2id',
+          auth_key: authKey,
           encrypted_blob: initialEnc.encryptedBlob,
           iv: initialEnc.iv,
+          duress_envelope: JSON.stringify(chaffEnvelope),
         }),
       });
 
@@ -803,7 +880,10 @@ export function App() {
   // Session & Passkey Synchronization Helpers
   // -------------------------------------------------------------------------
   const syncSessionAndDevice = useCallback(
-    async (cfg: LocalUserConfig, options?: { passkeyId?: string }) => {
+    async (
+      cfg: LocalUserConfig,
+      options?: { passkeyId?: string; authKey?: string; enrollVerifier?: boolean }
+    ) => {
       if (!cfg.user_id) return cfg;
       try {
         const headers: Record<string, string> = {
@@ -822,6 +902,8 @@ export function App() {
             session_token: cfg.session_token,
             device_name: cfg.device_name,
             passkey_id: options?.passkeyId,
+            auth_key: options?.authKey,
+            enroll_verifier: options?.enrollVerifier,
           }),
         });
 
@@ -972,6 +1054,8 @@ export function App() {
               iterations: 3,
               memorySize: 65536,
             });
+            const newAuthKey = await deriveAuthKey(newMasterKey);
+            const rewrappedEcdh = await rewrapUserECDHKeyIfPresent(userConfig, key, newMasterKey);
 
             const nextVersion = activeVaultVersion + 1;
             const enc = await encryptVault(cleanItems, newMasterKey, nextVersion);
@@ -986,8 +1070,10 @@ export function App() {
               body: JSON.stringify({
                 kdf_salt: newSaltBase64,
                 kdf_algorithm: 'argon2id',
+                auth_key: newAuthKey,
                 encrypted_blob: enc.encryptedBlob,
                 iv: enc.iv,
+                ...(rewrappedEcdh ? { wrapped_ecdh_private_key: JSON.stringify(rewrappedEcdh) } : {}),
               }),
             });
 
@@ -1007,6 +1093,7 @@ export function App() {
                 kdf_salt: newSaltBase64,
                 kdf_algorithm: 'argon2id',
                 wrapped_master_key: updatedWrappedKey,
+                ...(rewrappedEcdh ? { wrapped_ecdh_private_key: rewrappedEcdh } : {}),
               };
               await saveUserConfig(updatedCfg);
               await saveLocalVault({
@@ -1028,10 +1115,26 @@ export function App() {
         })();
       }
 
-      // 5. Refresh or touch active session in background without creating duplicates
-      syncSessionAndDevice(userConfig).catch(() => {});
+      // 5. Refresh or touch active session in background (and enroll ZK verifier for legacy accounts)
+      deriveAuthKey(key)
+        .then((authKey) => syncSessionAndDevice(userConfig, { authKey, enrollVerifier: true }))
+        .catch(() => syncSessionAndDevice(userConfig).catch(() => {}));
       if (userConfig.webauthn_credential_id) {
         syncLocalPasskey(userConfig).catch(() => {});
+      }
+
+      // Sync Duress/Chaff envelope with D1 if missing remotely
+      const localDuress = loadLocalDuressEnvelope();
+      if (localDuress && userConfig.session_token) {
+        fetchDuressEnvelopeFromServer(userConfig.user_id, userConfig.session_token)
+          .then((remote) => {
+            if (!remote) {
+              return syncDuressEnvelopeToServer(userConfig.user_id, userConfig.session_token, localDuress);
+            }
+            saveLocalDuressEnvelope(remote);
+            return true;
+          })
+          .catch(() => {});
       }
 
       // 6. Attempt remote synchronization in the background
@@ -1110,7 +1213,17 @@ export function App() {
       }
 
       // 3. Refresh or touch active session and record passkey usage timestamp
-      syncSessionAndDevice(userConfig, { passkeyId: userConfig.webauthn_credential_id }).catch(() => {});
+      deriveAuthKey(key)
+        .then((authKey) =>
+          syncSessionAndDevice(userConfig, {
+            passkeyId: userConfig.webauthn_credential_id,
+            authKey,
+            enrollVerifier: true,
+          })
+        )
+        .catch(() =>
+          syncSessionAndDevice(userConfig, { passkeyId: userConfig.webauthn_credential_id }).catch(() => {})
+        );
       syncLocalPasskey(userConfig).catch(() => {});
 
       pullRemoteVault('', key).then((res) => {
@@ -1185,6 +1298,7 @@ export function App() {
     isDuressSessionRef.current = false;
     setMasterKey(null);
     setReceivedSharedItems([]);
+    setFolders([]);
     setScreen('locked');
     toast.info(t('toasts.lockedManual'));
   }, [t]);
@@ -1203,44 +1317,115 @@ export function App() {
     }
   }, [userConfig, masterKey]);
 
-  useEffect(() => {
-    if (screen === 'unlocked' && masterKey && userConfig?.session_token) {
-      refreshSharedItems();
+  const refreshFolders = useCallback(async () => {
+    if (isDuressSessionRef.current || !userConfig || !masterKey) return;
+    if (userConfig.cached_folders && userConfig.cached_folders.length > 0) {
+      const offlineFolders = await decryptFolderRecords(
+        userConfig.cached_folders,
+        userConfig.user_id,
+        masterKey
+      );
+      setFolders(offlineFolders);
     }
-  }, [screen, masterKey, userConfig?.session_token, refreshSharedItems]);
+    const remote = await fetchRemoteFolders(userConfig, masterKey);
+    if (remote) {
+      setFolders(remote.folders);
+      const updatedCfg: LocalUserConfig = {
+        ...userConfig,
+        cached_folders: remote.rawRecords.map((r) => ({
+          id: r.id,
+          encrypted_name: r.encrypted_name,
+          created_at: r.created_at,
+        })),
+      };
+      await saveUserConfig(updatedCfg).catch(() => {});
+      setUserConfig(updatedCfg);
+    }
+  }, [userConfig, masterKey]);
+
+  useEffect(() => {
+    if (screen !== 'unlocked' || !masterKey || !userConfig?.session_token) return;
+    let active = true;
+    void (async () => {
+      await Promise.resolve();
+      if (!active) return;
+      await refreshSharedItems();
+      await refreshFolders();
+    })();
+    return () => {
+      active = false;
+    };
+  }, [screen, masterKey, userConfig?.session_token, refreshSharedItems, refreshFolders]);
 
   // -------------------------------------------------------------------------
   // 8. Account Persistence & Updates
   // -------------------------------------------------------------------------
-  const persistVaultChanges = async (newItems: VaultItem[]) => {
-    if (!masterKey || !userConfig) return;
-    if (isDuressSessionRef.current) {
+  const persistVaultChanges = useCallback(
+    async (newItems: VaultItem[]) => {
+      if (!masterKey || !userConfig) return;
+      if (isDuressSessionRef.current) {
+        setItems(newItems);
+        return;
+      }
+
+      const newVersion = vaultVersion + 1;
+      setVaultVersion(newVersion);
       setItems(newItems);
-      return;
-    }
 
-    const newVersion = vaultVersion + 1;
-    setVaultVersion(newVersion);
-    setItems(newItems);
+      try {
+        const enc = await encryptVault(newItems, masterKey, newVersion);
+        await saveLocalVault({
+          user_id: userConfig.user_id,
+          encrypted_blob: enc.encryptedBlob,
+          iv: enc.iv,
+          version: newVersion,
+          updated_at: enc.updatedAt,
+          sync_status: 'dirty',
+        });
 
-    try {
-      const enc = await encryptVault(newItems, masterKey, newVersion);
-      await saveLocalVault({
-        user_id: userConfig.user_id,
-        encrypted_blob: enc.encryptedBlob,
-        iv: enc.iv,
-        version: newVersion,
-        updated_at: enc.updatedAt,
-        sync_status: 'dirty',
-      });
+        // Trigger asynchronous synchronization to Cloudflare D1
+        pushLocalVault('', masterKey).catch(() => {});
+      } catch (err: unknown) {
+        console.error('Error al persistir cambios de la bóveda:', err);
+        toast.error(t('toasts.saveChangesError'));
+      }
+    },
+    [masterKey, userConfig, vaultVersion, t]
+  );
 
-      // Trigger asynchronous synchronization to Cloudflare D1
-      pushLocalVault('', masterKey).catch(() => {});
-    } catch (err: unknown) {
-      console.error('Error al persistir cambios de la bóveda:', err);
-      toast.error(t('toasts.saveChangesError'));
-    }
-  };
+  const handleCreateFolder = useCallback(
+    async (name: string): Promise<Folder | null> => {
+      if (!userConfig || !masterKey || isDuressSessionRef.current) return null;
+      try {
+        const res = await createRemoteFolder(userConfig, name, masterKey);
+        if (res) {
+          setFolders((prev) => [...prev, res.folder]);
+          toast.success(`Carpeta "${res.folder.name}" creada`);
+          return res.folder;
+        }
+      } catch (err: unknown) {
+        toast.error(err instanceof Error ? err.message : 'Error al crear carpeta');
+      }
+      return null;
+    },
+    [userConfig, masterKey]
+  );
+
+  const handleDeleteFolder = useCallback(
+    async (folderId: string) => {
+      if (!userConfig || isDuressSessionRef.current) return;
+      const ok = await deleteRemoteFolder(userConfig, folderId);
+      if (ok) {
+        setFolders((prev) => prev.filter((f) => f.id !== folderId));
+        const updatedItems = items.map((it) =>
+          it.folder_id === folderId ? { ...it, folder_id: undefined, updated_at: Date.now() } : it
+        );
+        await persistVaultChanges(updatedItems);
+        toast.info('Carpeta eliminada');
+      }
+    },
+    [userConfig, items, persistVaultChanges]
+  );
 
   const handleSaveNewAccount = async (newItem: VaultItem) => {
     startTransition(async () => {
@@ -1410,7 +1595,7 @@ export function App() {
     } finally {
       setIsManualSyncing(false);
     }
-  }, [masterKey, items, isManualSyncing, t]);
+  }, [masterKey, items, isManualSyncing, persistVaultChanges, t]);
 
   // -------------------------------------------------------------------------
   // RENDER: INITIAL LOADING SCREEN
@@ -2152,6 +2337,9 @@ export function App() {
       <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 md:py-8 overflow-x-hidden">
         <VaultList
           items={displayItems}
+          folders={folders}
+          onCreateFolder={handleCreateFolder}
+          onDeleteFolder={handleDeleteFolder}
           onTogglePin={handleTogglePin}
           onDelete={handleMoveToTrash}
           onRestore={handleRestoreFromTrash}
@@ -2173,90 +2361,108 @@ export function App() {
         {t('auth.footerNotice')}
       </footer>
 
-      {/* Floating Modals */}
-      <QrModal
-        isOpen={isQrModalOpen}
-        onClose={() => setIsQrModalOpen(false)}
-        onSaveAccount={handleSaveNewAccount}
-      />
+      {/* Floating Modals (Lazy-loaded chunks for optimal initial bundle) */}
+      <Suspense fallback={null}>
+        {isQrModalOpen && (
+          <QrModal
+            isOpen={isQrModalOpen}
+            onClose={() => setIsQrModalOpen(false)}
+            onSaveAccount={handleSaveNewAccount}
+          />
+        )}
 
-      <EditAccountModal
-        item={editingItem}
-        isOpen={isEditModalOpen}
-        onClose={() => setIsEditModalOpen(false)}
-        onSave={handleSaveItem}
-        initialType={createInitialType}
-        onOpenQrScanner={() => setIsQrModalOpen(true)}
-        onShare={handleOpenShareItem}
-      />
-
-      <ShareItemModal
-        isOpen={isShareModalOpen}
-        item={sharingItem}
-        userConfig={userConfig}
-        masterKey={masterKey}
-        onClose={() => {
-          setIsShareModalOpen(false);
-          setSharingItem(null);
-        }}
-        onSharedSuccess={(recipient) => {
-          toast.success(`Secreto compartido con @${recipient}`);
-        }}
-        onUserConfigUpdated={(cfg) => setUserConfig(cfg)}
-      />
-
-      <PasswordGeneratorModal
-        isOpen={isGeneratorOpen}
-        onClose={() => setIsGeneratorOpen(false)}
-      />
-
-      <BackupModal
-        isOpen={isBackupOpen}
-        onClose={() => setIsBackupOpen(false)}
-        items={items}
-        masterKey={masterKey}
-        kdfSalt={userConfig?.kdf_salt || ''}
-        onVaultRestored={handleVaultRestored}
-      />
-
-      {isSecurityOpen && userConfig && (
-        <SecurityModal
-          isOpen={isSecurityOpen}
-          onClose={() => setIsSecurityOpen(false)}
-          userId={userConfig.user_id}
-          sessionToken={userConfig.session_token}
-          userConfig={userConfig}
-          masterKey={masterKey}
-          onConfigUpdated={(cfg) => setUserConfig(cfg)}
-          items={items}
-          onOpenBackup={() => {
-            setIsSecurityOpen(false);
-            setIsBackupOpen(true);
-          }}
-          onOpenEmergencyKit={() => {
-            setIsEmergencyKitOpen(true);
-          }}
-          onVaultRestored={(restoredItems, version) => {
-            setItems(restoredItems);
-            setVaultVersion(version);
-          }}
-          onSelectAccount={(account) => {
-            setIsSecurityOpen(false);
-            setEditingItem(account);
-            setIsEditModalOpen(true);
-          }}
-          onSharedItemsChanged={refreshSharedItems}
+        <EditAccountModal
+          item={editingItem}
+          isOpen={isEditModalOpen}
+          onClose={() => setIsEditModalOpen(false)}
+          onSave={handleSaveItem}
+          initialType={createInitialType}
+          folders={folders}
+          onCreateFolder={handleCreateFolder}
+          onOpenQrScanner={() => setIsQrModalOpen(true)}
+          onShare={handleOpenShareItem}
         />
-      )}
 
-      <EmergencyKitModal
-        isOpen={isEmergencyKitOpen}
-        onClose={() => setIsEmergencyKitOpen(false)}
-        userId={userConfig?.user_id || ''}
-        username={userConfig?.username || ''}
-        vaultVersion={vaultVersion}
-        kdfAlgorithm={userConfig?.kdf_algorithm || 'argon2id'}
-      />
+        {isShareModalOpen && (
+          <ShareItemModal
+            isOpen={isShareModalOpen}
+            item={sharingItem}
+            userConfig={userConfig}
+            masterKey={masterKey}
+            onClose={() => {
+              setIsShareModalOpen(false);
+              setSharingItem(null);
+            }}
+            onSharedSuccess={(recipient) => {
+              toast.success(`Secreto compartido con @${recipient}`);
+            }}
+            onUserConfigUpdated={(cfg) => setUserConfig(cfg)}
+          />
+        )}
+
+        {isGeneratorOpen && (
+          <PasswordGeneratorModal
+            isOpen={isGeneratorOpen}
+            onClose={() => setIsGeneratorOpen(false)}
+          />
+        )}
+
+        {isBackupOpen && (
+          <BackupModal
+            isOpen={isBackupOpen}
+            onClose={() => setIsBackupOpen(false)}
+            items={items}
+            masterKey={masterKey}
+            kdfSalt={userConfig?.kdf_salt || ''}
+            onVaultRestored={handleVaultRestored}
+          />
+        )}
+
+        {isSecurityOpen && userConfig && (
+          <SecurityModal
+            isOpen={isSecurityOpen}
+            onClose={() => setIsSecurityOpen(false)}
+            userId={userConfig.user_id}
+            sessionToken={userConfig.session_token}
+            userConfig={userConfig}
+            masterKey={masterKey}
+            onConfigUpdated={(cfg) => setUserConfig(cfg)}
+            onMasterKeyUpdated={(newKey, newVer) => {
+              setMasterKey(newKey);
+              setVaultVersion(newVer);
+            }}
+            items={items}
+            onOpenBackup={() => {
+              setIsSecurityOpen(false);
+              setIsBackupOpen(true);
+            }}
+            onOpenEmergencyKit={() => {
+              setIsEmergencyKitOpen(true);
+            }}
+            onVaultRestored={(restoredItems, version) => {
+              setItems(restoredItems);
+              setVaultVersion(version);
+            }}
+            onSelectAccount={(account) => {
+              setIsSecurityOpen(false);
+              setEditingItem(account);
+              setIsEditModalOpen(true);
+            }}
+            onSharedItemsChanged={refreshSharedItems}
+          />
+        )}
+
+        {isEmergencyKitOpen && (
+          <EmergencyKitModal
+            isOpen={isEmergencyKitOpen}
+            onClose={() => setIsEmergencyKitOpen(false)}
+            userId={userConfig?.user_id || ''}
+            username={userConfig?.username || ''}
+            vaultVersion={vaultVersion}
+            kdfAlgorithm={userConfig?.kdf_algorithm || 'argon2id'}
+          />
+        )}
+      </Suspense>
 
       <CommandPalette
         isOpen={isCmdPaletteOpen}

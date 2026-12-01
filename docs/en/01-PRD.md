@@ -4,7 +4,7 @@
 | Metadata | Detail |
 | :--- | :--- |
 | **Document Identifier** | `RP-PRD-001` |
-| **Version** | `2.5.0-PROD` |
+| **Version** | `2.5.1-PROD` |
 | **Status** | Approved / Canonical Specification |
 | **Organization** | Revolt Group |
 | **Production Domain** | `https://<your-domain-or-subdomain>.workers.dev` |
@@ -44,12 +44,12 @@ The design and development of Revolt Pass is strictly governed by five engineeri
 
 ## 3. Product Scope Management
 
-### 3.1 In-Scope (Committed and Implemented Scope v1.0 — v2.0.0)
+### 3.1 In-Scope (Committed and Implemented Scope v1.0 — v2.5.1)
 * **Polymorphic Secrets Suite (v2.0.0):** Full canonical support for 6 secret types: `totp`, `login` (with username, password, CSPRNG generator, URLs, embedded 2FA token, and chronological password history), `card` (card number, cardholder, expiration, CVV/PIN with automatic brand detection), `note` (secure Markdown), `server_key` (host, port, username, public key, private key, and passphrase), and `identity` (titles, names, IDs/passports, emails, phone numbers, and addresses).
-* **Per-Item Envelope Encryption (`item_key`):** Each item holds an independent 32-byte AES-256 symmetric key wrapped under the master key, guaranteeing granular secret isolation and readiness for asymmetric sharing (v2.5).
+* **Per-Item Envelope Encryption (`item_key`):** Each item holds an independent 32-byte AES-256 symmetric key wrapped under the master key, guaranteeing granular secret isolation and readiness for asymmetric sharing (v2.5.0).
 * **30-Day Trash Bin with Cryptographic Auto-Purge:** Soft deletion with `deleted_at` timestamp, countdown display, 1-click restore, and automated permanent destruction after 30 days leaving zero residual leakage in the ciphertext.
 * **Historical Snapshots in Cloudflare D1 & Optimistic Rollback:** Transactional archiving of the last 5 vault versions in the D1 `vault_snapshots` table. 1-click restoration via `POST /api/vault/restore/:vault_version` assigning `version = current.version + 1` to preserve optimistic concurrency control consistency.
-* **Printable Physical Emergency Kit:** 100% client-side offline vector SVG recovery sheet generator featuring the encrypted vault payload QR code and handwritten master password box without external network requests (`window.print()`).
+* **Printable Physical Emergency Kit:** 100% client-side offline vector SVG recovery sheet generator featuring a quick-recovery instance URL QR code (`instanceUrl`) and handwritten master password box without external network requests (`window.print()`).
 * **TOTP Cryptographic Engine:** Full RFC 6238 support with HMAC-SHA1 and HMAC-SHA256, configurable digits (6 or 8), rotation intervals (default 30s), and pure RFC 4648 Base32 decoder without deprecated external dependencies.
 * **Symmetric Encryption and KDF:** Key derivation via **Argon2id (64 MB RAM, 3 rounds recommended by OWASP 2024)** with backward support and transparent auto-upgrade for legacy **PBKDF2-SHA256 (600,000 iterations)**, and authenticated encryption of the entire vault via AES-256-GCM.
 * **Proactive Zero-Knowledge Alerts:** Real-time native push notifications via Web Push (RFC 8291/8292 with VAPID) and BYOK email alerts (Resend / Cloudflare).
@@ -84,17 +84,19 @@ The design and development of Revolt Pass is strictly governed by five engineeri
   * Service Worker with Workbox configured for aggressive caching of static assets.
   * Local storage via IndexedDB (`idb`).
   * Complete web manifest installable on Windows, macOS, iOS, and Android.
-* **Cloudflare Synchronization:**
-  * REST endpoints on Cloudflare Workers with persistence in Cloudflare D1.
-  * Optimistic concurrency resolution model with version-based conflict detection.
+* **Cloudflare Synchronization & Zero-Knowledge Collaboration:**
+  * REST endpoints on Cloudflare Workers with persistence in Cloudflare D1 (`vaults`, `sessions`, `passkeys`, `audit_logs`, `shared_items`, `folders`).
+  * Optimistic concurrency resolution model with version conflict detection and HKDF-SHA256 authentication verifier (`ADR-020`, `v2.5.1`).
+  * Asymmetric cross-account sharing (`ECDH P-384` + `ECIES`, `ADR-014`, delivered in `v2.5.0`) with MasterKey-wrapped key recovery across devices (`v2.5.1`).
+  * Plausible-deniability Duress Vault with constant-size (`16,400 bytes` Chaff, `ADR-019`, delivered in `v2.5.0`) synced to D1 with real silent alerts and default `argon2id` (`v2.5.1`).
+  * Chrome/Firefox Manifest V3 Browser Extension (`ADR-018`, delivered in `v2.5.0` / installable build in `v2.5.1`) with `eTLD+1` isolation, remote ZK sync, and local PIN unlock.
+  * End-to-end encrypted organizational folders (`GET/POST/DELETE /api/folders`, `v2.5.1`).
+  * Real-time HaveIBeenPwned (HIBP) k-Anonymity SHA-1 breach auditing (`ADR-011`, `v1.3.0` / `v2.5.0`).
 
-### 3.2 Out-of-Scope (Deferred to Later Versions v2.0+)
-* Shared multi-family vaults or corporate LDAP/SSO directories (deferred to v3.0+; asymmetric zero-knowledge item sharing between accounts is formally scheduled for **Milestone v2.5** under ECDH P-384 / ADR-014).
-* Browser extension for Chromium/Firefox with script injection into third-party pages (scheduled for **Milestone v2.1**).
-* Native compiled desktop application with direct OS hardware security integration in Rust (scheduled for **Milestone v2.2**).
-* Terminal CLI tool (`rpctl`) with process memory secret injection (scheduled for **Milestone v2.3**).
-* Duress password and decoy vault (scheduled for **Milestone v2.4**).
-* Real-time HaveIBeenPwned (HIBP) API integration for bulk password auditing (implemented in v1.3.0 under k-Anonymity / ADR-011).
+### 3.2 Out-of-Scope (Deferred to Upcoming Versions v2.6.0 / v2.7.0 / v3.0.0+)
+* Terminal CLI tool (`rpctl`) with process memory secret injection and SSH Agent (scheduled for **Milestone v2.6.0**).
+* Native compiled desktop application (`Tauri v2`) with direct OS Windows Hello / Touch ID hardware integration in Rust and signed auto-updater (scheduled for **Milestone v2.7.0**).
+* Decoupled Self-Hosted Backend (`Docker Compose / VPS`), multi-tenant organizational vaults, or corporate LDAP/SSO directories (deferred to **Milestone v3.0.0+**).
 * Proprietary U2F hardware token support not implementing standard FIDO2/WebAuthn layers.
 
 ---
@@ -234,7 +236,7 @@ The design and development of Revolt Pass is strictly governed by five engineeri
 ### FR-22: Physical Printable Emergency Kit
 * **FR-22.1:** The user can generate a printable physical emergency recovery kit at any time from the security modal.
 * **FR-22.2:** 100% offline client-side generation: The HTML document is generated locally in memory and triggered via `window.print()` without making external third-party requests.
-* **FR-22.3:** The sheet includes a high-definition vector SVG QR code with the current encrypted vault payload (`vault_data`), step-by-step restoration instructions, and a high-visibility physical box for handwritten Master Password storage.
+* **FR-22.3:** The sheet includes a high-definition vector SVG QR code encoding the quick-recovery instance URL (`instanceUrl`), step-by-step restoration instructions, and a high-visibility physical box for handwritten Master Password storage.
 * **FR-22.4:** Under strict Zero-Knowledge rules, Master Passwords and derived cryptographic keys are never rendered in the DOM or encoded in the printed QR.
 
 ---

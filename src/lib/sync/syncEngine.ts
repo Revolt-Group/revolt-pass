@@ -12,6 +12,7 @@ import {
   updateSessionToken,
 } from '../storage/idb.ts';
 import { encryptVault, decryptVault } from '../crypto/vault.ts';
+import { deriveAuthKey } from '../crypto/kdf.ts';
 import { sanitizeBase32 } from '../crypto/base32.ts';
 import type { VaultItem, SyncStatus, EncryptedVaultPayload, RecoveryCode } from '../../types/vault.ts';
 import type { ApiResponse } from '../../worker/types.ts';
@@ -170,16 +171,29 @@ async function attemptSessionRefresh(
   baseUrl: string,
   userId: string,
   deviceName?: string,
-  customFetch = fetch
+  customFetch = fetch,
+  masterKey?: CryptoKey | null
 ): Promise<string | null> {
   try {
+    let authKey: string | undefined;
+    if (masterKey) {
+      try {
+        authKey = await deriveAuthKey(masterKey);
+      } catch {
+        // Non-extractable test key fallback
+      }
+    }
     const res = await customFetch(`${baseUrl}/api/auth/session`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'X-User-Id': userId,
       },
-      body: JSON.stringify({ user_id: userId, device_name: deviceName }),
+      body: JSON.stringify({
+        user_id: userId,
+        device_name: deviceName,
+        ...(authKey ? { auth_key: authKey } : {}),
+      }),
     });
     if (res.ok) {
       const data = (await res.json()) as ApiResponse<{ session_token: string }>;
@@ -254,7 +268,13 @@ export async function pullRemoteVault(
       await updateSessionToken('');
 
       // Attempt silent refresh before declaring revocation
-      const refreshedToken = await attemptSessionRefresh(baseUrl, userConfig.user_id, undefined, fetchFn);
+      const refreshedToken = await attemptSessionRefresh(
+        baseUrl,
+        userConfig.user_id,
+        userConfig.device_name,
+        fetchFn,
+        masterKey
+      );
       if (refreshedToken) {
         headers['X-Session-Token'] = refreshedToken;
         response = await fetchFn(`${baseUrl}/api/vault`, {
@@ -379,7 +399,13 @@ export async function pushLocalVault(
 
     if (response.status === 401) {
       await updateSessionToken('');
-      const refreshedToken = await attemptSessionRefresh(baseUrl, userConfig.user_id, undefined, customFetch);
+      const refreshedToken = await attemptSessionRefresh(
+        baseUrl,
+        userConfig.user_id,
+        userConfig.device_name,
+        customFetch,
+        masterKey
+      );
       if (refreshedToken) {
         headers['X-Session-Token'] = refreshedToken;
         response = await customFetch(`${baseUrl}/api/vault`, {
@@ -460,7 +486,13 @@ export async function resolveConflict(
 
   if (getRes.status === 401) {
     await updateSessionToken('');
-    const refreshedToken = await attemptSessionRefresh(baseUrl, userConfig.user_id, undefined, customFetch);
+    const refreshedToken = await attemptSessionRefresh(
+      baseUrl,
+      userConfig.user_id,
+      userConfig.device_name,
+      customFetch,
+      masterKey
+    );
     if (refreshedToken) {
       getHeaders['X-Session-Token'] = refreshedToken;
       getRes = await customFetch(`${baseUrl}/api/vault`, {

@@ -227,6 +227,8 @@ export interface LocalUserConfig {
   wrapped_master_key?: string;
   ecdh_public_key?: string;
   wrapped_ecdh_private_key?: WrappedECDHPrivateKey;
+  ecdh_private_synced?: boolean;
+  cached_folders?: Array<{ id: string; encrypted_name: string; created_at: number }>;
   auto_lock_minutes: number;
   clipboard_clear_seconds: number;
 }

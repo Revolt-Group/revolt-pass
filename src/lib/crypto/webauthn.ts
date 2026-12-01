@@ -281,7 +281,7 @@ export async function unwrapMasterKey(
     },
     { name: 'AES-GCM', length: 256 },
     extractable,
-    ['encrypt', 'decrypt']
+    ['encrypt', 'decrypt', 'wrapKey', 'unwrapKey']
   );
 
   return masterKey;

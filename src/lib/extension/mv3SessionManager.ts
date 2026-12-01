@@ -15,8 +15,8 @@
 
 import type { VaultItem } from '../../types/vault.ts';
 import { generateTotp, getTotpRemainingSeconds } from '../crypto/totp.ts';
-import { base64ToBytes, decryptVault } from '../crypto/vault.ts';
-import { deriveMasterKeyDirect, type KdfAlgorithm } from '../crypto/kdf.ts';
+import { base64ToBytes, bytesToBase64, decryptVault, generateIv } from '../crypto/vault.ts';
+import { deriveAuthKey, deriveMasterKeyDirect, type KdfAlgorithm } from '../crypto/kdf.ts';
 import {
   isSafeAutofillOrigin,
   matchVaultItemsForTabUrl,
@@ -69,6 +69,28 @@ export interface MatchedCredentialDTO {
   registrableDomain: string;
 }
 
+export interface RemoteVaultSyncConfig {
+  instanceUrl: string;
+  username: string;
+  masterPassword: string;
+}
+
+export interface RemoteVaultSyncResult {
+  instanceUrl: string;
+  userId: string;
+  username: string;
+  snapshot: EncryptedVaultSnapshot;
+  items: VaultItem[];
+  masterKey: CryptoKey;
+}
+
+export type ExtensionFetchFn = (
+  input: string,
+  init?: RequestInit
+) => Promise<Response>;
+
+const EXTENSION_PIN_PBKDF2_ITERATIONS = 600_000;
+
 export type ExtensionResponse<T = unknown> =
   | {
       ok: true;
@@ -84,7 +106,10 @@ export type ExtensionResponse<T = unknown> =
         | 'INSECURE_ORIGIN'
         | 'CROSS_ORIGIN_MISMATCH'
         | 'INVALID_CREDENTIALS'
-        | 'ITEM_NOT_FOUND_OR_UNAUTHORIZED';
+        | 'ITEM_NOT_FOUND_OR_UNAUTHORIZED'
+        | 'NETWORK_ERROR'
+        | 'AUTH_ERROR'
+        | 'PIN_NOT_CONFIGURED';
       message: string;
     };
 
@@ -428,4 +453,309 @@ export class Mv3SessionManager {
       },
     };
   }
+
+  /**
+   * Wraps the currently unlocked MasterKey with a quick local extension PIN
+   * (PBKDF2-SHA256 600k iterations -> AES-256-GCM key wrap).
+   */
+  async wrapActiveMasterKeyWithPin(
+    pin: string
+  ): Promise<ExtensionResponse<PinWrappedKeyRecord>> {
+    if (!this.masterKey) {
+      return {
+        ok: false,
+        status: 'LOCKED',
+        errorCode: 'LOCKED',
+        message: 'Desbloqueá la bóveda antes de configurar un PIN.',
+      };
+    }
+
+    if (pin.trim().length < 4) {
+      return {
+        ok: false,
+        status: 'UNLOCKED',
+        errorCode: 'INVALID_CREDENTIALS',
+        message: 'El PIN debe tener al menos 4 caracteres.',
+      };
+    }
+
+    const pinSalt = crypto.getRandomValues(new Uint8Array(16));
+    const iv = generateIv();
+    const baseKey = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(pin),
+      'PBKDF2',
+      false,
+      ['deriveKey']
+    );
+    const wrapKey = await crypto.subtle.deriveKey(
+      {
+        name: 'PBKDF2',
+        salt: pinSalt as unknown as BufferSource,
+        iterations: EXTENSION_PIN_PBKDF2_ITERATIONS,
+        hash: 'SHA-256',
+      },
+      baseKey,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['wrapKey']
+    );
+
+    const wrappedBuffer = await crypto.subtle.wrapKey(
+      'raw',
+      this.masterKey,
+      wrapKey,
+      { name: 'AES-GCM', iv: iv as unknown as BufferSource }
+    );
+
+    return {
+      ok: true,
+      status: 'UNLOCKED',
+      data: {
+        encryptedRawKeyBase64: bytesToBase64(new Uint8Array(wrappedBuffer)),
+        ivBase64: bytesToBase64(iv),
+        pinSaltBase64: bytesToBase64(pinSalt),
+      },
+    };
+  }
+
+  /**
+   * Unlocks the vault snapshot using a previously configured local extension PIN.
+   */
+  async unlockWithPin(
+    pin: string,
+    pinRecord: PinWrappedKeyRecord,
+    snapshot: Pick<EncryptedVaultSnapshot, 'encrypted_blob' | 'iv'>
+  ): Promise<ExtensionResponse<{ itemCount: number }>> {
+    try {
+      const pinSalt = base64ToBytes(pinRecord.pinSaltBase64);
+      const iv = base64ToBytes(pinRecord.ivBase64);
+      const wrappedRawKey = base64ToBytes(pinRecord.encryptedRawKeyBase64);
+
+      const baseKey = await crypto.subtle.importKey(
+        'raw',
+        new TextEncoder().encode(pin),
+        'PBKDF2',
+        false,
+        ['deriveKey']
+      );
+      const unwrapKey = await crypto.subtle.deriveKey(
+        {
+          name: 'PBKDF2',
+          salt: pinSalt as unknown as BufferSource,
+          iterations: EXTENSION_PIN_PBKDF2_ITERATIONS,
+          hash: 'SHA-256',
+        },
+        baseKey,
+        { name: 'AES-GCM', length: 256 },
+        false,
+        ['unwrapKey']
+      );
+
+      const unwrappedMasterKey = await crypto.subtle.unwrapKey(
+        'raw',
+        wrappedRawKey as unknown as BufferSource,
+        unwrapKey,
+        { name: 'AES-GCM', iv: iv as unknown as BufferSource },
+        { name: 'AES-GCM', length: 256 },
+        true,
+        ['encrypt', 'decrypt', 'wrapKey', 'unwrapKey']
+      );
+
+      return this.unlockWithCryptoKey(unwrappedMasterKey, snapshot);
+    } catch {
+      return {
+        ok: false,
+        status: 'LOCKED',
+        errorCode: 'INVALID_CREDENTIALS',
+        message: 'PIN inválido o clave envuelta corrupta.',
+      };
+    }
+  }
+
+  /**
+   * Synchronizes the encrypted vault snapshot from a Revolt Pass server via
+   * Zero-Knowledge ADR-020 authentication and unlocks it directly in SW RAM.
+   */
+  async syncAndUnlockRemoteVault(
+    config: RemoteVaultSyncConfig,
+    fetchImpl?: ExtensionFetchFn
+  ): Promise<
+    ExtensionResponse<{
+      instanceUrl: string;
+      userId: string;
+      username: string;
+      snapshot: EncryptedVaultSnapshot;
+      itemCount: number;
+    }>
+  > {
+    try {
+      const synced = await syncRemoteVaultSnapshot(config, fetchImpl);
+      await this.setUnlockedSession(synced.masterKey, synced.items);
+      return {
+        ok: true,
+        status: 'UNLOCKED',
+        data: {
+          instanceUrl: synced.instanceUrl,
+          userId: synced.userId,
+          username: synced.username,
+          snapshot: synced.snapshot,
+          itemCount: synced.items.length,
+        },
+      };
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : 'Error al sincronizar con la instancia.';
+      const errorCode =
+        message.startsWith('INSECURE_ORIGIN:')
+          ? 'INSECURE_ORIGIN'
+          : message.startsWith('AUTH_ERROR:')
+          ? 'AUTH_ERROR'
+          : 'NETWORK_ERROR';
+      return {
+        ok: false,
+        status: 'LOCKED',
+        errorCode,
+        message: message.replace(/^(INSECURE_ORIGIN|AUTH_ERROR|NETWORK_ERROR):\s*/, ''),
+      };
+    }
+  }
+}
+
+/**
+ * Fetches KDF parameters, authenticates via ADR-020 `auth_key`, downloads the
+ * remote encrypted vault blob, and verifies decryption locally.
+ */
+export async function syncRemoteVaultSnapshot(
+  config: RemoteVaultSyncConfig,
+  fetchImpl: ExtensionFetchFn = globalThis.fetch.bind(globalThis)
+): Promise<RemoteVaultSyncResult> {
+  const normalizedUrl = config.instanceUrl.trim().replace(/\/+$/, '');
+  if (!isSafeAutofillOrigin(normalizedUrl)) {
+    throw new Error(
+      'INSECURE_ORIGIN: La URL de la instancia debe usar HTTPS (o localhost en desarrollo).'
+    );
+  }
+
+  const cleanUsername = config.username.trim();
+  const saltRes = await fetchImpl(
+    `${normalizedUrl}/api/auth/salt?username=${encodeURIComponent(cleanUsername)}`
+  );
+  if (!saltRes.ok) {
+    throw new Error(
+      `AUTH_ERROR: No se encontró la cuenta "${cleanUsername}" (HTTP ${saltRes.status}).`
+    );
+  }
+
+  const saltJson = (await saltRes.json()) as {
+    success?: boolean;
+    data?: {
+      user_id?: string;
+      kdf_salt?: string;
+      kdf_algorithm?: KdfAlgorithm;
+    };
+  };
+
+  const userId = saltJson.data?.user_id;
+  const kdfSalt = saltJson.data?.kdf_salt;
+  const kdfAlgorithm: KdfAlgorithm = saltJson.data?.kdf_algorithm ?? 'pbkdf2';
+  const kdfIterations = kdfAlgorithm === 'argon2id' ? 3 : 600_000;
+
+  if (!userId || !kdfSalt) {
+    throw new Error('AUTH_ERROR: Parámetros KDF incompletos desde el servidor.');
+  }
+
+  const masterKey = await deriveMasterKeyDirect(
+    config.masterPassword,
+    base64ToBytes(kdfSalt),
+    {
+      algorithm: kdfAlgorithm,
+      iterations: kdfIterations,
+    }
+  );
+  const authKey = await deriveAuthKey(masterKey);
+
+  const sessionRes = await fetchImpl(`${normalizedUrl}/api/auth/session`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      user_id: userId,
+      auth_key: authKey,
+      device_label: 'Revolt Pass MV3 Extension',
+    }),
+  });
+  if (!sessionRes.ok) {
+    throw new Error(
+      `AUTH_ERROR: Credenciales rechazadas por la instancia (HTTP ${sessionRes.status}).`
+    );
+  }
+
+  const sessionJson = (await sessionRes.json()) as {
+    success?: boolean;
+    data?: {
+      session_token?: string;
+      verifier_enrolled?: boolean;
+    };
+  };
+  const sessionToken = sessionJson.data?.session_token;
+  if (!sessionToken) {
+    throw new Error('AUTH_ERROR: El servidor no devolvió token de sesión.');
+  }
+
+  const vaultRes = await fetchImpl(`${normalizedUrl}/api/vault`, {
+    method: 'GET',
+    headers: {
+      'X-User-Id': userId,
+      'X-Session-Token': sessionToken,
+    },
+  });
+  if (!vaultRes.ok) {
+    throw new Error(
+      `AUTH_ERROR: No se pudo descargar la bóveda cifrada (HTTP ${vaultRes.status}).`
+    );
+  }
+
+  const vaultJson = (await vaultRes.json()) as {
+    success?: boolean;
+    data?: {
+      encrypted_blob?: string;
+      iv?: string;
+    };
+  };
+  const encryptedBlob = vaultJson.data?.encrypted_blob;
+  const iv = vaultJson.data?.iv;
+  if (!encryptedBlob || !iv) {
+    throw new Error('AUTH_ERROR: La respuesta del servidor no incluye datos de bóveda.');
+  }
+
+  const items = await decryptVault(encryptedBlob, iv, masterKey);
+
+  // If this was a legacy account without auth_verifier_hash, enroll verifier after local decryption
+  if (sessionJson.data?.verifier_enrolled === false) {
+    await fetchImpl(`${normalizedUrl}/api/auth/session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        user_id: userId,
+        session_token: sessionToken,
+        auth_key: authKey,
+        enroll_verifier: true,
+      }),
+    }).catch(() => undefined);
+  }
+
+  return {
+    instanceUrl: normalizedUrl,
+    userId,
+    username: cleanUsername,
+    snapshot: {
+      encrypted_blob: encryptedBlob,
+      iv,
+      kdf_salt: kdfSalt,
+      kdf_algorithm: kdfAlgorithm,
+      kdf_iterations: kdfIterations,
+    },
+    items,
+    masterKey,
+  };
 }

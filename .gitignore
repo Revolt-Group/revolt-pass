@@ -5,6 +5,7 @@ node_modules/
 
 # Production Build Outputs
 dist/
+dist-extension/
 dist-ssr/
 build/
 *.local
@@ -63,6 +64,7 @@ coverage/
 .nyc_output/
 
 # Internal Reviews & Audits (not for public repo)
+AGENTS.md
 revolt-pass-roadmap-review.md
 revolt-pass-secure-sharing.md
 master_roadmap.md

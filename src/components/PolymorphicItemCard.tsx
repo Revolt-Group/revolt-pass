@@ -60,6 +60,7 @@ export function PolymorphicItemCard({
   // Inline TOTP for Login items with 2FA seed
   const [inlineTotp, setInlineTotp] = useState<string>('------');
   const [inlineRemaining, setInlineRemaining] = useState<number>(30);
+  const [nowTs] = useState(() => Date.now());
 
   const isTrash = typeof item.deleted_at === 'number';
 
@@ -84,8 +85,10 @@ export function PolymorphicItemCard({
 
   useEffect(() => {
     if (totpSeed && item.type === 'login' && !isTrash) {
-      updateInlineTotp();
-      const interval = setInterval(updateInlineTotp, 1000);
+      void Promise.resolve().then(() => updateInlineTotp());
+      const interval = setInterval(() => {
+        void updateInlineTotp();
+      }, 1000);
       return () => clearInterval(interval);
     }
   }, [totpSeed, item.type, isTrash, updateInlineTotp]);
@@ -115,7 +118,7 @@ export function PolymorphicItemCard({
 
   // Remaining days in trash
   const daysInTrash = isTrash
-    ? Math.max(0, 30 - Math.floor((Date.now() - (item.deleted_at || Date.now())) / (24 * 60 * 60 * 1000)))
+    ? Math.max(0, 30 - Math.floor((nowTs - (item.deleted_at || nowTs)) / (24 * 60 * 60 * 1000)))
     : 0;
 
   // ---------------------------------------------------------------------------

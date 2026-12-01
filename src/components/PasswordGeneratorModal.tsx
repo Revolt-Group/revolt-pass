@@ -65,10 +65,12 @@ export function PasswordGeneratorModal({ isOpen, onClose }: PasswordGeneratorMod
   }, [length, includeUpper, includeLower, includeNumbers, includeSymbols, avoidAmbiguous]);
 
   useEffect(() => {
-    if (isOpen) {
+    if (!isOpen) return;
+    const timer = setTimeout(() => {
       generatePassword();
       setIsCopied(false);
-    }
+    }, 0);
+    return () => clearTimeout(timer);
   }, [isOpen, generatePassword]);
 
   // Shannon entropy calculation: E = L * log2(N)

@@ -11,6 +11,7 @@ import type {
   LocalUserConfig,
   SharedItemRecord,
   SharedItemPermission,
+  WrappedECDHPrivateKey,
 } from '../../types/vault.ts';
 import type { ApiResponse } from '../../worker/types.ts';
 import {
@@ -45,11 +46,12 @@ function buildAuthHeaders(userConfig: LocalUserConfig): Record<string, string> {
 }
 
 /**
- * Uploads the user's ECDH P-384 public key (SPKI Base64) to Cloudflare D1.
+ * Uploads the user's ECDH P-384 public key (SPKI Base64) and wrapped private key to Cloudflare D1.
  */
 export async function registerECDHPublicKeyOnServer(
   userConfig: LocalUserConfig,
   publicKeySpki: string,
+  wrappedPrivateKey?: WrappedECDHPrivateKey,
   apiBaseUrl = ''
 ): Promise<boolean> {
   if (!userConfig.user_id || !userConfig.session_token) {
@@ -60,7 +62,12 @@ export async function registerECDHPublicKeyOnServer(
     const res = await fetch(`${apiBaseUrl}/api/users/me/ecdh-key`, {
       method: 'POST',
       headers: buildAuthHeaders(userConfig),
-      body: JSON.stringify({ ecdh_public_key: publicKeySpki }),
+      body: JSON.stringify({
+        ecdh_public_key: publicKeySpki,
+        ...(wrappedPrivateKey
+          ? { wrapped_ecdh_private_key: JSON.stringify(wrappedPrivateKey) }
+          : {}),
+      }),
     });
     return res.ok;
   } catch {
@@ -69,8 +76,75 @@ export async function registerECDHPublicKeyOnServer(
 }
 
 /**
+ * Fetches the current user's own ECDH public key and wrapped private key from Cloudflare D1
+ * so secondary devices recover the exact same P-384 identity without overwriting it.
+ */
+export async function fetchOwnECDHKeyFromServer(
+  userConfig: LocalUserConfig,
+  apiBaseUrl = ''
+): Promise<{
+  ecdh_public_key: string | null;
+  wrapped_ecdh_private_key: WrappedECDHPrivateKey | null;
+} | null> {
+  if (!userConfig.user_id || !userConfig.session_token) {
+    return null;
+  }
+
+  try {
+    const res = await fetch(`${apiBaseUrl}/api/users/me/ecdh-key`, {
+      method: 'GET',
+      headers: buildAuthHeaders(userConfig),
+    });
+    if (!res.ok) return null;
+
+    const json = (await res.json()) as ApiResponse<{
+      ecdh_public_key: string | null;
+      wrapped_ecdh_private_key: string | null;
+    }>;
+
+    if (!json.success || !json.data) return null;
+
+    let parsedWrapped: WrappedECDHPrivateKey | null = null;
+    if (json.data.wrapped_ecdh_private_key) {
+      try {
+        parsedWrapped = JSON.parse(json.data.wrapped_ecdh_private_key) as WrappedECDHPrivateKey;
+      } catch {
+        parsedWrapped = null;
+      }
+    }
+
+    return {
+      ecdh_public_key: json.data.ecdh_public_key,
+      wrapped_ecdh_private_key: parsedWrapped,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Re-wraps the user's ECDH P-384 private key under a new MasterKey (e.g. during Argon2id KDF upgrade).
+ */
+export async function rewrapUserECDHKeyIfPresent(
+  userConfig: LocalUserConfig,
+  oldMasterKey: CryptoKey,
+  newMasterKey: CryptoKey
+): Promise<WrappedECDHPrivateKey | undefined> {
+  if (!userConfig.wrapped_ecdh_private_key) return undefined;
+  try {
+    const privKey = await unwrapECDHPrivateKey(userConfig.wrapped_ecdh_private_key, oldMasterKey);
+    const pubKey = userConfig.ecdh_public_key
+      ? await importECDHPublicKey(userConfig.ecdh_public_key)
+      : undefined;
+    return await wrapECDHPrivateKey(privKey, newMasterKey, pubKey);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Ensures the current user has an ECDH P-384 keypair initialized, wrapped under their MasterKey
- * in IndexedDB (`user_config`), and registered on the server (`POST /api/users/me/ecdh-key`).
+ * in IndexedDB (`user_config`), and synchronized via Cloudflare D1 (`GET/POST /api/users/me/ecdh-key`).
  */
 export async function ensureUserECDHKeys(
   userConfig: LocalUserConfig,
@@ -85,15 +159,69 @@ export async function ensureUserECDHKeys(
       );
       const publicKey = await importECDHPublicKey(userConfig.ecdh_public_key);
       const fingerprint = await computeECDHPublicKeyFingerprint(userConfig.ecdh_public_key);
+
+      let syncedConfig = userConfig;
+      if (!userConfig.ecdh_private_synced && userConfig.session_token) {
+        const synced = await registerECDHPublicKeyOnServer(
+          userConfig,
+          userConfig.ecdh_public_key,
+          userConfig.wrapped_ecdh_private_key,
+          apiBaseUrl
+        );
+        if (synced) {
+          syncedConfig = { ...userConfig, ecdh_private_synced: true };
+          try {
+            await saveUserConfig(syncedConfig);
+          } catch {
+            // Ignore IDB errors in headless/test environments
+          }
+        }
+      }
+
       return {
         publicKey,
         privateKey,
         publicKeySpki: userConfig.ecdh_public_key,
         fingerprint,
-        updatedConfig: userConfig,
+        updatedConfig: syncedConfig,
       };
     } catch {
-      // Fall through to generate a fresh keypair if MasterKey changed (e.g. KDF upgrade)
+      // Fall through to recover from server or generate a fresh keypair
+    }
+  }
+
+  // Secondary device recovery: try downloading wrapped ECDH keypair from D1 first
+  const remoteOwn = await fetchOwnECDHKeyFromServer(userConfig, apiBaseUrl);
+  if (remoteOwn?.ecdh_public_key && remoteOwn.wrapped_ecdh_private_key) {
+    try {
+      const privateKey = await unwrapECDHPrivateKey(
+        remoteOwn.wrapped_ecdh_private_key,
+        masterKey
+      );
+      const publicKey = await importECDHPublicKey(remoteOwn.ecdh_public_key);
+      const fingerprint = await computeECDHPublicKeyFingerprint(remoteOwn.ecdh_public_key);
+
+      const recoveredConfig: LocalUserConfig = {
+        ...userConfig,
+        ecdh_public_key: remoteOwn.ecdh_public_key,
+        wrapped_ecdh_private_key: remoteOwn.wrapped_ecdh_private_key,
+        ecdh_private_synced: true,
+      };
+      try {
+        await saveUserConfig(recoveredConfig);
+      } catch {
+        // Ignore IDB errors in headless/test environments
+      }
+
+      return {
+        publicKey,
+        privateKey,
+        publicKeySpki: remoteOwn.ecdh_public_key,
+        fingerprint,
+        updatedConfig: recoveredConfig,
+      };
+    } catch {
+      // If remote key cannot be unwrapped, fall through to generate a new pair
     }
   }
 
@@ -102,10 +230,18 @@ export async function ensureUserECDHKeys(
   const wrappedPrivateKey = await wrapECDHPrivateKey(privateKey, masterKey, publicKey);
   const fingerprint = await computeECDHPublicKeyFingerprint(publicKeySpki);
 
+  const synced = await registerECDHPublicKeyOnServer(
+    userConfig,
+    publicKeySpki,
+    wrappedPrivateKey,
+    apiBaseUrl
+  );
+
   const updatedConfig: LocalUserConfig = {
     ...userConfig,
     ecdh_public_key: publicKeySpki,
     wrapped_ecdh_private_key: wrappedPrivateKey,
+    ecdh_private_synced: synced,
   };
 
   try {
@@ -113,8 +249,6 @@ export async function ensureUserECDHKeys(
   } catch {
     // Ignore IDB errors in headless/test environments without IDB initialized
   }
-
-  await registerECDHPublicKeyOnServer(updatedConfig, publicKeySpki, apiBaseUrl);
 
   return {
     publicKey,

@@ -83,25 +83,29 @@ export function QrModal({ isOpen, onClose, onSaveAccount }: QrModalProps) {
     }
   };
 
-  // Reset form when modal opens
-  useEffect(() => {
-    if (isOpen) {
-      setIssuer('');
-      setAccount('');
-      setSecret('');
-      setDigits(6);
-      setPeriod(30);
-      setAlgorithm('SHA1');
-      setRecoveryCodes([]);
-      setNewRecoveryInput('');
-      setTagsInput('');
-      setIconUrl('');
-      setShowUrlInput(false);
-      setIsUploadingImage(false);
-      setScanSuccess(false);
-      setCameraError(null);
+  const resetFormState = () => {
+    setIssuer('');
+    setAccount('');
+    setSecret('');
+    setDigits(6);
+    setPeriod(30);
+    setAlgorithm('SHA1');
+    setRecoveryCodes([]);
+    setNewRecoveryInput('');
+    setTagsInput('');
+    setIconUrl('');
+    setShowUrlInput(false);
+    setIsUploadingImage(false);
+    setScanSuccess(false);
+    setCameraError(null);
+  };
+
+  const handleOpenChange = (open: boolean) => {
+    if (!open) {
+      resetFormState();
+      onClose();
     }
-  }, [isOpen]);
+  };
 
   const handleParsedUri = useCallback((rawUri: string) => {
     const trimmed = rawUri.trim();
@@ -159,7 +163,6 @@ export function QrModal({ isOpen, onClose, onSaveAccount }: QrModalProps) {
   // -------------------------------------------------------------------------
   useEffect(() => {
     if (!isOpen || activeTab !== 'camera') {
-      setIsScanning(false);
       return;
     }
 
@@ -206,6 +209,7 @@ export function QrModal({ isOpen, onClose, onSaveAccount }: QrModalProps) {
 
     return () => {
       isCancelled = true;
+      setIsScanning(false);
       controls?.stop();
     };
   }, [isOpen, activeTab, selectedDeviceId, handleParsedUri]);
@@ -213,7 +217,7 @@ export function QrModal({ isOpen, onClose, onSaveAccount }: QrModalProps) {
   // -------------------------------------------------------------------------
   // Image Processing (Dropzone / Clipboard Paste)
   // -------------------------------------------------------------------------
-  const processImageFile = async (file: File) => {
+  const processImageFile = useCallback(async (file: File) => {
     setIsProcessingImage(true);
     try {
       const imageUrl = URL.createObjectURL(file);
@@ -231,7 +235,7 @@ export function QrModal({ isOpen, onClose, onSaveAccount }: QrModalProps) {
     } finally {
       setIsProcessingImage(false);
     }
-  };
+  }, [handleParsedUri]);
 
   // Global listener for Ctrl + V screenshot pasting
   useEffect(() => {
@@ -246,7 +250,7 @@ export function QrModal({ isOpen, onClose, onSaveAccount }: QrModalProps) {
           const file = items[i].getAsFile();
           if (file) {
             e.preventDefault();
-            processImageFile(file);
+            void processImageFile(file);
             break;
           }
         }
@@ -255,7 +259,7 @@ export function QrModal({ isOpen, onClose, onSaveAccount }: QrModalProps) {
 
     window.addEventListener('paste', handlePaste);
     return () => window.removeEventListener('paste', handlePaste);
-  }, [isOpen]);
+  }, [isOpen, processImageFile]);
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
@@ -313,6 +317,7 @@ export function QrModal({ isOpen, onClose, onSaveAccount }: QrModalProps) {
     try {
       await onSaveAccount(newItem);
       toast.success(`Cuenta "${newItem.issuer}" guardada exitosamente`);
+      resetFormState();
       onClose();
     } catch {
       toast.error('Error al persistir la cuenta en la bóveda');
@@ -320,7 +325,7 @@ export function QrModal({ isOpen, onClose, onSaveAccount }: QrModalProps) {
   };
 
   return (
-    <Dialog.Root open={isOpen} onOpenChange={(open) => !open && onClose()}>
+    <Dialog.Root open={isOpen} onOpenChange={handleOpenChange}>
       <AnimatePresence>
         {isOpen && (
           <Dialog.Portal forceMount>

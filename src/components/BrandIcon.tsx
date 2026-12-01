@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 
 interface BrandIconProps {
   issuer: string;
@@ -64,11 +64,7 @@ function getInitials(name: string): string {
 }
 
 export function BrandIcon({ issuer, iconUrl, size = 36, className = '' }: BrandIconProps) {
-  const [hasError, setHasError] = useState(false);
-
-  useEffect(() => {
-    setHasError(false);
-  }, [iconUrl, issuer]);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
 
   const cleanName = (issuer || 'Vault').trim();
   const normalizedKey = cleanName.toLowerCase();
@@ -76,6 +72,7 @@ export function BrandIcon({ issuer, iconUrl, size = 36, className = '' }: BrandI
 
   // If user provided an iconUrl (external URL or data:image base64), it takes absolute priority
   const effectiveIconUrl = iconUrl?.trim() || (slug ? `https://cdn.simpleicons.org/${slug}/white` : null);
+  const hasError = Boolean(effectiveIconUrl && failedUrl === effectiveIconUrl);
   const initials = getInitials(cleanName);
 
   if (!effectiveIconUrl || hasError) {
@@ -108,7 +105,7 @@ export function BrandIcon({ issuer, iconUrl, size = 36, className = '' }: BrandI
         alt={cleanName}
         loading="lazy"
         className="w-full h-full object-contain rounded filter contrast-125"
-        onError={() => setHasError(true)}
+        onError={() => setFailedUrl(effectiveIconUrl)}
       />
     </div>
   );

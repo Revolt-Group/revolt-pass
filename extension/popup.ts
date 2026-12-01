@@ -36,29 +36,71 @@ async function getActiveTab(): Promise<{ id?: number; url?: string }> {
 export async function initializePopupUI(doc: Document = document): Promise<void> {
   const statusBadge = doc.getElementById('status-badge');
   const reauthBanner = doc.getElementById('reauth-banner');
+  const errorBanner = doc.getElementById('error-banner');
+  const syncView = doc.getElementById('sync-view');
+  const syncForm = doc.getElementById('sync-form') as HTMLFormElement | null;
+  const syncInstanceInput = doc.getElementById('sync-instance-input') as HTMLInputElement | null;
+  const syncUsernameInput = doc.getElementById('sync-username-input') as HTMLInputElement | null;
+  const syncPasswordInput = doc.getElementById('sync-password-input') as HTMLInputElement | null;
+  const cancelSyncBtn = doc.getElementById('cancel-sync-button');
+  const openSyncBtn = doc.getElementById('open-sync-button');
+
   const unlockView = doc.getElementById('unlock-view');
+  const pinUnlockForm = doc.getElementById('pin-unlock-form') as HTMLFormElement | null;
+  const pinInput = doc.getElementById('pin-input') as HTMLInputElement | null;
   const credentialsView = doc.getElementById('credentials-view');
   const credentialsList = doc.getElementById('credentials-list');
   const unlockForm = doc.getElementById('unlock-form') as HTMLFormElement | null;
   const passwordInput = doc.getElementById(
     'master-password-input'
   ) as HTMLInputElement | null;
+  const setupPinForm = doc.getElementById('setup-pin-form') as HTMLFormElement | null;
+  const setupPinInput = doc.getElementById('setup-pin-input') as HTMLInputElement | null;
   const lockButton = doc.getElementById('lock-button');
+
+  const showError = (msg: string | null) => {
+    if (!errorBanner) return;
+    if (msg) {
+      errorBanner.textContent = msg;
+      errorBanner.style.display = 'block';
+    } else {
+      errorBanner.textContent = '';
+      errorBanner.style.display = 'none';
+    }
+  };
 
   if (!chromeApi?.runtime) return;
 
   const statusResp = (await chromeApi.runtime.sendMessage({
     type: 'REVOLT_GET_STATUS',
-  })) as ExtensionResponse<{ status: ExtensionVaultStatus }> | undefined;
+  })) as
+    | ExtensionResponse<{
+        status: ExtensionVaultStatus;
+        hasSyncedVault?: boolean;
+        hasPinConfigured?: boolean;
+        syncedUsername?: string;
+        syncedInstanceUrl?: string;
+      }>
+    | undefined;
 
   const currentStatus = statusResp?.status ?? 'LOCKED';
+  const hasSyncedVault = statusResp?.ok ? Boolean(statusResp.data.hasSyncedVault) : true;
+  const hasPinConfigured = statusResp?.ok ? Boolean(statusResp.data.hasPinConfigured) : false;
 
-  if (currentStatus === 'LOCKED_REAUTH_REQUIRED' && reauthBanner) {
-    reauthBanner.style.display = 'block';
+  if (statusResp?.ok && syncInstanceInput && !syncInstanceInput.value && statusResp.data.syncedInstanceUrl) {
+    syncInstanceInput.value = statusResp.data.syncedInstanceUrl;
+  }
+  if (statusResp?.ok && syncUsernameInput && !syncUsernameInput.value && statusResp.data.syncedUsername) {
+    syncUsernameInput.value = statusResp.data.syncedUsername;
+  }
+
+  if (reauthBanner) {
+    reauthBanner.style.display = currentStatus === 'LOCKED_REAUTH_REQUIRED' ? 'block' : 'none';
   }
 
   if (currentStatus === 'UNLOCKED') {
     if (statusBadge) statusBadge.textContent = 'Desbloqueado (2m auto-lock)';
+    if (syncView) syncView.style.display = 'none';
     if (unlockView) unlockView.style.display = 'none';
     if (credentialsView) credentialsView.style.display = 'block';
 
@@ -118,31 +160,151 @@ export async function initializePopupUI(doc: Document = document): Promise<void>
         credentialsList.appendChild(emptyMsg);
       }
     }
+  } else {
+    if (statusBadge) {
+      statusBadge.textContent =
+        currentStatus === 'LOCKED_REAUTH_REQUIRED' ? 'Reautenticar' : 'Bloqueado';
+    }
+    if (credentialsView) credentialsView.style.display = 'none';
+    if (!hasSyncedVault) {
+      if (syncView) syncView.style.display = 'block';
+      if (unlockView) unlockView.style.display = 'none';
+      if (cancelSyncBtn) cancelSyncBtn.style.display = 'none';
+    } else {
+      if (syncView) syncView.style.display = 'none';
+      if (unlockView) unlockView.style.display = 'block';
+      if (cancelSyncBtn) cancelSyncBtn.style.display = 'block';
+      if (pinUnlockForm) {
+        pinUnlockForm.style.display = hasPinConfigured ? 'block' : 'none';
+      }
+    }
   }
 
-  unlockForm?.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const pwd = passwordInput?.value ?? '';
-    if (!pwd) return;
-    void (async () => {
-      const res = (await chromeApi.runtime.sendMessage({
-        type: 'REVOLT_UNLOCK_MASTER_PASSWORD',
-        masterPassword: pwd,
-      })) as ExtensionResponse<{ itemCount: number }> | undefined;
-      if (res?.ok) {
-        if (passwordInput) passwordInput.value = '';
-        if (reauthBanner) reauthBanner.style.display = 'none';
-        await initializePopupUI(doc);
-      }
-    })();
-  });
+  if (openSyncBtn && !openSyncBtn.dataset.revoltBound) {
+    openSyncBtn.dataset.revoltBound = 'true';
+    openSyncBtn.addEventListener('click', () => {
+      showError(null);
+      if (unlockView) unlockView.style.display = 'none';
+      if (syncView) syncView.style.display = 'block';
+      if (cancelSyncBtn) cancelSyncBtn.style.display = 'block';
+    });
+  }
 
-  lockButton?.addEventListener('click', () => {
-    void (async () => {
-      await chromeApi.runtime.sendMessage({ type: 'REVOLT_LOCK' });
-      await initializePopupUI(doc);
-    })();
-  });
+  if (cancelSyncBtn && !cancelSyncBtn.dataset.revoltBound) {
+    cancelSyncBtn.dataset.revoltBound = 'true';
+    cancelSyncBtn.addEventListener('click', () => {
+      showError(null);
+      if (syncView) syncView.style.display = 'none';
+      if (unlockView) unlockView.style.display = 'block';
+    });
+  }
+
+  if (syncForm && !syncForm.dataset.revoltBound) {
+    syncForm.dataset.revoltBound = 'true';
+    syncForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const instanceUrl = syncInstanceInput?.value.trim() ?? '';
+      const username = syncUsernameInput?.value.trim() ?? '';
+      const masterPassword = syncPasswordInput?.value ?? '';
+      if (!instanceUrl || !username || !masterPassword) return;
+      showError(null);
+      void (async () => {
+        const res = (await chromeApi.runtime.sendMessage({
+          type: 'REVOLT_SYNC_REMOTE_VAULT',
+          instanceUrl,
+          username,
+          masterPassword,
+        })) as ExtensionResponse<{ itemCount: number }> | undefined;
+        if (res?.ok) {
+          if (syncPasswordInput) syncPasswordInput.value = '';
+          await initializePopupUI(doc);
+        } else {
+          showError(res?.message ?? 'Error al sincronizar la bóveda.');
+        }
+      })();
+    });
+  }
+
+  if (pinUnlockForm && !pinUnlockForm.dataset.revoltBound) {
+    pinUnlockForm.dataset.revoltBound = 'true';
+    pinUnlockForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const pin = pinInput?.value ?? '';
+      if (!pin) return;
+      showError(null);
+      void (async () => {
+        const res = (await chromeApi.runtime.sendMessage({
+          type: 'REVOLT_UNLOCK_PIN',
+          pin,
+        })) as ExtensionResponse<{ itemCount: number }> | undefined;
+        if (res?.ok) {
+          if (pinInput) pinInput.value = '';
+          if (reauthBanner) reauthBanner.style.display = 'none';
+          await initializePopupUI(doc);
+        } else {
+          showError(res?.message ?? 'PIN inválido.');
+        }
+      })();
+    });
+  }
+
+  if (unlockForm && !unlockForm.dataset.revoltBound) {
+    unlockForm.dataset.revoltBound = 'true';
+    unlockForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const pwd = passwordInput?.value ?? '';
+      if (!pwd) return;
+      showError(null);
+      void (async () => {
+        const res = (await chromeApi.runtime.sendMessage({
+          type: 'REVOLT_UNLOCK_MASTER_PASSWORD',
+          masterPassword: pwd,
+        })) as ExtensionResponse<{ itemCount: number }> | undefined;
+        if (res?.ok) {
+          if (passwordInput) passwordInput.value = '';
+          if (reauthBanner) reauthBanner.style.display = 'none';
+          await initializePopupUI(doc);
+        } else {
+          showError(res?.message ?? 'Contraseña maestra inválida.');
+        }
+      })();
+    });
+  }
+
+  if (setupPinForm && !setupPinForm.dataset.revoltBound) {
+    setupPinForm.dataset.revoltBound = 'true';
+    setupPinForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const pin = setupPinInput?.value ?? '';
+      if (pin.trim().length < 4) {
+        showError('El PIN debe tener al menos 4 dígitos.');
+        return;
+      }
+      showError(null);
+      void (async () => {
+        const res = (await chromeApi.runtime.sendMessage({
+          type: 'REVOLT_SETUP_PIN',
+          pin,
+        })) as ExtensionResponse<{ configured: boolean }> | undefined;
+        if (res?.ok) {
+          if (setupPinInput) setupPinInput.value = '';
+        } else {
+          showError(res?.message ?? 'No se pudo guardar el PIN.');
+        }
+      })();
+    });
+  }
+
+  if (lockButton && !lockButton.dataset.revoltBound) {
+    lockButton.dataset.revoltBound = 'true';
+    lockButton.addEventListener('click', () => {
+      showError(null);
+      void (async () => {
+        await chromeApi.runtime.sendMessage({ type: 'REVOLT_LOCK' });
+        await initializePopupUI(doc);
+      })();
+    });
+  }
 }
 
 if (typeof document !== 'undefined' && document.getElementById('unlock-form')) {

@@ -56,11 +56,11 @@ import {
   wrapMasterKey,
   checkWebAuthnSupport,
 } from '../lib/crypto/webauthn';
-import { saveUserConfig, getUserConfig, updateSessionToken, saveLocalVault } from '../lib/storage/idb';
+import { saveUserConfig, getUserConfig, updateSessionToken, saveLocalVault, getLocalVault } from '../lib/storage/idb';
 import { evaluateVaultHygiene } from '../lib/security/vaultHygiene';
 import { checkPasswordPwned } from '../lib/security/pwnedCheck';
-import { deriveMasterKey, generateSalt } from '../lib/crypto/kdf';
-import { encryptVault } from '../lib/crypto/vault';
+import { deriveMasterKey, deriveAuthKey, generateSalt } from '../lib/crypto/kdf';
+import { encryptVault, decryptVault } from '../lib/crypto/vault';
 import { pullRemoteVault } from '../lib/sync/syncEngine';
 import {
   ensureUserECDHKeys,
@@ -68,11 +68,13 @@ import {
   fetchReceivedSharedItems,
   revokeSharedItem,
   rejectSharedItem,
+  rewrapUserECDHKeyIfPresent,
 } from '../lib/sync/sharingClient';
 import {
   createDuressVaultEnvelope,
   resetToChaffDuressEnvelope,
   saveLocalDuressEnvelope,
+  syncDuressEnvelopeToServer,
 } from '../lib/security/duressVault';
 
 interface SecurityModalProps {
@@ -83,6 +85,7 @@ interface SecurityModalProps {
   userConfig: LocalUserConfig | null;
   masterKey: CryptoKey | null;
   onConfigUpdated: (config: LocalUserConfig) => void;
+  onMasterKeyUpdated?: (newKey: CryptoKey, newVersion: number) => void;
   items?: VaultItem[];
   onOpenBackup?: () => void;
   onOpenEmergencyKit?: () => void;
@@ -99,6 +102,7 @@ export function SecurityModal({
   userConfig,
   masterKey,
   onConfigUpdated,
+  onMasterKeyUpdated,
   items = [],
   onOpenBackup,
   onOpenEmergencyKit,
@@ -113,6 +117,7 @@ export function SecurityModal({
 
 
   // Vault Hygiene & Diagnostics
+  const [nowTs] = useState(() => Date.now());
   const [lastBackupAt, setLastBackupAt] = useState<number | null>(() => {
     const stored = localStorage.getItem('revolt_last_backup');
     return stored ? parseInt(stored, 10) : null;
@@ -173,6 +178,8 @@ export function SecurityModal({
         emergencyWebhookUrl: duressWebhookInput.trim() || undefined,
       });
       saveLocalDuressEnvelope(envelope);
+      const activeToken = sessionToken || userConfig?.session_token;
+      await syncDuressEnvelopeToServer(userId, activeToken, envelope);
       setDuressPasswordInput('');
       toast.success(
         lang === 'es'
@@ -191,7 +198,9 @@ export function SecurityModal({
   const handleResetDuressToChaff = async () => {
     setIsSavingDuress(true);
     try {
-      await resetToChaffDuressEnvelope();
+      const chaffEnvelope = await resetToChaffDuressEnvelope();
+      const activeToken = sessionToken || userConfig?.session_token;
+      await syncDuressEnvelopeToServer(userId, activeToken, chaffEnvelope);
       setDuressPasswordInput('');
       toast.success(
         lang === 'es'
@@ -239,7 +248,16 @@ export function SecurityModal({
 
   useEffect(() => {
     if (isOpen && activeTab === 'sharing') {
-      loadSharingData();
+      let active = true;
+      void (async () => {
+        await Promise.resolve();
+        if (active) {
+          await loadSharingData();
+        }
+      })();
+      return () => {
+        active = false;
+      };
     }
   }, [isOpen, activeTab, loadSharingData]);
 
@@ -696,18 +714,26 @@ export function SecurityModal({
   // Trigger loads on modal open or tab change
   useEffect(() => {
     if (!isOpen) return;
-    if (activeTab === 'sessions') {
-      fetchSessions();
-    } else if (activeTab === 'passkeys') {
-      fetchPasskeys();
-    } else if (activeTab === 'notifications') {
-      checkPushStatus();
-      fetchNotificationSettings();
-    } else if (activeTab === 'audit') {
-      fetchAuditLogs();
-    } else if (activeTab === 'snapshots') {
-      fetchSnapshots();
-    }
+    let active = true;
+    void (async () => {
+      await Promise.resolve();
+      if (!active) return;
+      if (activeTab === 'sessions') {
+        await fetchSessions();
+      } else if (activeTab === 'passkeys') {
+        await fetchPasskeys();
+      } else if (activeTab === 'notifications') {
+        checkPushStatus();
+        await fetchNotificationSettings();
+      } else if (activeTab === 'audit') {
+        await fetchAuditLogs();
+      } else if (activeTab === 'snapshots') {
+        await fetchSnapshots();
+      }
+    })();
+    return () => {
+      active = false;
+    };
   }, [isOpen, activeTab, fetchSessions, fetchPasskeys, fetchAuditLogs, fetchSnapshots, checkPushStatus, fetchNotificationSettings]);
 
   // Handlers for Web Push
@@ -929,6 +955,35 @@ export function SecurityModal({
     }
     setIsUpgradingKdf(true);
     try {
+      // 1. Verify current Master Password before deriving new Argon2id key & mutating server
+      const currentSaltBytes = Uint8Array.from(atob(userConfig.kdf_salt), (c) => c.charCodeAt(0));
+      const currentAlgo = userConfig.kdf_algorithm || 'pbkdf2';
+      const candidateCurrentKey = await deriveMasterKey(kdfUpgradePassword, currentSaltBytes, {
+        algorithm: currentAlgo,
+        iterations: currentAlgo === 'argon2id' ? 3 : 600000,
+        memorySize: 65536,
+      });
+
+      if (masterKey) {
+        const [candAuth, activeAuth] = await Promise.all([
+          deriveAuthKey(candidateCurrentKey),
+          deriveAuthKey(masterKey),
+        ]);
+        if (candAuth !== activeAuth) {
+          throw new Error('La contraseña maestra actual ingresada es incorrecta.');
+        }
+      } else {
+        const localVault = await getLocalVault();
+        if (!localVault) {
+          throw new Error('No se encontró la bóveda local para validar la contraseña.');
+        }
+        try {
+          await decryptVault(localVault.encrypted_blob, localVault.iv, candidateCurrentKey);
+        } catch {
+          throw new Error('La contraseña maestra actual ingresada es incorrecta.');
+        }
+      }
+
       const newSaltBytes = generateSalt(16);
       let binarySalt = '';
       for (let i = 0; i < newSaltBytes.length; i++) binarySalt += String.fromCharCode(newSaltBytes[i]);
@@ -939,8 +994,16 @@ export function SecurityModal({
         iterations: 3,
         memorySize: 65536,
       });
+      const newAuthKey = await deriveAuthKey(newMasterKey);
+      const rewrappedEcdh = await rewrapUserECDHKeyIfPresent(
+        userConfig,
+        candidateCurrentKey,
+        newMasterKey
+      );
 
-      const encrypted = await encryptVault(items, newMasterKey);
+      const localVault = await getLocalVault();
+      const targetVersion = (localVault?.version ?? 1) + 1;
+      const encrypted = await encryptVault(items, newMasterKey, targetVersion);
 
       const activeToken = await getActiveToken();
       const res = await fetch('/api/auth/upgrade-kdf', {
@@ -953,15 +1016,19 @@ export function SecurityModal({
         body: JSON.stringify({
           kdf_salt: newSaltBase64,
           kdf_algorithm: 'argon2id',
+          auth_key: newAuthKey,
           encrypted_blob: encrypted.encryptedBlob,
           iv: encrypted.iv,
+          ...(rewrappedEcdh ? { wrapped_ecdh_private_key: JSON.stringify(rewrappedEcdh) } : {}),
         }),
       });
 
-      const json = (await res.json()) as ApiResponse<{ message?: string }>;
+      const json = (await res.json()) as ApiResponse<{ message?: string; version?: number }>;
       if (!json.success) {
         throw new Error(json.error?.message || 'Error al actualizar algoritmo en el servidor');
       }
+
+      const finalVersion = json.data?.version ?? targetVersion;
 
       let updatedWrappedKey = userConfig.wrapped_master_key;
       if (userConfig.webauthn_credential_id) {
@@ -978,17 +1045,19 @@ export function SecurityModal({
         kdf_salt: newSaltBase64,
         kdf_algorithm: 'argon2id',
         wrapped_master_key: updatedWrappedKey,
+        ...(rewrappedEcdh ? { wrapped_ecdh_private_key: rewrappedEcdh } : {}),
       };
       await saveUserConfig(updatedConfig);
       await saveLocalVault({
         user_id: userId,
         encrypted_blob: encrypted.encryptedBlob,
         iv: encrypted.iv,
-        version: encrypted.version,
+        version: finalVersion,
         updated_at: encrypted.updatedAt,
         sync_status: 'synced',
       });
       onConfigUpdated(updatedConfig);
+      onMasterKeyUpdated?.(newMasterKey, finalVersion);
 
       setKdfUpgradePassword('');
       toast.success(t('security.kdfUpgradeSuccess'));
@@ -1639,9 +1708,9 @@ export function SecurityModal({
                     <div className="text-[10px] text-zinc-400">{t('hygiene.statLastBackup')}</div>
                     <div className="text-xs font-semibold text-zinc-200 mt-1 truncate">
                       {lastBackupAt
-                        ? Math.floor((Date.now() - lastBackupAt) / (1000 * 60 * 60 * 24)) === 0
+                        ? Math.floor((nowTs - lastBackupAt) / (1000 * 60 * 60 * 24)) === 0
                           ? t('hygiene.backupToday')
-                          : t('hygiene.backupDaysAgo', { days: Math.floor((Date.now() - lastBackupAt) / (1000 * 60 * 60 * 24)) })
+                          : t('hygiene.backupDaysAgo', { days: Math.floor((nowTs - lastBackupAt) / (1000 * 60 * 60 * 24)) })
                         : t('hygiene.backupNever')}
                     </div>
                   </div>

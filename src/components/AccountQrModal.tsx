@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { X, QrCode, Copy, Check, ShieldCheck, Eye, EyeOff } from 'lucide-react';
 import { toast } from 'sonner';
@@ -21,13 +21,14 @@ export function AccountQrModal({ item, isOpen, onClose }: AccountQrModalProps) {
   const [copiedSecret, setCopiedSecret] = useState(false);
   const [revealSecret, setRevealSecret] = useState(false);
 
-  useEffect(() => {
-    if (isOpen) {
+  const handleOpenChange = (open: boolean) => {
+    if (!open) {
       setCopiedUri(false);
       setCopiedSecret(false);
       setRevealSecret(false);
+      onClose();
     }
-  }, [isOpen]);
+  };
 
   if (!item) return null;
 
@@ -48,7 +49,7 @@ export function AccountQrModal({ item, isOpen, onClose }: AccountQrModalProps) {
   };
 
   return (
-    <Dialog.Root open={isOpen} onOpenChange={(open) => !open && onClose()}>
+    <Dialog.Root open={isOpen} onOpenChange={handleOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 animate-fade-in" />
         <Dialog.Content className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[calc(100vw-1.5rem)] sm:w-full max-w-md bg-zinc-950 border border-zinc-800 rounded-2xl p-4 sm:p-6 shadow-2xl z-50 focus:outline-none max-h-[90vh] overflow-y-auto">

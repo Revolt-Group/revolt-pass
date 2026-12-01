@@ -80,7 +80,7 @@ function loadPendingContinuation(): PendingTotpContinuation | null {
 async function handlePostSubmitTotpIfPresent(): Promise<void> {
   if (!isSafeAutofillOrigin(window.location.href)) return;
   const continuation = loadPendingContinuation();
-  if (!isContinuationValidForUrl(continuation, window.location.href)) {
+  if (!continuation || !isContinuationValidForUrl(continuation, window.location.href)) {
     if (continuation) savePendingContinuation(null);
     return;
   }
@@ -90,7 +90,7 @@ async function handlePostSubmitTotpIfPresent(): Promise<void> {
 
   const response = (await chromeApi.runtime.sendMessage({
     type: 'REVOLT_GENERATE_TOTP',
-    itemId: continuation!.itemId,
+    itemId: continuation.itemId,
     tabUrl: window.location.href,
   })) as { ok: boolean; data?: { code: string } } | undefined;
 

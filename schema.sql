@@ -7,13 +7,20 @@
 PRAGMA foreign_keys = ON;
 
 -- Users Table
+-- Existing D1 instances upgrading to v2.5.1 should run:
+--   ALTER TABLE users ADD COLUMN auth_verifier_hash TEXT DEFAULT NULL;
+--   ALTER TABLE users ADD COLUMN wrapped_ecdh_private_key TEXT DEFAULT NULL;
+--   ALTER TABLE users ADD COLUMN duress_envelope TEXT DEFAULT NULL;
 CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,                       -- Prefix 'usr_' + UUID v4
     username TEXT NOT NULL COLLATE NOCASE,     -- Case-insensitive for login lookup
     kdf_salt TEXT NOT NULL,                    -- 16 bytes in Base64 format
     kdf_algorithm TEXT NOT NULL DEFAULT 'pbkdf2', -- 'pbkdf2' | 'argon2id'
+    auth_verifier_hash TEXT DEFAULT NULL,      -- SHA-256 hex of HKDF-derived auth_key (v2.5.1 / ADR-020)
     passkey_credential_id TEXT,                -- Optional FIDO2 credential ID
     ecdh_public_key TEXT DEFAULT NULL,         -- Base64 SPKI ECDH P-384 public key (v2.5 / ADR-014)
+    wrapped_ecdh_private_key TEXT DEFAULT NULL, -- JSON { encrypted_private_key, private_key_iv } wrapped under MasterKey (v2.5.1)
+    duress_envelope TEXT DEFAULT NULL,         -- Constant 16,400-byte Duress/Chaff envelope JSON (v2.5.1 / ADR-019)
     created_at INTEGER NOT NULL DEFAULT (unixepoch()),
     updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
     CONSTRAINT uq_users_username UNIQUE (username)
