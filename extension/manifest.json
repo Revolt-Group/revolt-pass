@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Revolt Pass — Zero-Knowledge Vault & 2FA",
   "short_name": "Revolt Pass",
-  "version": "2.5.1",
+  "version": "2.5.2",
   "description": "Extensión Zero-Knowledge de contraseñas, llaves SSH y códigos 2FA TOTP con aislamiento de origen cruzado (eTLD+1) y auto-lock efímero.",
   "permissions": [
     "alarms",

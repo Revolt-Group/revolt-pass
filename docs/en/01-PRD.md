@@ -4,7 +4,7 @@
 | Metadata | Detail |
 | :--- | :--- |
 | **Document Identifier** | `RP-PRD-001` |
-| **Version** | `2.5.1-PROD` |
+| **Version** | `2.5.2-PROD` |
 | **Status** | Approved / Canonical Specification |
 | **Organization** | Revolt Group |
 | **Production Domain** | `https://<your-domain-or-subdomain>.workers.dev` |
@@ -44,7 +44,7 @@ The design and development of Revolt Pass is strictly governed by five engineeri
 
 ## 3. Product Scope Management
 
-### 3.1 In-Scope (Committed and Implemented Scope v1.0 — v2.5.1)
+### 3.1 In-Scope (Committed and Implemented Scope v1.0 — v2.5.2)
 * **Polymorphic Secrets Suite (v2.0.0):** Full canonical support for 6 secret types: `totp`, `login` (with username, password, CSPRNG generator, URLs, embedded 2FA token, and chronological password history), `card` (card number, cardholder, expiration, CVV/PIN with automatic brand detection), `note` (secure Markdown), `server_key` (host, port, username, public key, private key, and passphrase), and `identity` (titles, names, IDs/passports, emails, phone numbers, and addresses).
 * **Per-Item Envelope Encryption (`item_key`):** Each item holds an independent 32-byte AES-256 symmetric key wrapped under the master key, guaranteeing granular secret isolation and readiness for asymmetric sharing (v2.5.0).
 * **30-Day Trash Bin with Cryptographic Auto-Purge:** Soft deletion with `deleted_at` timestamp, countdown display, 1-click restore, and automated permanent destruction after 30 days leaving zero residual leakage in the ciphertext.

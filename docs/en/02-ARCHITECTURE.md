@@ -4,7 +4,7 @@
 | Metadata | Detail |
 | :--- | :--- |
 | **Document Identifier** | `RP-ARCH-002` |
-| **Version** | `2.5.1-PROD` |
+| **Version** | `2.5.2-PROD` |
 | **Status** | Approved / Architecture Specification |
 | **Production Domain** | `https://<your-domain-or-subdomain>.workers.dev` |
 | **Tech Stack** | React 19, TypeScript, Vite, Tailwind CSS, Workbox, Cloudflare Workers, Cloudflare D1 |
@@ -759,7 +759,7 @@ The underlying SQLite relational engine of Cloudflare D1 is structured using pre
 ```sql
 -- =====================================================================
 -- D1 SCHEMA: REVOLT PASS DATABASE (schema.sql)
--- Version: 2.5.1
+-- Version: 2.5.1 (unchanged schema in 2.5.2)
 -- Engine: Cloudflare D1 (SQLite Serverless)
 -- =====================================================================
 

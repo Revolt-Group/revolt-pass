@@ -4,7 +4,7 @@
 | Metadata | Detail |
 | :--- | :--- |
 | **Identificador de Documento / Document Identifier** | `RP-RDM-005` |
-| **Current Version** | `2.5.1-PROD` (Live & Production Ready) |
+| **Current Version** | `2.5.2-PROD` (Live & Production Ready) |
 | **Status** | Approved / Quality-Driven Milestone Evolution Plan |
 | **Remote Repository** | `https://github.com/Revolt-Group/revolt-pass.git` |
 | **Primary Branch** | `main` |
@@ -21,7 +21,7 @@ Every milestone or product release is structured around a rigorous **Definition 
 
 ```mermaid
 flowchart TD
-    subgraph COMPLETADAS ["✅ Production Foundation & Live Capabilities (v1.0 — v2.5.1)"]
+    subgraph COMPLETADAS ["✅ Production Foundation & Live Capabilities (v1.0 — v2.5.2)"]
         v10["Phases 1 to 8: Cryptographic Core & PWA (v1.0.0)\nAES-256-GCM, PBKDF2 600k in Web Worker, Cloudflare D1 Edge, WebAuthn, AutoLock"]
         v11["Phase 9: Multi-Device & Auditing (v1.1.0)\nD1 Sessions, Granular Remote Revocation, FIDO2 Passkeys, Audit Logs"]
         v12["Phases 10 & 11: i18n, Backups & Open Source Release (v1.2.1)\nBilingual i18n ES/EN, Encrypted Backups, Private Instance Mode, AGPLv3"]
@@ -36,14 +36,15 @@ flowchart TD
         v20["Milestone v2.0.0: Full Secret Suite & Vault Evolution\n6 canonical types, envelope encryption (item_key), D1 snapshots, 30d trash bin, Emergency Kit"]
         v25["Milestone v2.5.0: ECDH P-384 Sharing (ADR-014), MV3 Extension (ADR-018) & Duress Vault (ADR-019)\nUnified delivery of capabilities originally drafted as v2.1, v2.4, and v2.5 (203/203 tests)"]
         v251["Milestone v2.5.1: ZK Auth Hardening (ADR-020), ECDH/Duress Sync, MV3 Build & E2EE Folders\nauth_verifier_hash, Mandatory X-Session-Token, MV3 Remote Sync+PIN, E2EE Folders (212/212 tests)"]
-        v10 --> v11 --> v12 --> v13 --> v131 --> v14 --> v141 --> v142 --> v143 --> v144 --> v15 --> v20 --> v25 --> v251
+        v252["Milestone v2.5.2: Dependency Security (0 Vulns) & Build Hygiene (0 Warnings)\npnpm audit CI gate, Vite 8.4 / Vitest 5.1, lazy AccountQrModal, MV3 codeSplitting: false"]
+        v10 --> v11 --> v12 --> v13 --> v131 --> v14 --> v141 --> v142 --> v143 --> v144 --> v15 --> v20 --> v25 --> v251 --> v252
     end
 
     subgraph PROXIMAS ["🔵 Technical Evolution Horizons (Strictly Increasing SemVer)"]
         v26["Milestone v2.6.0: Command Line Interface CLI (rpctl) & SSH Agent\nReuses TS/WebCrypto core + ADR-020, in-memory env injection, SSH Agent"]
         v27["Milestone v2.7.0: Native Desktop Application (Tauri v2 + Rust)\nLightweight Binary <10MB, System Tray, OS Windows Hello / Touch ID, Signed Auto-updater"]
         v30["Milestone v3.0.0: Decoupled Self-Hosted Backend (Docker Compose / VPS)\nMAJOR release outside Cloudflare Workers/D1, SQLite/PostgreSQL"]
-        v251 -.-> v26 --> v27 --> v30
+        v252 -.-> v26 --> v27 --> v30
     end
 
     style COMPLETADAS fill:#0f172a,stroke:#22c55e,stroke-width:2px,color:#f8fafc
@@ -62,6 +63,7 @@ flowchart TD
     style v20 fill:#166534,stroke:#22c55e,color:#fff
     style v25 fill:#166534,stroke:#22c55e,color:#fff
     style v251 fill:#166534,stroke:#22c55e,color:#fff
+    style v252 fill:#166534,stroke:#22c55e,color:#fff
     style v26 fill:#1e1b4b,stroke:#818cf8,color:#fff
     style v27 fill:#1e1b4b,stroke:#818cf8,color:#fff
     style v30 fill:#1e1b4b,stroke:#818cf8,color:#fff
@@ -232,7 +234,7 @@ The following foundational phases represent the architectural baseline that is *
 
 ---
 
-## 3. Block II: Deployed v2.x Production Evolution (`v2.0.0` — `v2.5.1`)
+## 3. Block II: Deployed v2.x Production Evolution (`v2.0.0` — `v2.5.2`)
 
 The following milestones completed Revolt Pass's evolution into a comprehensive Zero-Knowledge secrets suite and are **100% implemented, audited, and live in production**:
 
@@ -317,9 +319,20 @@ The following milestones completed Revolt Pass's evolution into a comprehensive 
 
 ---
 
+### 📍 Milestone v2.5.2: Dependency Security Remediation (`0` Vulnerabilities) & Build Hygiene (`0` Warnings) — [COMPLETED / LIVE]
+* **Objective:** Remediate all transitive and toolchain dependency vulnerabilities, enforce an automated security audit gate in CI, and eliminate all remaining Vite/Rolldown and MV3 extension build warnings (zero Cloudflare D1 schema changes).
+* **Key Deliverables & Definition of Done (DoD) - v2.5.2:**
+  - [x] **Complete vulnerability remediation (`48` → `0` in `pnpm audit`):** Upgraded `devDependencies` (`vite ^8.4.0`, `vitest ^5.1.2`, `@vitest/coverage-v8 ^5.1.2`, `happy-dom ^21.0.4`, `wrangler ^4.169.1`, `sharp ^0.35.6`, `@cloudflare/workers-types ^5.20261129.1`) and added security `pnpm.overrides` for transitive dependencies (`brace-expansion`, `fast-uri`, `serialize-javascript`, `glob`, `minimatch`, `source-map-js`, `undici`, `sharp`).
+  - [x] **Automated CI audit gate (`.github/workflows/ci.yml`):** Mandatory `Security dependency audit` step running `pnpm audit --audit-level=moderate`.
+  - [x] **Zero warnings in `pnpm build`:** Converted `AccountQrModal` in `TotpCard.tsx` to conditional `React.lazy` + `<Suspense fallback={null}>`, eliminating `[INEFFECTIVE_DYNAMIC_IMPORT]` and splitting it into its own `5.70 kB` chunk (clean PWA `generateSW` with 38 precache entries, `1642.15 KiB`).
+  - [x] **Zero warnings in `pnpm build:extension`:** Replaced deprecated `rollupOptions.output.inlineDynamicImports: true` with `rollupOptions.output.codeSplitting: false` for non-IIFE targets in `scripts/build-extension.mjs`.
+  - [x] **Full verification:** `0` vulnerabilities (`pnpm audit`), `0` errors/warnings (`oxlint`, 112 files, 123 rules), `0` errors (`tsc -b --noEmit`), and **212/212 passing tests across 28 suites** (`vitest v5.1.2`, V8 coverage: `71.63%` Stmts / `59.09%` Branch / `82.86%` Funcs / `73.35%` Lines).
+
+---
+
 ## 4. Block III: Upcoming Milestones in Logical, Strictly Increasing SemVer Order (`v2.6.0` → `v2.7.0` → `v3.0.0`)
 
-The following milestones progress in strictly increasing SemVer and logical engineering order, maximizing reuse of the cryptographic core consolidated in `v2.5.1`:
+The following milestones progress in strictly increasing SemVer and logical engineering order, maximizing reuse of the cryptographic core consolidated in `v2.5.2`:
 
 ---
 

@@ -44,13 +44,14 @@ Antes de escribir código, por favor revisa nuestras reglas de arquitectura fund
    ```bash
    pnpm dev
    ```
-5. Ejecuta la suite de pruebas automatizadas y el linter:
+5. Ejecuta la auditoría de dependencias, la suite de pruebas automatizadas y el análisis estático:
    ```bash
+   pnpm audit --audit-level=moderate
    pnpm test
    pnpm lint
    pnpm typecheck
    ```
-6. Compila la PWA y la extensión de navegador MV3 para producción:
+6. Compila la PWA y la extensión de navegador MV3 para producción (`0` advertencias):
    ```bash
    pnpm build
    pnpm build:extension
@@ -63,8 +64,9 @@ Antes de escribir código, por favor revisa nuestras reglas de arquitectura fund
 Mantenemos una alta cobertura de pruebas para las primitivas criptográficas y la lógica de sincronización:
 * Las pruebas unitarias y de integración se ejecutan mediante **Vitest** (actualmente `212/212` pruebas pasando en `28` archivos de test).
 * Los archivos de prueba residen junto al código fuente (ej. `*.test.ts`).
-* Antes de enviar un Pull Request, asegúrate de que todas las verificaciones pasen con `0` errores y `0` advertencias:
+* Antes de enviar un Pull Request, asegúrate de que todas las verificaciones de CI pasen con `0` vulnerabilidades, `0` errores y `0` advertencias:
   ```bash
+  pnpm audit --audit-level=moderate
   pnpm test:coverage
   pnpm lint
   pnpm typecheck

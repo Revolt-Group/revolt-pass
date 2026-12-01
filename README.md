@@ -5,11 +5,12 @@
 # Revolt Pass — Zero-Knowledge Password, 2FA & Secrets Vault
 
 [![License: AGPLv3](https://img.shields.io/badge/License-AGPLv3-blue.svg)](./LICENSE)
-[![Version: v2.5.1](https://img.shields.io/badge/Version-v2.5.1-0ea5e9.svg)](./CHANGELOG.es.md)
+[![Version: v2.5.2](https://img.shields.io/badge/Version-v2.5.2-0ea5e9.svg)](./CHANGELOG.es.md)
 [![CI](https://github.com/Revolt-Group/revolt-pass/actions/workflows/ci.yml/badge.svg)](https://github.com/Revolt-Group/revolt-pass/actions/workflows/ci.yml)
 [![TypeScript: Strict](https://img.shields.io/badge/TypeScript-Strict_6.0-3178C6.svg)](./tsconfig.app.json)
 [![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers_%2B_D1-F38020.svg)](./docs/es/02-ARCHITECTURE.md)
 [![Tests: 212/212 Passing](https://img.shields.io/badge/Tests-212%2F212_Passing-brightgreen.svg)](./CHANGELOG.es.md)
+[![Security Audit: 0 Vulns](https://img.shields.io/badge/pnpm_audit-0_Vulnerabilities-brightgreen.svg)](./SECURITY.es.md)
 
 > Progressive Web App (PWA) de grado de ciberseguridad con arquitectura criptográfica **Zero-Knowledge (Conocimiento Cero)** para la gestión soberana de contraseñas, factores de autenticación (TOTP - RFC 6238), tarjetas de pago, notas seguras, claves SSH/servidor e identidades personales. Cuenta con verificador de autenticación Zero-Knowledge (`ADR-020` HKDF-SHA256), compartición asimétrica **ECDH P-384** multidispositivo, bóveda señuelo bajo coacción (`16,400B` Chaff en D1), extensión de navegador **Manifest V3** empaquetable con PIN y sync remoto, carpetas cifradas extremo a extremo, cifrado de sobre por elemento (`item_key`), snapshots automáticos en Cloudflare D1 con rollback optimista, papelera con purga automática a los 30 días, Emergency Kit físico imprimible, derivación de clave con **Argon2id WASM (64 MB)**, alertas proactivas **Web Push RFC 8291/8292** y correo **BYOK (Resend / Cloudflare)**, importadores/exportadores universales, soporte YubiKey/FIDO2 y desbloqueo biométrico nativo (Windows Hello / Passkeys).
 
@@ -17,9 +18,9 @@
 
 ## 🌟 Características Principales
 
-* **Endurecimiento Zero-Knowledge (`ADR-020`) y Carpetas Cifradas (v2.5.1):**
+* **Endurecimiento Zero-Knowledge (`ADR-020`), Carpetas Cifradas y Cadena de Suministro (v2.5.1 / v2.5.2):**
   - **Verificador de Autenticación HKDF-SHA256 (`ADR-020`):** Derivación independiente de `auth_key` en cliente (`deriveAuthKey`) separada de la clave AES-GCM de la bóveda; Cloudflare D1 valida en tiempo constante únicamente su digest SHA-256 (`auth_verifier_hash`), exige `X-Session-Token` obligatorio en todos los endpoints protegidos (`401 MISSING_SESSION_TOKEN`), aplica rate limiting perimetral (`session:${ip}`) y elimina la reutilización de sesión por `User-Agent`, con bootstrap seguro de 5 minutos y auto-enrolamiento post-descifrado para cuentas legadas (`v1.0`–`v2.5.0`).
-  - **Carpetas Cifradas End-to-End y Optimización de Bundle:** Creación, asignación, filtrado y borrado de carpetas organizacionales (`GET/POST/DELETE /api/folders`) cuyos nombres se cifran en cliente con AES-256-GCM (`folders.ts`). Code-splitting con `React.lazy` para modales pesados (`~118 kB` gzip inicial, extrayendo `@zxing`) y `0` errores/advertencias en Oxlint y TypeScript estricto (`212/212` pruebas en `28` suites).
+  - **Carpetas Cifradas End-to-End, Cero Vulnerabilidades y Cero Advertencias (`v2.5.2`):** Creación, asignación, filtrado y borrado de carpetas organizacionales (`GET/POST/DELETE /api/folders`) cuyos nombres se cifran en cliente con AES-256-GCM (`folders.ts`). Code-splitting con `React.lazy` para modales pesados (incluyendo `AccountQrModal` en su propio chunk), `0` vulnerabilidades en `pnpm audit` con gate automático en CI (`pnpm audit --audit-level=moderate`), `0` advertencias en `pnpm build` / `pnpm build:extension` / `oxlint` y `212/212` pruebas en `28` suites.
 * **Compartición Segura de Ítems entre Cuentas (ECDH P-384 + ECIES — v2.5.0 / v2.5.1):**
   - **Intercambio Asimétrico Zero-Knowledge (`ADR-014`):** Generación de pares de claves `NIST P-384` en cliente (`Web Crypto API`), acuerdo de secreto compartido ECDH y derivación `HKDF-SHA256` para encapsular la `item_key` simétrica de cada secreto en `AES-256-GCM`. En `v2.5.1`, la clave privada envuelta (`wrapped_ecdh_private_key`) se sincroniza cifrada en D1 (`GET/POST /api/users/me/ecdh-key`) para recuperación automática multidispositivo y re-envoltura atómica en `upgrade-kdf`.
   - **Verificación de Huella Criptográfica y Permisos Granulares:** Comprobación visual del fingerprint `SHA-256` del destinatario (mitigación `VEC-NEW-01`), permisos `read` / `write`, revocación inmediata por el propietario o rechazo por el destinatario con trazabilidad en `audit_logs`, y descifrado de ítems recibidos exclusivamente en memoria RAM volátil.
@@ -128,7 +129,7 @@ La especificación técnica exhaustiva y canónica se encuentra disponible en Es
 
 ## 🗺️ Próximos Hitos del Roadmap (SemVer Creciente)
 
-Tras consolidar la serie `v2.5.1`, la evolución sigue estrictamente un orden lógico y SemVer creciente (ver detalle completo en **[05-ROADMAP.md](./docs/es/05-ROADMAP.md)**):
+Tras consolidar la serie `v2.5.2`, la evolución sigue estrictamente un orden lógico y SemVer creciente (ver detalle completo en **[05-ROADMAP.md](./docs/es/05-ROADMAP.md)**):
 
 1. **`v2.6.0` — Herramienta CLI (`rpctl`) & Agente SSH:** Cliente de terminal headless que reutiliza el núcleo TypeScript/WebCrypto y `ADR-020` para consultar secretos, generar tokens TOTP, inyectar variables de entorno en memoria (`rpctl run -- <cmd>`) y exponer claves SSH al Agente SSH.
 2. **`v2.7.0` — Aplicación de Escritorio Nativa (`Tauri v2 + Rust`):** Binario ultraliviano (`<10 MB`) con bandeja del sistema, paleta de búsqueda global flotante, auto-type, integración nativa con Windows Hello / Touch ID y auto-updater firmado criptográficamente.
@@ -142,16 +143,19 @@ Tras consolidar la serie `v2.5.1`, la evolución sigue estrictamente un orden l�
 # Iniciar servidor de desarrollo frontend (Vite)
 pnpm dev
 
+# Auditar vulnerabilidades de dependencias (gate obligatorio de CI — 0 vulns)
+pnpm audit --audit-level=moderate
+
 # Ejecutar la suite completa de pruebas unitarias y de integración (212/212 en Vitest)
 pnpm test
 
 # Verificar tipos estrictos (incluyendo tsconfig.extension.json) y linter Oxlint
 pnpm typecheck && pnpm lint
 
-# Compilación de producción PWA (Vite + Workbox)
+# Compilación de producción PWA (Vite + Workbox — 0 advertencias)
 pnpm build
 
-# Compilar y empaquetar la extensión de navegador Manifest V3 (dist-extension/)
+# Compilar y empaquetar la extensión de navegador Manifest V3 (dist-extension/ — 0 advertencias)
 pnpm build:extension
 
 # Ejecutar el Worker y la base de datos D1 en entorno local

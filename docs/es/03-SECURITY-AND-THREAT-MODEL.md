@@ -4,7 +4,7 @@
 | Metadato | Detalle |
 | :--- | :--- |
 | **Identificador de Documento** | `RP-SEC-003` |
-| **Versión** | `2.5.1-PROD` |
+| **Versión** | `2.5.2-PROD` |
 | **Estado** | Aprobado / Especificación de Seguridad de Grado Criptográfico |
 | **Marco de Referencia** | OWASP ASVS v4.0, NIST SP 800-63B, RFC 6238, RFC 5869, RFC 9106 (Argon2), RFC 8291, RFC 8292, W3C WebAuthn Level 3 |
 | **Dominio Productivo** | `https://<tu-dominio-o-subdominio>.workers.dev` |
@@ -369,4 +369,11 @@ Los Hitos v2.5 y v2.5.1 introducen compartición asimétrica entre usuarios, rec
 * **Contenido del Secreto y Clave Simétrica (`item_key`):** Nombres de usuario, contraseñas, semillas TOTP, códigos de respaldo, notas (`encrypted_item`) e `item_key` envuelta (`encrypted_item_key`).
 * **Inviolabilidad frente a Brechas Centrales:** Incluso si un adversario obtiene un volcado completo de la base de datos D1 o compromete el Worker en el Edge, le es matemáticamente inviable descifrar bóvedas, carpetas, señuelos o secretos compartidos.
 * **Ciclo de Vida en Memoria Volátil:** Los secretos compartidos recibidos se descifran al vuelo y residen **exclusivamente en la memoria RAM del cliente**; nunca se persisten en texto plano en la base de datos local IndexedDB, mitigando ataques de extracción forense en disco.
+
+---
+
+### 3.8 Seguridad de Cadena de Suministro y Auditoría Continua (`v2.5.2`)
+Para prevenir compromisos a través de dependencias transitivas o herramientas de compilación:
+* **Cero Vulnerabilidades Conocidas (`pnpm audit`):** A partir de `v2.5.2`, el árbol completo de dependencias opera con **0 vulnerabilidades** conocidas (remediación integral de 48 hallazgos mediante actualización de `devDependencies` a `vite ^8.4.0`, `vitest ^5.1.2`, `happy-dom ^21.0.4`, `wrangler ^4.169.1`, `sharp ^0.35.6` y `pnpm.overrides` de seguridad para dependencias transitivas).
+* **Gate Obligatorio en CI (`.github/workflows/ci.yml`):** Cada push y pull request hacia `main` ejecuta obligatoriamente `pnpm audit --audit-level=moderate` junto con `pnpm lint` (`oxlint`, 0 errores/advertencias), `pnpm typecheck`, `pnpm test:coverage`, `pnpm build` y `pnpm build:extension` (0 advertencias).
 

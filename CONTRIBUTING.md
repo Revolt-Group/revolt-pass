@@ -44,13 +44,14 @@ Before writing code, please review our core architectural rules:
    ```bash
    pnpm dev
    ```
-5. Run the automated test suite and static analysis:
+5. Run the dependency security audit, automated test suite, and static analysis:
    ```bash
+   pnpm audit --audit-level=moderate
    pnpm test
    pnpm lint
    pnpm typecheck
    ```
-6. Build both the production PWA and the MV3 browser extension:
+6. Build both the production PWA and the MV3 browser extension (`0` warnings):
    ```bash
    pnpm build
    pnpm build:extension
@@ -63,8 +64,9 @@ Before writing code, please review our core architectural rules:
 We enforce high test coverage for all cryptographic primitives and synchronization logic:
 * Unit and integration tests are run via **Vitest** (currently `212/212` passing tests across `28` test files).
 * Tests live alongside the code (e.g. `*.test.ts`).
-* Before submitting a pull request, ensure all quality gates pass with `0` errors and `0` warnings:
+* Before submitting a pull request, ensure all CI quality gates pass with `0` vulnerabilities, `0` errors, and `0` warnings:
   ```bash
+  pnpm audit --audit-level=moderate
   pnpm test:coverage
   pnpm lint
   pnpm typecheck

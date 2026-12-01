@@ -7,6 +7,22 @@ y este proyecto se rige por [Control Semántico de Versiones (SemVer)](https://s
 
 ---
 
+## [2.5.2] - 2026-12-01
+
+### Seguridad y Dependencias
+- **Remediación Total de Vulnerabilidades en Dependencias (`48` → `0`):** `pnpm audit` reducido de 48 vulnerabilidades reportadas (1 crítica, 27 altas, 18 moderadas, 2 bajas) a **0 vulnerabilidades conocidas** (`No known vulnerabilities found`).
+- **Actualización del Toolchain y Overrides de Seguridad (`package.json`):**
+  - Actualización de `devDependencies`: `vite ^8.4.0`, `vitest ^5.1.2`, `@vitest/coverage-v8 ^5.1.2`, `happy-dom ^21.0.4`, `wrangler ^4.169.1`, `sharp ^0.35.6` y `@cloudflare/workers-types ^5.20261129.1`.
+  - Incorporación de `pnpm.overrides` de seguridad para dependencias transitivas (`brace-expansion`, `fast-uri`, `serialize-javascript`, `glob`, `minimatch`, `source-map-js`, `undici`, `sharp`).
+- **Gate Automático de Auditoría en CI (`.github/workflows/ci.yml`):** Incorporación del paso obligatorio `Security dependency audit` ejecutando `pnpm audit --audit-level=moderate` en cada push y pull request a `main`.
+
+### Higiene de Compilación y Calidad de Código
+- **Cero Advertencias en Build Vite/Rolldown (`pnpm build`):** Conversión de `AccountQrModal` en `src/components/TotpCard.tsx` a `React.lazy` + `<Suspense fallback={null}>` condicional (consistente con `EditAccountModal`), eliminando la advertencia `[INEFFECTIVE_DYNAMIC_IMPORT]` y aislando `AccountQrModal` en su propio chunk (`5.70 kB`; PWA `generateSW` limpia con 38 precache entries, `1642.15 KiB`).
+- **Cero Advertencias en Build de Extensión MV3 (`scripts/build-extension.mjs`):** Sustitución de la opción deprecada `rollupOptions.output.inlineDynamicImports: true` por `rollupOptions.output.codeSplitting: false` para formatos no-IIFE, logrando un build limpio en `dist-extension/` (`0` advertencias).
+- **Versionado y Verificación Integral:** Actualización de versión a `2.5.2` en `package.json`, `src/constants/version.ts` y `extension/manifest.json` (sin cambios de esquema en Cloudflare D1 respecto a `v2.5.1`). Validación verificada: `0` vulnerabilidades en `pnpm audit`, `0` errores/advertencias en `oxlint` (112 archivos, 123 reglas), `0` errores en `tsc -b --noEmit`, y **212/212 pruebas aprobadas en 28 suites** (`vitest v5.1.2`, cobertura V8: `71.63%` Stmts / `59.09%` Branch / `82.86%` Funcs / `73.35%` Lines).
+
+---
+
 ## [2.5.1] - 2026-11-30
 
 ### Seguridad y Criptografía

@@ -4,7 +4,7 @@
 | Metadata | Detail |
 | :--- | :--- |
 | **Identificador de Documento / Document Identifier** | `RP-SEC-003` |
-| **Version** | `2.5.1-PROD` |
+| **Version** | `2.5.2-PROD` |
 | **Status** | Approved / Cryptographic Grade Security Specification |
 | **Frameworks & Standards** | OWASP ASVS v4.0, NIST SP 800-63B, RFC 6238, RFC 5869, RFC 9106 (Argon2), RFC 8291, RFC 8292, W3C WebAuthn Level 3 |
 | **Production Domain** | `https://<your-domain-or-subdomain>.workers.dev` |
@@ -366,4 +366,11 @@ Milestones v2.5 and v2.5.1 introduce asymmetric cross-account secret sharing, mu
 * **Secret Content & Symmetric Item Key (`item_key`):** Usernames, passwords, TOTP seeds, recovery codes, notes (`encrypted_item`), and wrapped `item_key` (`encrypted_item_key`) remain sealed end-to-end.
 * **Resilience to Centralized Breaches:** Even with a full database dump of D1 or compromised Worker execution at the edge, an attacker cannot decrypt vaults, folders, duress decoys, or shared items.
 * **Volatile RAM Lifecycle:** Received shared items are decrypted in real time and retained **strictly in volatile client RAM**; they are never persisted as plaintext in IndexedDB, mitigating forensic recovery risks from lost or stolen devices.
+
+---
+
+### 3.8 Supply-Chain Security & Continuous Dependency Auditing (`v2.5.2`)
+To prevent supply-chain compromises across build tooling and transitive packages:
+* **Zero Known Vulnerabilities (`pnpm audit`):** As of `v2.5.2`, the entire dependency graph maintains **0 known vulnerabilities** (remediating all 48 prior findings via upgraded `devDependencies` — `vite ^8.4.0`, `vitest ^5.1.2`, `happy-dom ^21.0.4`, `wrangler ^4.169.1`, `sharp ^0.35.6` — and transitive security `pnpm.overrides`).
+* **Mandatory CI Audit Gate (`.github/workflows/ci.yml`):** Every push and pull request targeting `main` enforces `pnpm audit --audit-level=moderate` alongside `pnpm lint` (`oxlint`, 0 errors/warnings), `pnpm typecheck`, `pnpm test:coverage`, `pnpm build`, and `pnpm build:extension` (0 warnings).
 

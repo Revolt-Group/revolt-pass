@@ -12,7 +12,7 @@ Solo la versión menor activa más reciente recibe parches de seguridad y triaje
 
 | Versión | Compatible         | Estado |
 | :------ | :----------------- | :----- |
-| `2.5.x` (`v2.5.1`) | :white_check_mark: | Soportada y Mantenida Activamente (Verificador ZK `ADR-020` + `X-Session-Token` obligatorio, Compartición ECDH P-384 multidispositivo, Extensión MV3 `eTLD+1` + PIN, Bóveda Señuelo Duress en D1 y Carpetas E2EE) |
+| `2.5.x` (`v2.5.2`) | :white_check_mark: | Soportada y Mantenida Activamente (`0` vulnerabilidades en `pnpm audit` + gate en CI, Verificador ZK `ADR-020` + `X-Session-Token` obligatorio, Compartición ECDH P-384 multidispositivo, Extensión MV3 `eTLD+1` + PIN, Bóveda Señuelo Duress en D1 y Carpetas E2EE) |
 | `2.0.x` | :white_check_mark: | Mantenida (Suite Polimórfica, Cifrado de Sobre, Snapshots D1, Emergency Kit) |
 | `1.5.x` | :white_check_mark: | Mantenida (Argon2id + Web Push) |
 | `< 1.5` | :x:                | Fin de Ciclo de Vida (Actualización recomendada) |

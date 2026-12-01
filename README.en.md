@@ -5,11 +5,12 @@
 # Revolt Pass — Zero-Knowledge Password, 2FA & Secrets Vault
 
 [![License: AGPLv3](https://img.shields.io/badge/License-AGPLv3-blue.svg)](./LICENSE)
-[![Version: v2.5.1](https://img.shields.io/badge/Version-v2.5.1-0ea5e9.svg)](./CHANGELOG.md)
+[![Version: v2.5.2](https://img.shields.io/badge/Version-v2.5.2-0ea5e9.svg)](./CHANGELOG.md)
 [![CI](https://github.com/Revolt-Group/revolt-pass/actions/workflows/ci.yml/badge.svg)](https://github.com/Revolt-Group/revolt-pass/actions/workflows/ci.yml)
 [![TypeScript: Strict](https://img.shields.io/badge/TypeScript-Strict_6.0-3178C6.svg)](./tsconfig.app.json)
 [![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers_%2B_D1-F38020.svg)](./docs/en/02-ARCHITECTURE.md)
 [![Tests: 212/212 Passing](https://img.shields.io/badge/Tests-212%2F212_Passing-brightgreen.svg)](./CHANGELOG.md)
+[![Security Audit: 0 Vulns](https://img.shields.io/badge/pnpm_audit-0_Vulnerabilities-brightgreen.svg)](./SECURITY.md)
 
 > Enterprise-grade cybersecurity Progressive Web App (PWA) designed under a **Zero-Knowledge** cryptographic architecture for sovereign management of passwords, two-factor authentication (TOTP - RFC 6238), payment cards, secure notes, SSH/server keys, and personal identities. Features a Zero-Knowledge authentication verifier (`ADR-020` HKDF-SHA256), multi-device **ECDH P-384** asymmetric sharing, plausible-deniability Duress Vault (`16,400B` Chaff in D1), installable **Manifest V3** browser extension with PIN unlock and remote sync, end-to-end encrypted folders, per-item envelope encryption (`item_key`), automatic rolling snapshots on Cloudflare D1 with optimistic rollback, 30-day soft-delete trash bin with cryptographic auto-purge, 100% client-side printable physical Emergency Kit, **Argon2id WASM (64 MB)** memory-hard key derivation, proactive **Web Push RFC 8291/8292** and **BYOK Email (Resend / Cloudflare)** security alerts, universal cross-platform importers/exporters, YubiKey/FIDO2 hardware key support, and native biometric hardware unlock (Windows Hello / Passkeys).
 
@@ -17,9 +18,9 @@
 
 ## 🌟 Key Features
 
-* **Zero-Knowledge Auth Hardening (`ADR-020`) & Encrypted Folders (v2.5.1):**
+* **Zero-Knowledge Auth Hardening (`ADR-020`), Encrypted Folders & Supply-Chain Hygiene (v2.5.1 / v2.5.2):**
   - **HKDF-SHA256 Authentication Verifier (`ADR-020`):** Domain-separated client `auth_key` derivation (`deriveAuthKey`) isolated from the vault AES-GCM encryption key; Cloudflare D1 verifies only its SHA-256 digest (`auth_verifier_hash`) in constant time, enforces mandatory `X-Session-Token` on all protected endpoints (`401 MISSING_SESSION_TOKEN`), applies edge rate limiting (`session:${ip}`), and eliminates `User-Agent` session reuse, with a safe 5-minute bootstrap + post-decryption auto-enrollment flow for legacy (`v1.0`–`v2.5.0`) accounts.
-  - **End-to-End Encrypted Folders & Bundle Optimization:** Full creation, assignment, filtering, and deletion of organizational folders (`GET/POST/DELETE /api/folders`) with client-side AES-256-GCM folder name encryption (`folders.ts`). `React.lazy` code-splitting for heavy modals (`~118 kB` gzipped initial chunk, keeping `@zxing` out of the main bundle) with `0` Oxlint/TypeScript warnings (`212/212` passing tests across `28` test suites).
+  - **End-to-End Encrypted Folders, Zero Vulnerabilities & Zero Build Warnings (`v2.5.2`):** Full creation, assignment, filtering, and deletion of organizational folders (`GET/POST/DELETE /api/folders`) with client-side AES-256-GCM folder name encryption (`folders.ts`). `React.lazy` code-splitting for heavy modals (including `AccountQrModal` in its own chunk), `0` `pnpm audit` vulnerabilities enforced in CI (`pnpm audit --audit-level=moderate`), `0` warnings across `pnpm build`, `pnpm build:extension`, and `oxlint`, and `212/212` passing tests across `28` suites.
 * **Cross-Account Zero-Knowledge Secret Sharing (ECDH P-384 + ECIES — v2.5.0 / v2.5.1):**
   - **Asymmetric Zero-Knowledge Key Agreement (`ADR-014`):** Client-side `NIST P-384` keypair generation (`Web Crypto API`), ECDH shared secret agreement, and `HKDF-SHA256` derivation to wrap each item's symmetric `item_key` under `AES-256-GCM`. As of `v2.5.1`, the MasterKey-wrapped private key (`wrapped_ecdh_private_key`) syncs encrypted in D1 (`GET/POST /api/users/me/ecdh-key`) for seamless multi-device recovery and atomic re-wrapping during `upgrade-kdf`.
   - **Cryptographic Fingerprint Verification & Granular Permissions:** Visual `SHA-256` public key fingerprint verification (mitigating `VEC-NEW-01`), `read` / `write` permissions, instant owner revocation or recipient rejection audited in `audit_logs`, and strict volatile-RAM-only decryption for received items.
@@ -129,7 +130,7 @@ The complete and canonical technical specification is available in Spanish and E
 
 ## 🗺️ Upcoming Roadmap Horizons (Strictly Increasing SemVer)
 
-Following the consolidation of `v2.5.1`, future milestones progress in logical, strictly increasing SemVer order (full specifications in **[05-ROADMAP.md](./docs/en/05-ROADMAP.md)**):
+Following the consolidation of `v2.5.2`, future milestones progress in logical, strictly increasing SemVer order (full specifications in **[05-ROADMAP.md](./docs/en/05-ROADMAP.md)**):
 
 1. **`v2.6.0` — CLI Tool (`rpctl`) & SSH Agent:** Headless terminal client reusing the TypeScript/WebCrypto core and `ADR-020` verifier for secret lookups, TOTP generation, in-memory environment injection (`rpctl run -- <cmd>`), and SSH Agent key serving.
 2. **`v2.7.0` — Native Desktop Application (`Tauri v2 + Rust`):** Ultralight binary (`<10 MB`) with system tray, global floating quick-search palette, auto-type, native OS Windows Hello / Touch ID integration, and cryptographically signed auto-updater.
@@ -143,16 +144,19 @@ Following the consolidation of `v2.5.1`, future milestones progress in logical, 
 # Start frontend development server (Vite)
 pnpm dev
 
+# Audit dependency vulnerabilities (mandatory CI gate — 0 vulns)
+pnpm audit --audit-level=moderate
+
 # Run complete test suite (212/212 passing in Vitest)
 pnpm test
 
 # Strict TypeScript typechecking (including tsconfig.extension.json) & Oxlint
 pnpm typecheck && pnpm lint
 
-# Build production PWA (Vite + Workbox)
+# Build production PWA (Vite + Workbox — 0 warnings)
 pnpm build
 
-# Build and package the Manifest V3 browser extension (dist-extension/)
+# Build and package the Manifest V3 browser extension (dist-extension/ — 0 warnings)
 pnpm build:extension
 
 # Run Worker and D1 database locally

@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.5.2] - 2026-12-01
+
+### Security & Dependencies
+- **Full Dependency Vulnerability Remediation (`48` → `0`):** Reduced `pnpm audit` findings from 48 vulnerabilities (1 critical, 27 high, 18 moderate, 2 low) to **0 known vulnerabilities** (`No known vulnerabilities found`).
+- **Toolchain Upgrades & Transitive Security Overrides (`package.json`):**
+  - Upgraded `devDependencies`: `vite ^8.4.0`, `vitest ^5.1.2`, `@vitest/coverage-v8 ^5.1.2`, `happy-dom ^21.0.4`, `wrangler ^4.169.1`, `sharp ^0.35.6`, and `@cloudflare/workers-types ^5.20261129.1`.
+  - Added `pnpm.overrides` pinning hardened transitive packages (`brace-expansion`, `fast-uri`, `serialize-javascript`, `glob`, `minimatch`, `source-map-js`, `undici`, `sharp`).
+- **Automated CI Audit Gate (`.github/workflows/ci.yml`):** Added mandatory `Security dependency audit` step running `pnpm audit --audit-level=moderate` on every push and pull request targeting `main`.
+
+### Build & Code Hygiene
+- **Zero Vite/Rolldown Build Warnings (`pnpm build`):** Converted `AccountQrModal` in `src/components/TotpCard.tsx` to conditional `React.lazy` + `<Suspense fallback={null}>` (matching `EditAccountModal`), eliminating `[INEFFECTIVE_DYNAMIC_IMPORT]` and splitting `AccountQrModal` into its own `5.70 kB` chunk (clean PWA `generateSW` with 38 precache entries, `1642.15 KiB`).
+- **Zero MV3 Extension Build Warnings (`scripts/build-extension.mjs`):** Replaced deprecated `rollupOptions.output.inlineDynamicImports: true` with `rollupOptions.output.codeSplitting: false` for non-IIFE targets, achieving a clean `0`-warning build in `dist-extension/`.
+- **Versioning & Full Verification:** Bumped version to `2.5.2` across `package.json`, `src/constants/version.ts`, and `extension/manifest.json` (no Cloudflare D1 schema changes from `v2.5.1`). Verified: `0` vulnerabilities in `pnpm audit`, `0` errors/warnings in `oxlint` (112 files, 123 rules), `0` errors in `tsc -b --noEmit`, and **212/212 passing tests across 28 suites** (`vitest v5.1.2`, V8 coverage: `71.63%` Stmts / `59.09%` Branch / `82.86%` Funcs / `73.35%` Lines).
+
+---
+
 ## [2.5.1] - 2026-11-30
 
 ### Security & Cryptography

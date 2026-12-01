@@ -4,7 +4,7 @@
 | Metadato | Detalle |
 | :--- | :--- |
 | **Identificador de Documento** | `RP-ADR-004` |
-| **Versión** | `2.5.1-PROD` |
+| **Versión** | `2.5.2-PROD` |
 | **Estado** | Aprobado / Registro Vivo de Decisiones de Arquitectura |
 | **Estándar de Formato** | Nygard / MADR (Markdown Architectural Decision Records) |
 | **Licencia** | GNU AGPLv3 + Política de Marca Registrada (Revolt Group) |

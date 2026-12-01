@@ -12,7 +12,7 @@ Only the latest active minor release receives security patches and proactive vul
 
 | Version | Supported          | Status |
 | :------ | :----------------- | :----- |
-| `2.5.x` (`v2.5.1`) | :white_check_mark: | Currently Supported & Maintained (ZK Auth Verifier `ADR-020` + Mandatory `X-Session-Token`, Multi-Device ECDH P-384 Sharing, MV3 Extension `eTLD+1` + PIN, Server-Backed Duress Vault & E2EE Folders) |
+| `2.5.x` (`v2.5.2`) | :white_check_mark: | Currently Supported & Maintained (`0` `pnpm audit` vulnerabilities + CI audit gate, ZK Auth Verifier `ADR-020` + Mandatory `X-Session-Token`, Multi-Device ECDH P-384 Sharing, MV3 Extension `eTLD+1` + PIN, Server-Backed Duress Vault & E2EE Folders) |
 | `2.0.x` | :white_check_mark: | Maintained (Polymorphic Suite, Envelope Wrapping, D1 Snapshots, Emergency Kit) |
 | `1.5.x` | :white_check_mark: | Maintained (Argon2id + Web Push) |
 | `< 1.5` | :x:                | End of Life (Upgrade Recommended) |

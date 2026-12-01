@@ -4,7 +4,7 @@
 | Metadato | Detalle |
 | :--- | :--- |
 | **Identificador de Documento** | `RP-ARCH-002` |
-| **Versión** | `2.5.1-PROD` |
+| **Versión** | `2.5.2-PROD` |
 | **Estado** | Aprobado / Especificación de Arquitectura |
 | **Dominio Productivo** | `https://<tu-dominio-o-subdominio>.workers.dev` |
 | **Pila Tecnológica** | React 19, TypeScript, Vite, Tailwind CSS, Workbox, Cloudflare Workers, Cloudflare D1 |
@@ -779,7 +779,7 @@ El motor relacional SQLite subyacente a Cloudflare D1 se estructura mediante sen
 ```sql
 -- =====================================================================
 -- ESQUEMA D1: REVOLT PASS DATABASE (schema.sql)
--- Versión: 2.5.1
+-- Versión: 2.5.1 (vigente sin cambios de esquema en 2.5.2)
 -- Motor: Cloudflare D1 (SQLite Serverless)
 -- =====================================================================
 

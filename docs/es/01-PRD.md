@@ -4,7 +4,7 @@
 | Metadato | Detalle |
 | :--- | :--- |
 | **Identificador de Documento** | `RP-PRD-001` |
-| **Versión** | `2.5.1-PROD` |
+| **Versión** | `2.5.2-PROD` |
 | **Estado** | Aprobado / Especificación Canónica |
 | **Organización** | Revolt Group |
 | **Dominio Productivo** | `https://<tu-dominio-o-subdominio>.workers.dev` |
@@ -44,7 +44,7 @@ El diseño y desarrollo de Revolt Pass se rige de forma inflexible por cinco pri
 
 ## 3. Alcance del Producto (Scope Management)
 
-### 3.1 In-Scope (Alcance Comprometido e Implementado v1.0 — v2.5.1)
+### 3.1 In-Scope (Alcance Comprometido e Implementado v1.0 — v2.5.2)
 * **Suite de Secretos Polimórficos (v2.0.0):** Soporte canónico completo para 6 tipos de secretos: `totp`, `login` (con usuario, contraseña, generador CSPRNG, URLs, token 2FA integrado e historial cronológico de contraseñas), `card` (tarjeta, titular, caducidad, CVV/PIN con detección automática de marca), `note` (markdown seguro), `server_key` (host, puerto, usuario, clave pública, clave privada y passphrase) e `identity` (nombres, documentos, emails, teléfonos y direcciones).
 * **Cifrado de Sobre por Elemento (`item_key`):** Cada elemento posee una clave simétrica independiente AES-256 de 32 bytes envuelta bajo la clave maestra de la bóveda, garantizando aislamiento granular de secretos y compatibilidad para compartición asimétrica (v2.5.0).
 * **Papelera de Reciclaje con Purga Criptográfica a los 30 Días:** Borrado suave con marcado `deleted_at`, visualización con cuenta regresiva de expiración, restauración en 1 clic y destrucción definitiva automática tras 30 días sin residuos en el texto cifrado.

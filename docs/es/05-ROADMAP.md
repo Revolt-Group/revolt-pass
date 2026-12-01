@@ -4,7 +4,7 @@
 | Metadato | Detalle |
 | :--- | :--- |
 | **Identificador de Documento** | `RP-RDM-005` |
-| **Versión Actual** | `2.5.1-PROD` (En Producción / Live) |
+| **Versión Actual** | `2.5.2-PROD` (En Producción / Live) |
 | **Estado** | Aprobado / Plan de Evolución Basado en Hitos de Calidad |
 | **Repositorio Remoto** | `https://github.com/Revolt-Group/revolt-pass.git` |
 | **Rama Principal** | `main` |
@@ -21,7 +21,7 @@ Cada hito o versión del proyecto se estructura en torno a una **Definición de 
 
 ```mermaid
 flowchart TD
-    subgraph COMPLETADAS ["✅ Cimientos Fundacionales y Capacidades en Producción (v1.0 — v2.5.1)"]
+    subgraph COMPLETADAS ["✅ Cimientos Fundacionales y Capacidades en Producción (v1.0 — v2.5.2)"]
         v10["Fases 1 a 8: Núcleo Criptográfico & PWA (v1.0.0)\nAES-256-GCM, PBKDF2 600k en Web Worker, Cloudflare D1 Edge, WebAuthn, AutoLock"]
         v11["Fase 9: Multidispositivo & Auditoría (v1.1.0)\nSesiones D1, Revocación remota granular, Passkeys FIDO2, Audit Logs"]
         v12["Fases 10 y 11: i18n, Backups & Apertura Open Source (v1.2.1)\nInternacionalización ES/EN, Backups cifrados, Modo Instancia Privada, AGPLv3"]
@@ -36,14 +36,15 @@ flowchart TD
         v20["Hito v2.0.0: Suite Integral de Secretos & Bóveda Completa\n6 tipos canónicos, envelope encryption (item_key), snapshots D1, papelera 30d, Emergency Kit"]
         v25["Hito v2.5.0: Compartición ECDH P-384 (ADR-014), Extensión MV3 (ADR-018) & Duress Vault (ADR-019)\nEntrega consolidada de capacidades planeadas originalmente como v2.1, v2.4 y v2.5 (203/203 tests)"]
         v251["Hito v2.5.1: Hardening ZK (ADR-020), Sync ECDH/Duress, MV3 Build & Carpetas E2EE\nauth_verifier_hash, X-Session-Token estricto, MV3 sync+PIN, carpetas E2EE (212/212 tests)"]
-        v10 --> v11 --> v12 --> v13 --> v131 --> v14 --> v141 --> v142 --> v143 --> v144 --> v15 --> v20 --> v25 --> v251
+        v252["Hito v2.5.2: Seguridad de Dependencias (0 Vulns) & Higiene de Build (0 Warnings)\npnpm audit CI gate, Vite 8.4 / Vitest 5.1, AccountQrModal lazy, MV3 codeSplitting: false"]
+        v10 --> v11 --> v12 --> v13 --> v131 --> v14 --> v141 --> v142 --> v143 --> v144 --> v15 --> v20 --> v25 --> v251 --> v252
     end
 
     subgraph PROXIMAS ["🔵 Horizontes de Evolución Técnica (SemVer Creciente)"]
         v26["Hito v2.6.0: Herramienta CLI (rpctl) & Agente SSH\nReutiliza núcleo TS/WebCrypto + ADR-020, inyección en env, SSH Agent"]
         v27["Hito v2.7.0: Aplicación de Escritorio Nativa (Tauri v2 + Rust)\nBinario liviano <10MB, bandeja del sistema, Windows Hello / Touch ID OS, auto-updater firmado"]
         v30["Hito v3.0.0: Backend Self-Hosted Desacoplado (Docker Compose / VPS)\nSalto MAJOR fuera de Cloudflare Workers/D1, SQLite/PostgreSQL"]
-        v251 -.-> v26 --> v27 --> v30
+        v252 -.-> v26 --> v27 --> v30
     end
 
     style COMPLETADAS fill:#0f172a,stroke:#22c55e,stroke-width:2px,color:#f8fafc
@@ -62,6 +63,7 @@ flowchart TD
     style v20 fill:#166534,stroke:#22c55e,color:#fff
     style v25 fill:#166534,stroke:#22c55e,color:#fff
     style v251 fill:#166534,stroke:#22c55e,color:#fff
+    style v252 fill:#166534,stroke:#22c55e,color:#fff
     style v26 fill:#1e1b4b,stroke:#818cf8,color:#fff
     style v27 fill:#1e1b4b,stroke:#818cf8,color:#fff
     style v30 fill:#1e1b4b,stroke:#818cf8,color:#fff
@@ -232,7 +234,7 @@ Las siguientes fases iniciales representan la base estructural que se encuentra 
 
 ---
 
-## 3. Bloque II: Evolución v2.x Desplegada en Producción (`v2.0.0` — `v2.5.1`)
+## 3. Bloque II: Evolución v2.x Desplegada en Producción (`v2.0.0` — `v2.5.2`)
 
 Los siguientes hitos consolidaron la transformación de Revolt Pass en una suite integral Zero-Knowledge y se encuentran **100% implementados, verificados y en producción**:
 
@@ -317,9 +319,20 @@ Los siguientes hitos consolidaron la transformación de Revolt Pass en una suite
 
 ---
 
+### 📍 Hito v2.5.2: Seguridad de Dependencias (`0` Vulnerabilidades) & Higiene de Compilación (`0` Advertencias) — [COMPLETADO / LIVE]
+* **Objetivo:** Cerrar todas las vulnerabilidades reportadas en dependencias transitivas y del toolchain, automatizar un gate de seguridad en CI y eliminar las advertencias residuales de Vite/Rolldown y del build MV3 (sin cambios en el esquema de Cloudflare D1).
+* **Entregables Clave y Definition of Done (DoD) - v2.5.2:**
+  - [x] **Remediación total (`48` → `0` vulnerabilidades en `pnpm audit`):** Actualización de `devDependencies` (`vite ^8.4.0`, `vitest ^5.1.2`, `@vitest/coverage-v8 ^5.1.2`, `happy-dom ^21.0.4`, `wrangler ^4.169.1`, `sharp ^0.35.6`, `@cloudflare/workers-types ^5.20261129.1`) y `pnpm.overrides` de seguridad para transitivas (`brace-expansion`, `fast-uri`, `serialize-javascript`, `glob`, `minimatch`, `source-map-js`, `undici`, `sharp`).
+  - [x] **Gate automático en CI (`.github/workflows/ci.yml`):** Paso obligatorio `Security dependency audit` ejecutando `pnpm audit --audit-level=moderate`.
+  - [x] **Cero advertencias en `pnpm build`:** `AccountQrModal` convertido a `React.lazy` + `<Suspense fallback={null}>` condicional en `TotpCard.tsx`, eliminando `[INEFFECTIVE_DYNAMIC_IMPORT]` y aislándolo en chunk propio (`5.70 kB`; PWA `generateSW` limpia con 38 precache entries, `1642.15 KiB`).
+  - [x] **Cero advertencias en `pnpm build:extension`:** Reemplazo de `rollupOptions.output.inlineDynamicImports: true` por `rollupOptions.output.codeSplitting: false` para formatos no-IIFE en `scripts/build-extension.mjs`.
+  - [x] **Verificación integral:** `0` vulnerabilidades (`pnpm audit`), `0` errores/advertencias (`oxlint`, 112 archivos, 123 reglas), `0` errores (`tsc -b --noEmit`), y **212/212 pruebas aprobadas en 28 suites** (`vitest v5.1.2`, cobertura V8: `71.63%` Stmts / `59.09%` Branch / `82.86%` Funcs / `73.35%` Lines).
+
+---
+
 ## 4. Bloque III: Próximos Hitos en Orden Lógico y SemVer Creciente (`v2.6.0` → `v2.7.0` → `v3.0.0`)
 
-Los siguientes hitos siguen una secuencia SemVer estrictamente creciente y un orden de ingeniería lógico que maximiza la reutilización del núcleo criptográfico desplegado en `v2.5.1`:
+Los siguientes hitos siguen una secuencia SemVer estrictamente creciente y un orden de ingeniería lógico que maximiza la reutilización del núcleo criptográfico desplegado en `v2.5.2`:
 
 ---
 

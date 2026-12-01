@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import {
   Pin,
   MoreVertical,
@@ -19,12 +19,15 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { motion, AnimatePresence } from 'motion/react';
 import { toast } from 'sonner';
 import { BrandIcon } from './BrandIcon.tsx';
-import { AccountQrModal } from './AccountQrModal.tsx';
 import { generateTotp, getTotpRemainingSeconds, getTotpProgress } from '../lib/crypto/totp.ts';
 import { getTimeDriftOffsetMs } from '../lib/sync/timeSync.ts';
 import { copyToClipboardSecurely } from '../lib/security/clipboardGuard.ts';
 import { useTranslation } from '../i18n/index.ts';
 import type { VaultItem } from '../types/vault.ts';
+
+const AccountQrModal = lazy(() =>
+  import('./AccountQrModal.tsx').then((m) => ({ default: m.AccountQrModal }))
+);
 
 interface TotpCardProps {
   item: VaultItem;
@@ -559,11 +562,15 @@ export function TotpCard({
       )}
     </motion.div>
 
-    <AccountQrModal
-      isOpen={showQrModal}
-      onClose={() => setShowQrModal(false)}
-      item={item}
-    />
+    {showQrModal && (
+      <Suspense fallback={null}>
+        <AccountQrModal
+          isOpen={showQrModal}
+          onClose={() => setShowQrModal(false)}
+          item={item}
+        />
+      </Suspense>
+    )}
   </>
   );
 }

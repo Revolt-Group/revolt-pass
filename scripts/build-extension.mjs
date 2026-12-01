@@ -31,11 +31,15 @@ async function buildExtension() {
           formats: [item.format],
           fileName: () => `${item.name}.js`,
         },
-        rollupOptions: {
-          output: {
-            inlineDynamicImports: true,
-          },
-        },
+        ...(item.format !== 'iife'
+          ? {
+              rollupOptions: {
+                output: {
+                  codeSplitting: false,
+                },
+              },
+            }
+          : {}),
       },
     });
   }
