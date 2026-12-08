@@ -134,17 +134,20 @@ export class SshAgentServer {
   public async loadFromVaultItems(items: readonly VaultItem[]): Promise<{
     loaded: number;
     skipped: number;
+    skippedReasons: string[];
   }> {
     this.wipeAllKeys();
     this.locked = false;
 
     let loaded = 0;
     let skipped = 0;
+    const skippedReasons: string[] = [];
 
     for (const item of items) {
       if (item.deleted_at || item.type !== 'server_key') continue;
       if (!item.server_key_data?.private_key?.trim()) {
         skipped += 1;
+        skippedReasons.push(`${item.name || item.issuer || item.id}: no private_key present`);
         continue;
       }
       try {
@@ -155,13 +158,15 @@ export class SshAgentServer {
         } else {
           skipped += 1;
         }
-      } catch {
+      } catch (err: unknown) {
         skipped += 1;
+        const msg = err instanceof Error ? err.message : String(err);
+        skippedReasons.push(`${item.name || item.issuer || item.id}: ${msg}`);
       }
     }
 
     this.resetIdleTimer();
-    return { loaded, skipped };
+    return { loaded, skipped, skippedReasons };
   }
 
   public async start(): Promise<void> {
@@ -261,9 +266,9 @@ export class SshAgentServer {
     }
   }
 
-  private resetIdleTimer(): void {
+  private resetIdleTimer(allowWhileLocked = false): void {
     this.clearIdleTimer();
-    if (this.ttlMs <= 0 || this.locked) return;
+    if (this.ttlMs <= 0 || (this.locked && !allowWhileLocked)) return;
     this.idleTimer = setTimeout(() => {
       this.lockAndPurge();
       this.onAutoLock?.();
@@ -275,6 +280,7 @@ export class SshAgentServer {
 
   private handleConnection(socket: net.Socket): void {
     const decoder = new SshFrameDecoder();
+    let frameQueue: Promise<void> = Promise.resolve();
 
     socket.on('data', (chunk: Buffer) => {
       const bytes = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
@@ -288,17 +294,18 @@ export class SshAgentServer {
       }
 
       for (const frame of frames) {
-        void this.processFrame(frame.type, frame.payload)
-          .then((response) => {
+        frameQueue = frameQueue.then(async () => {
+          try {
+            const response = await this.processFrame(frame.type, frame.payload);
             if (!socket.destroyed) {
               socket.write(response);
             }
-          })
-          .catch(() => {
+          } catch {
             if (!socket.destroyed) {
               socket.write(frameSshAgentMessage(SSH_AGENT_FAILURE));
             }
-          });
+          }
+        });
       }
     });
 
@@ -363,7 +370,8 @@ export class SshAgentServer {
       this.lockPassphraseSalt = salt;
       this.lockPassphraseHash = hash;
       this.locked = true;
-      this.clearIdleTimer();
+      // Keep idle RAM-purge timer armed even while locked so private keys are wiped after --ttl
+      this.resetIdleTimer(true);
       return frameSshAgentMessage(SSH_AGENT_SUCCESS);
     }
 

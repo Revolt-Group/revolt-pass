@@ -83,7 +83,8 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
 
       if (params) {
         for (const [key, value] of Object.entries(params)) {
-          text = text.replace(new RegExp(`{{\\s*${key}\\s*}}`, 'g'), String(value));
+          const replacement = String(value);
+          text = text.replace(new RegExp(`{{\\s*${key}\\s*}}`, 'g'), () => replacement);
         }
       }
 

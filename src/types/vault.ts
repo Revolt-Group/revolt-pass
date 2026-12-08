@@ -9,7 +9,7 @@ export interface RecoveryCode {
   created_at?: number;
 }
 
-export type TotpAlgorithm = 'SHA1' | 'SHA256';
+export type TotpAlgorithm = 'SHA1' | 'SHA256' | 'SHA512';
 
 export type VaultItemType = 'totp' | 'login' | 'card' | 'note' | 'server_key' | 'identity';
 

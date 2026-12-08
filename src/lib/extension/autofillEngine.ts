@@ -49,11 +49,21 @@ const TOTP_SELECTORS = [
 ];
 
 function isVisibleAndEditable(input: HTMLInputElement): boolean {
-  if (input.disabled || input.readOnly || input.type === 'hidden') {
+  if (input.disabled || input.readOnly || input.type === 'hidden' || input.hidden) {
     return false;
   }
   if (input.getAttribute('aria-hidden') === 'true') {
     return false;
+  }
+  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    try {
+      const style = window.getComputedStyle(input);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+        return false;
+      }
+    } catch {
+      // Ignore detached node errors
+    }
   }
   return true;
 }
@@ -87,7 +97,22 @@ export function detectAuthFieldsInRoot(
         break;
       }
     }
+  } else {
+    // Support 2-step username-first login pages (e.g. Google, Microsoft, Okta)
+    // using explicit username/email selectors (never matching generic input[type="text"])
+    const explicitUsernameSelectors = USERNAME_SELECTORS.slice(0, -1);
+    for (const selector of explicitUsernameSelectors) {
+      const candidates = Array.from(
+        root.querySelectorAll<HTMLInputElement>(selector)
+      ).filter(isVisibleAndEditable);
+      if (candidates.length > 0) {
+        usernameInput = candidates[0];
+        break;
+      }
+    }
   }
+
+  const resolvedForm = formElement ?? usernameInput?.form ?? null;
 
   let totpInput: HTMLInputElement | null = null;
   for (const selector of TOTP_SELECTORS) {
@@ -106,7 +131,7 @@ export function detectAuthFieldsInRoot(
   }
 
   return {
-    formElement,
+    formElement: resolvedForm,
     usernameInput,
     passwordInput,
     totpInput,

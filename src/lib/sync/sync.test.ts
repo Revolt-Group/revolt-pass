@@ -290,6 +290,40 @@ describe('Vault Synchronization and Reconciliation', () => {
       expect(reconciled[0].recovery_codes).toEqual([{ code: 'REC-1234', used: false }]);
     });
 
+    it('honors unpinning, cleared notes, and cleared folder on newer same-ID edit (v2.6.1)', () => {
+      const olderPinned: VaultItem = {
+        id: 'same-id-unpin',
+        type: 'login',
+        issuer: 'GitHub',
+        account: 'alice',
+        secret: '',
+        digits: 6,
+        period: 30,
+        algorithm: 'SHA1',
+        pinned: true,
+        notes: 'Old note',
+        folder_id: 'fld_1',
+        tags: ['old-tag'],
+        created_at: 1000,
+        updated_at: 2000,
+      };
+      const newerUnpinned: VaultItem = {
+        ...olderPinned,
+        pinned: false,
+        notes: undefined,
+        folder_id: undefined,
+        tags: undefined,
+        updated_at: 5000,
+      };
+
+      const reconciled = reconcileVaultItems([newerUnpinned], [olderPinned]);
+      expect(reconciled).toHaveLength(1);
+      expect(reconciled[0].pinned).toBe(false);
+      expect(reconciled[0].notes).toBeUndefined();
+      expect(reconciled[0].folder_id).toBeUndefined();
+      expect(reconciled[0].tags).toBeUndefined();
+    });
+
     it('collapses duplicated accounts from different devices matching by TOTP secret and preserves recovery codes', () => {
       const pcAccountWithCodes: VaultItem = {
         id: 'id-pc-1',
@@ -535,7 +569,7 @@ describe('Vault Synchronization and Reconciliation', () => {
       const remoteEnc = await encryptVault([remoteItem], masterKey, 3);
 
       let putAttempts = 0;
-      const mockFetch = vi.fn().mockImplementation(async (url: string, init: RequestInit) => {
+      const mockFetch = vi.fn().mockImplementation(async (_url: string, init: RequestInit) => {
         const method = init.method || 'GET';
 
         // 1. First PUT: Server rejects with 409 (server is at v3, client sent v2)

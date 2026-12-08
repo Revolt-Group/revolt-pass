@@ -37,13 +37,21 @@ import {
   updateSessionToken,
 } from './lib/storage/idb.ts';
 import { deriveMasterKey, deriveAuthKey, generateSalt } from './lib/crypto/kdf.ts';
-import { encryptVault, decryptVault, moveToTrash, restoreFromTrash } from './lib/crypto/vault.ts';
+import {
+  encryptVault,
+  decryptVault,
+  moveToTrash,
+  restoreFromTrash,
+  rewrapVaultItemKeys,
+} from './lib/crypto/vault.ts';
 import {
   decryptFolderRecords,
+  encryptFolderName,
   fetchRemoteFolders,
   createRemoteFolder,
   deleteRemoteFolder,
 } from './lib/crypto/folders.ts';
+import { flushClipboardGuard } from './lib/security/clipboardGuard.ts';
 import {
   checkWebAuthnSupport,
   registerPlatformPasskey,
@@ -67,6 +75,7 @@ import { CommandPalette } from './components/CommandPalette.tsx';
 import { EditAccountModal } from './components/EditAccountModal.tsx';
 import {
   fetchReceivedSharedItems,
+  fetchSentSharedItems,
   rejectSharedItem,
   rewrapUserECDHKeyIfPresent,
   updateSharedVaultItem,
@@ -133,7 +142,11 @@ export function App() {
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [receivedSharedItems, setReceivedSharedItems] = useState<VaultItem[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
+  const [pendingImportPayload, setPendingImportPayload] = useState<string | null>(null);
   const isDuressSessionRef = useRef(false);
+  const [isDuressSession, setIsDuressSession] = useState(false);
+
+  const clipboardClearMs = (userConfig?.clipboard_clear_seconds || 45) * 1000;
 
   const displayItems = useMemo(
     () => [...items, ...receivedSharedItems],
@@ -158,11 +171,16 @@ export function App() {
   const [hasPasskeySupport, setHasPasskeySupport] = useState(false);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
 
-  // Mutable reference to masterKey for network listeners without re-triggering init effects
+  // Mutable references for network listeners and callbacks without causing re-trigger loops
   const masterKeyRef = useRef<CryptoKey | null>(null);
   useEffect(() => {
     masterKeyRef.current = masterKey;
   }, [masterKey]);
+
+  const userConfigRef = useRef<LocalUserConfig | null>(null);
+  useEffect(() => {
+    userConfigRef.current = userConfig;
+  }, [userConfig]);
 
   const tRef = useRef(t);
   useEffect(() => {
@@ -171,13 +189,37 @@ export function App() {
 
   const [, startTransition] = useTransition();
 
+  // Centralized vault lock & strict RAM / modal / clipboard purge
+  const purgeSessionAndLock = useCallback((options?: { clearSessionToken?: boolean }) => {
+    isDuressSessionRef.current = false;
+    setIsDuressSession(false);
+    setMasterKey(null);
+    setItems([]);
+    setReceivedSharedItems([]);
+    setFolders([]);
+    setEditingItem(null);
+    setSharingItem(null);
+    setPendingImportPayload(null);
+    setIsQrModalOpen(false);
+    setIsGeneratorOpen(false);
+    setIsCmdPaletteOpen(false);
+    setIsBackupOpen(false);
+    setIsEditModalOpen(false);
+    setIsSecurityOpen(false);
+    setIsEmergencyKitOpen(false);
+    setIsShareModalOpen(false);
+    flushClipboardGuard();
+    if (options?.clearSessionToken) {
+      setUserConfig((prev) => (prev ? { ...prev, session_token: undefined } : prev));
+      updateSessionToken('').catch(() => {});
+    }
+    setScreen('locked');
+  }, []);
+
   // Listen for remote session revocation
   useEffect(() => {
     const handleRevoked = () => {
-      setMasterKey(null);
-      setScreen('locked');
-      setUserConfig((prev) => (prev ? { ...prev, session_token: undefined } : prev));
-      updateSessionToken('').catch(() => {});
+      purgeSessionAndLock({ clearSessionToken: true });
       toast.error(t('toasts.sessionRevokedTitle'), {
         description: t('toasts.sessionRevokedDesc'),
         duration: 8000,
@@ -185,7 +227,7 @@ export function App() {
     };
     window.addEventListener('revolt:session-revoked', handleRevoked);
     return () => window.removeEventListener('revolt:session-revoked', handleRevoked);
-  }, [t]);
+  }, [t, purgeSessionAndLock]);
 
   // Listen for session token rotation updates from sync engine
   useEffect(() => {
@@ -219,7 +261,11 @@ export function App() {
 
   // Listen for multi-account migration QR scan event
   useEffect(() => {
-    const handleOpenMigration = () => {
+    const handleOpenMigration = (e: Event) => {
+      const custom = e as CustomEvent<{ rawPayload?: string }>;
+      if (custom.detail?.rawPayload) {
+        setPendingImportPayload(custom.detail.rawPayload);
+      }
       setIsQrModalOpen(false);
       setIsBackupOpen(true);
     };
@@ -273,6 +319,7 @@ export function App() {
   }, [t]);
 
   useEffect(() => {
+    if (!IS_PRIVATE_INSTANCE || screen !== 'register') return;
     const handleKeyDown = (e: KeyboardEvent) => {
       const isUKey = e.code === 'KeyU' || e.key?.toLowerCase() === 'u';
       const hasModifier = (e.ctrlKey || e.metaKey) && (e.shiftKey || e.altKey);
@@ -286,7 +333,7 @@ export function App() {
 
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [toggleMasterAccess]);
+  }, [toggleMasterAccess, screen]);
 
   const shieldClickCountRef = useRef(0);
   const shieldClickTimerRef = useRef<number | null>(null);
@@ -339,6 +386,23 @@ export function App() {
   useEffect(() => {
     let isMounted = true;
 
+    // Register listeners synchronously so teardown is always guaranteed on unmount
+    const unsubSync = onSyncStateChange((status) => {
+      if (isMounted) setSyncStatusState(status);
+    });
+
+    const unsubNet = initNetworkSyncListeners(
+      () => {
+        toast.info(tRef.current('toasts.connectionRestored'));
+        if (masterKeyRef.current && !isDuressSessionRef.current) {
+          void pushLocalVault('', masterKeyRef.current);
+        }
+      },
+      () => {
+        toast.warning(tRef.current('toasts.offlineMode'));
+      }
+    );
+
     async function initApp() {
       // 1. Check WebAuthn support on the current device
       const webauthn = await checkWebAuthnSupport();
@@ -352,22 +416,7 @@ export function App() {
       // 2. Synchronize time drift with server in the background
       syncTimeWithServer().catch(() => {});
 
-      // 3. Subscribe to sync state and network connectivity
-      const unsubSync = onSyncStateChange((status) => {
-        if (isMounted) setSyncStatusState(status);
-      });
-
-      const unsubNet = initNetworkSyncListeners(
-        () => {
-          toast.info(tRef.current('toasts.connectionRestored'));
-          if (masterKeyRef.current) pushLocalVault('', masterKeyRef.current);
-        },
-        () => {
-          toast.warning(tRef.current('toasts.offlineMode'));
-        }
-      );
-
-      // 4. Load local profile from IndexedDB
+      // 3. Load local profile from IndexedDB
       try {
         const config = await getUserConfig();
         if (!config || !config.user_id) {
@@ -379,20 +428,32 @@ export function App() {
             setUserConfig(config);
             setScreen('locked');
 
-            // Auto-sync local passkey to remote server if present
-            if (config.webauthn_credential_id && config.user_id) {
+            // Verify local passkey with remote server — if revoked (403), purge local copy
+            if (config.webauthn_credential_id && config.user_id && config.session_token) {
               fetch('/api/passkeys', {
                 method: 'POST',
                 headers: {
                   'Content-Type': 'application/json',
                   'X-User-Id': config.user_id,
-                  ...(config.session_token ? { 'X-Session-Token': config.session_token } : {}),
+                  'X-Session-Token': config.session_token,
                 },
                 body: JSON.stringify({
                   credential_id: config.webauthn_credential_id,
                   name: config.passkey_name || 'Windows Hello / Dispositivo Principal',
                 }),
-              }).catch(() => {});
+              })
+                .then(async (res) => {
+                  if (res.status === 403 && isMounted) {
+                    const cleaned: LocalUserConfig = {
+                      ...config,
+                      webauthn_credential_id: undefined,
+                      wrapped_master_key: undefined,
+                    };
+                    await saveUserConfig(cleaned).catch(() => {});
+                    setUserConfig(cleaned);
+                  }
+                })
+                .catch(() => {});
             }
           }
         }
@@ -401,17 +462,14 @@ export function App() {
           setScreen('register');
         }
       }
-
-      return () => {
-        unsubSync();
-        unsubNet();
-      };
     }
 
-    initApp();
+    void initApp();
 
     return () => {
       isMounted = false;
+      unsubSync();
+      unsubNet();
     };
   }, []);
 
@@ -428,16 +486,14 @@ export function App() {
     });
 
     autoLock.start(() => {
-      isDuressSessionRef.current = false;
-      setMasterKey(null);
-      setScreen('locked');
-      toast.info('Sesión bloqueada por inactividad. Claves purgadas de memoria RAM.');
+      purgeSessionAndLock();
+      toast.info(tRef.current('toasts.lockedAuto'));
     });
 
     return () => {
       autoLock.stop();
     };
-  }, [screen, masterKey, userConfig?.auto_lock_minutes]);
+  }, [screen, masterKey, userConfig?.auto_lock_minutes, purgeSessionAndLock]);
 
   // -------------------------------------------------------------------------
   // Reactive Multi-Device Sync: Focus, Visibility Change & 30s Polling
@@ -691,8 +747,21 @@ export function App() {
             });
             const newAuthKey = await deriveAuthKey(newMasterKey);
             const rewrappedEcdh = await rewrapUserECDHKeyIfPresent(config, key, newMasterKey);
+            const rewrappedItems = await rewrapVaultItemKeys(cleanItems, key, newMasterKey);
 
-            const enc = await encryptVault(cleanItems, newMasterKey, remoteVault.version + 1);
+            // Re-encrypt remote folders if present before KDF upgrade
+            let reencryptedFolders: Array<{ id: string; encrypted_name: string }> = [];
+            const remoteFolders = await fetchRemoteFolders(config, key).catch(() => null);
+            if (remoteFolders && remoteFolders.folders.length > 0) {
+              reencryptedFolders = await Promise.all(
+                remoteFolders.folders.map(async (f) => ({
+                  id: f.id,
+                  encrypted_name: await encryptFolderName(f.name, newMasterKey),
+                }))
+              );
+            }
+
+            const enc = await encryptVault(rewrappedItems, newMasterKey, remoteVault.version + 1);
 
             const upRes = await fetch('/api/auth/upgrade-kdf', {
               method: 'POST',
@@ -708,6 +777,7 @@ export function App() {
                 encrypted_blob: enc.encryptedBlob,
                 iv: enc.iv,
                 ...(rewrappedEcdh ? { wrapped_ecdh_private_key: JSON.stringify(rewrappedEcdh) } : {}),
+                ...(reencryptedFolders.length > 0 ? { folders: reencryptedFolders } : {}),
               }),
             });
 
@@ -728,6 +798,15 @@ export function App() {
                 kdf_algorithm: 'argon2id',
                 wrapped_master_key: updatedWrappedKey,
                 ...(rewrappedEcdh ? { wrapped_ecdh_private_key: rewrappedEcdh } : {}),
+                ...(reencryptedFolders.length > 0
+                  ? {
+                      cached_folders: reencryptedFolders.map((rf) => ({
+                        id: rf.id,
+                        encrypted_name: rf.encrypted_name,
+                        created_at: Math.floor(Date.now() / 1000),
+                      })),
+                    }
+                  : {}),
               };
               await saveUserConfig(updatedCfg);
               await saveLocalVault({
@@ -740,6 +819,7 @@ export function App() {
               });
               setUserConfig(updatedCfg);
               setMasterKey(newMasterKey);
+              setItems(rewrappedItems);
               setVaultVersion(remoteVault.version + 1);
               toast.success(t('security.argon2idAutoUpgraded'));
             }
@@ -938,7 +1018,7 @@ export function App() {
         if (cfg.session_token) {
           headers['X-Session-Token'] = cfg.session_token;
         }
-        await fetch('/api/passkeys', {
+        const res = await fetch('/api/passkeys', {
           method: 'POST',
           headers,
           body: JSON.stringify({
@@ -946,6 +1026,15 @@ export function App() {
             name: cfg.passkey_name || 'Windows Hello / Dispositivo Principal',
           }),
         });
+        if (res.status === 403) {
+          const cleaned: LocalUserConfig = {
+            ...cfg,
+            webauthn_credential_id: undefined,
+            wrapped_master_key: undefined,
+          };
+          await saveUserConfig(cleaned).catch(() => {});
+          setUserConfig(cleaned);
+        }
       } catch {
         // Non-blocking background sync
       }
@@ -992,6 +1081,7 @@ export function App() {
         );
         if (duressAttempt.matched && duressAttempt.masterKey) {
           isDuressSessionRef.current = true;
+          setIsDuressSession(true);
           setMasterKey(duressAttempt.masterKey);
           setItems(duressAttempt.items);
           setVaultVersion(localVault.version);
@@ -1011,6 +1101,7 @@ export function App() {
       }
 
       isDuressSessionRef.current = false;
+      setIsDuressSession(false);
 
       const cleanItems = deduplicateVaultItems(decryptedItems);
 
@@ -1056,9 +1147,21 @@ export function App() {
             });
             const newAuthKey = await deriveAuthKey(newMasterKey);
             const rewrappedEcdh = await rewrapUserECDHKeyIfPresent(userConfig, key, newMasterKey);
+            const rewrappedItems = await rewrapVaultItemKeys(cleanItems, key, newMasterKey);
+
+            let reencryptedFolders: Array<{ id: string; encrypted_name: string }> = [];
+            const remoteFolders = await fetchRemoteFolders(userConfig, key).catch(() => null);
+            if (remoteFolders && remoteFolders.folders.length > 0) {
+              reencryptedFolders = await Promise.all(
+                remoteFolders.folders.map(async (f) => ({
+                  id: f.id,
+                  encrypted_name: await encryptFolderName(f.name, newMasterKey),
+                }))
+              );
+            }
 
             const nextVersion = activeVaultVersion + 1;
-            const enc = await encryptVault(cleanItems, newMasterKey, nextVersion);
+            const enc = await encryptVault(rewrappedItems, newMasterKey, nextVersion);
 
             const upRes = await fetch('/api/auth/upgrade-kdf', {
               method: 'POST',
@@ -1074,6 +1177,7 @@ export function App() {
                 encrypted_blob: enc.encryptedBlob,
                 iv: enc.iv,
                 ...(rewrappedEcdh ? { wrapped_ecdh_private_key: JSON.stringify(rewrappedEcdh) } : {}),
+                ...(reencryptedFolders.length > 0 ? { folders: reencryptedFolders } : {}),
               }),
             });
 
@@ -1094,6 +1198,15 @@ export function App() {
                 kdf_algorithm: 'argon2id',
                 wrapped_master_key: updatedWrappedKey,
                 ...(rewrappedEcdh ? { wrapped_ecdh_private_key: rewrappedEcdh } : {}),
+                ...(reencryptedFolders.length > 0
+                  ? {
+                      cached_folders: reencryptedFolders.map((rf) => ({
+                        id: rf.id,
+                        encrypted_name: rf.encrypted_name,
+                        created_at: Math.floor(Date.now() / 1000),
+                      })),
+                    }
+                  : {}),
               };
               await saveUserConfig(updatedCfg);
               await saveLocalVault({
@@ -1106,6 +1219,7 @@ export function App() {
               });
               setUserConfig(updatedCfg);
               setMasterKey(newMasterKey);
+              setItems(rewrappedItems);
               setVaultVersion(nextVersion);
               toast.success(t('security.argon2idAutoUpgraded'));
             }
@@ -1189,6 +1303,8 @@ export function App() {
 
       const cleanItems = deduplicateVaultItems(decryptedItems);
 
+      isDuressSessionRef.current = false;
+      setIsDuressSession(false);
       setMasterKey(key);
       setItems(cleanItems);
       setVaultVersion(localVault.version);
@@ -1226,6 +1342,20 @@ export function App() {
         );
       syncLocalPasskey(userConfig).catch(() => {});
 
+      // Sync Duress/Chaff envelope with D1 on Passkey unlock as well
+      const localDuress = loadLocalDuressEnvelope();
+      if (localDuress && userConfig.session_token) {
+        fetchDuressEnvelopeFromServer(userConfig.user_id, userConfig.session_token)
+          .then((remote) => {
+            if (!remote) {
+              return syncDuressEnvelopeToServer(userConfig.user_id, userConfig.session_token, localDuress);
+            }
+            saveLocalDuressEnvelope(remote);
+            return true;
+          })
+          .catch(() => {});
+      }
+
       pullRemoteVault('', key).then((res) => {
         if (res.pulled && res.items) {
           const cleanRemote = deduplicateVaultItems(res.items);
@@ -1246,6 +1376,10 @@ export function App() {
   // -------------------------------------------------------------------------
   const handleSetupPasskey = async () => {
     if (!masterKey || !userConfig) return;
+    if (isDuressSessionRef.current) {
+      toast.info(t('toasts.passkeyLinked'));
+      return;
+    }
 
     try {
       toast.info(t('toasts.passkeyRequesting'));
@@ -1295,53 +1429,59 @@ export function App() {
   // 7. Manual Vault Lock (Strict RAM Purge)
   // -------------------------------------------------------------------------
   const handleLockVault = useCallback(() => {
-    isDuressSessionRef.current = false;
-    setMasterKey(null);
-    setReceivedSharedItems([]);
-    setFolders([]);
-    setScreen('locked');
+    purgeSessionAndLock();
     toast.info(t('toasts.lockedManual'));
-  }, [t]);
+  }, [t, purgeSessionAndLock]);
 
   const refreshSharedItems = useCallback(async () => {
-    if (isDuressSessionRef.current) return;
-    if (!userConfig || !masterKey || !userConfig.session_token) return;
+    const cfg = userConfigRef.current;
+    if (isDuressSessionRef.current || !cfg || !masterKey || !cfg.session_token) return;
     try {
-      const res = await fetchReceivedSharedItems(userConfig, masterKey);
+      const res = await fetchReceivedSharedItems(cfg, masterKey);
       setReceivedSharedItems(res.decryptedItems);
-      if (res.updatedConfig !== userConfig) {
+      if (
+        res.updatedConfig !== cfg &&
+        (res.updatedConfig.ecdh_public_key !== cfg.ecdh_public_key ||
+          res.updatedConfig.ecdh_private_synced !== cfg.ecdh_private_synced)
+      ) {
         setUserConfig(res.updatedConfig);
       }
     } catch {
       // Non-fatal background sync of ECDH shared items
     }
-  }, [userConfig, masterKey]);
+  }, [masterKey]);
 
   const refreshFolders = useCallback(async () => {
-    if (isDuressSessionRef.current || !userConfig || !masterKey) return;
-    if (userConfig.cached_folders && userConfig.cached_folders.length > 0) {
+    const cfg = userConfigRef.current;
+    if (isDuressSessionRef.current || !cfg || !masterKey) return;
+    if (cfg.cached_folders && cfg.cached_folders.length > 0) {
       const offlineFolders = await decryptFolderRecords(
-        userConfig.cached_folders,
-        userConfig.user_id,
+        cfg.cached_folders,
+        cfg.user_id,
         masterKey
       );
       setFolders(offlineFolders);
     }
-    const remote = await fetchRemoteFolders(userConfig, masterKey);
+    const remote = await fetchRemoteFolders(cfg, masterKey);
     if (remote) {
       setFolders(remote.folders);
-      const updatedCfg: LocalUserConfig = {
-        ...userConfig,
-        cached_folders: remote.rawRecords.map((r) => ({
-          id: r.id,
-          encrypted_name: r.encrypted_name,
-          created_at: r.created_at,
-        })),
-      };
-      await saveUserConfig(updatedCfg).catch(() => {});
-      setUserConfig(updatedCfg);
+      const nextCached = remote.rawRecords.map((r) => ({
+        id: r.id,
+        encrypted_name: r.encrypted_name,
+        created_at: r.created_at,
+      }));
+      const prevJson = JSON.stringify(cfg.cached_folders || []);
+      const nextJson = JSON.stringify(nextCached);
+      if (prevJson !== nextJson) {
+        const updatedCfg: LocalUserConfig = {
+          ...cfg,
+          cached_folders: nextCached,
+        };
+        await saveUserConfig(updatedCfg).catch(() => {});
+        setUserConfig(updatedCfg);
+      }
     }
-  }, [userConfig, masterKey]);
+  }, [masterKey]);
 
   useEffect(() => {
     if (screen !== 'unlocked' || !masterKey || !userConfig?.session_token) return;
@@ -1395,7 +1535,18 @@ export function App() {
 
   const handleCreateFolder = useCallback(
     async (name: string): Promise<Folder | null> => {
-      if (!userConfig || !masterKey || isDuressSessionRef.current) return null;
+      if (!userConfig || !masterKey) return null;
+      if (isDuressSessionRef.current) {
+        const decoyFolder: Folder = {
+          id: `fld_decoy_${crypto.randomUUID()}`,
+          user_id: userConfig.user_id,
+          name: name.trim(),
+          created_at: Math.floor(Date.now() / 1000),
+        };
+        setFolders((prev) => [...prev, decoyFolder]);
+        toast.success(`"${decoyFolder.name}"`);
+        return decoyFolder;
+      }
       try {
         const res = await createRemoteFolder(userConfig, name, masterKey);
         if (res) {
@@ -1413,7 +1564,16 @@ export function App() {
 
   const handleDeleteFolder = useCallback(
     async (folderId: string) => {
-      if (!userConfig || isDuressSessionRef.current) return;
+      if (!userConfig) return;
+      if (isDuressSessionRef.current) {
+        setFolders((prev) => prev.filter((f) => f.id !== folderId));
+        setItems((prev) =>
+          prev.map((it) =>
+            it.folder_id === folderId ? { ...it, folder_id: undefined, updated_at: Date.now() } : it
+          )
+        );
+        return;
+      }
       const ok = await deleteRemoteFolder(userConfig, folderId);
       if (ok) {
         setFolders((prev) => prev.filter((f) => f.id !== folderId));
@@ -1450,29 +1610,49 @@ export function App() {
     const receivedMatch = receivedSharedItems.find((it) => it.id === savedItem.id);
     if (receivedMatch?.shared_meta?.is_received) {
       if (receivedMatch.shared_meta.permissions !== 'write') {
-        toast.error('Este ítem compartido es de solo lectura');
-        return;
+        const msg = 'Este ítem compartido es de solo lectura';
+        toast.error(msg);
+        throw new Error(msg);
       }
-      if (!userConfig || !masterKey) return;
-      try {
-        await updateSharedVaultItem({
-          userConfig,
-          sharedItemId: receivedMatch.shared_meta.shared_item_id,
-          updatedItem: { ...savedItem, shared_meta: receivedMatch.shared_meta },
-          otherPartyUsername: receivedMatch.shared_meta.owner_username,
-          masterKey,
-        });
-        await refreshSharedItems();
-        toast.success(t('toasts.accountUpdated', { issuer: savedItem.issuer }));
-      } catch (err: unknown) {
-        toast.error(err instanceof Error ? err.message : 'Error al actualizar ítem compartido');
+      if (!userConfig || !masterKey) {
+        throw new Error('Sesión no activa');
       }
+      await updateSharedVaultItem({
+        userConfig,
+        sharedItemId: receivedMatch.shared_meta.shared_item_id,
+        updatedItem: { ...savedItem, shared_meta: receivedMatch.shared_meta },
+        otherPartyUsername: receivedMatch.shared_meta.owner_username,
+        masterKey,
+      });
+      await refreshSharedItems();
+      toast.success(t('toasts.accountUpdated', { issuer: savedItem.issuer }));
       return;
     }
 
     const isExisting = items.some((it) => it.id === savedItem.id);
     if (isExisting) {
       await handleUpdateAccount(savedItem);
+
+      // Propagate owner edits asynchronously to any active sent ECDH shares referencing this item
+      if (userConfig && masterKey && userConfig.session_token && !isDuressSessionRef.current) {
+        fetchSentSharedItems(userConfig)
+          .then(async (sentList) => {
+            const matchingShares = sentList.filter((s) => s.source_item_id === savedItem.id);
+            for (const share of matchingShares) {
+              if (!share.recipient_username) continue;
+              await updateSharedVaultItem({
+                userConfig,
+                sharedItemId: share.id,
+                updatedItem: savedItem,
+                otherPartyUsername: share.recipient_username,
+                otherPartyPublicKeySpki: share.recipient_ecdh_public_key,
+                permissions: share.permissions,
+                masterKey,
+              }).catch(() => {});
+            }
+          })
+          .catch(() => {});
+      }
     } else {
       await handleSaveNewAccount(savedItem);
     }
@@ -1489,6 +1669,14 @@ export function App() {
   };
 
   const handleTogglePin = async (id: string) => {
+    const isReceived = receivedSharedItems.some((it) => it.id === id);
+    if (isReceived) {
+      setReceivedSharedItems((prev) =>
+        prev.map((it) => (it.id === id ? { ...it, pinned: !it.pinned } : it))
+      );
+      return;
+    }
+
     startTransition(async () => {
       const updated = items.map((item) =>
         item.id === id ? { ...item, pinned: !item.pinned, updated_at: Date.now() } : item
@@ -1572,6 +1760,15 @@ export function App() {
 
   const handleManualSync = useCallback(async () => {
     if (!masterKey || isManualSyncing) return;
+    if (isDuressSessionRef.current) {
+      setIsManualSyncing(true);
+      toast.info(t('toasts.syncing'));
+      setTimeout(() => {
+        setIsManualSyncing(false);
+        toast.success(t('toasts.alreadySynced'));
+      }, 350);
+      return;
+    }
     setIsManualSyncing(true);
     toast.info(t('toasts.syncing'));
     try {
@@ -1629,9 +1826,24 @@ export function App() {
           initial={{ opacity: 0, scale: 0.98, y: 8 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-          className="relative w-full max-w-md bg-[#0f1013] border border-white/[0.08] hairline-top shadow-[0_24px_50px_rgba(0,0,0,0.8)] rounded-xl p-6 sm:p-7 overflow-hidden z-10"
+          className="relative w-full max-w-md bg-[#0f1013] border border-white/[0.08] hairline-top shadow-[0_24px_50px_rgba(0,0,0,0.8)] rounded-xl p-5 sm:p-7 overflow-hidden z-10"
         >
-          <div className="absolute top-4 right-4 z-40">
+          {/* Top utility bar: Back button + LanguageSwitcher without 375px overlap */}
+          <div className="flex items-center justify-between gap-2 mb-3 relative z-40">
+            <div>
+              {userConfig && isAccessAllowed && (
+                <button
+                  type="button"
+                  onClick={() => setScreen('locked')}
+                  className="text-xs text-zinc-400 hover:text-white inline-flex items-center gap-1.5 transition-colors py-1 px-2 -ml-2 rounded-md hover:bg-white/[0.05]"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span className="truncate max-w-[180px]">
+                    {t('auth.backToVault', { username: userConfig.username })}
+                  </span>
+                </button>
+              )}
+            </div>
             <LanguageSwitcher />
           </div>
 
@@ -1670,19 +1882,6 @@ export function App() {
                 : ''
             }`}
           >
-            {/* Back button if local profile exists */}
-            {userConfig && (
-              <div className="w-full flex justify-start mb-3">
-                <button
-                  type="button"
-                  onClick={() => setScreen('locked')}
-                  className="text-xs text-zinc-400 hover:text-white inline-flex items-center gap-1.5 transition-colors py-1 px-2 rounded-md hover:bg-white/[0.05]"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>{t('auth.backToVault', { username: userConfig.username })}</span>
-                </button>
-              </div>
-            )}
 
             {/* Brand Logo */}
             <div className="h-10 w-10 rounded-lg bg-[#16181d] border border-white/[0.1] hairline-top flex items-center justify-center mb-3 text-white">
@@ -1736,7 +1935,7 @@ export function App() {
             {((IS_PRIVATE_INSTANCE && !isMasterAccessUnlocked) || authMode === 'login') && (
               <form onSubmit={handleLoginExisting} className="w-full space-y-3.5 text-left text-xs">
                 <div>
-                  <label className="font-medium text-zinc-300 mb-1.5 block">
+                  <label htmlFor="login-username" className="font-medium text-zinc-300 mb-1.5 block">
                     {t('auth.usernameLabel')}
                   </label>
                   <div className="relative">
@@ -1744,8 +1943,10 @@ export function App() {
                       <User className="w-3.5 h-3.5" />
                     </div>
                     <input
+                      id="login-username"
                       type="text"
                       required
+                      autoComplete="username"
                       placeholder={t('auth.usernamePlaceholder')}
                       value={loginUsername}
                       onChange={(e) => setLoginUsername(e.target.value)}
@@ -1755,7 +1956,7 @@ export function App() {
                 </div>
 
                 <div>
-                  <label className="font-medium text-zinc-300 mb-1.5 block">
+                  <label htmlFor="login-password" className="font-medium text-zinc-300 mb-1.5 block">
                     {t('auth.passwordLabel')}
                   </label>
                   <div className="relative">
@@ -1763,8 +1964,10 @@ export function App() {
                       <KeyRound className="w-3.5 h-3.5" />
                     </div>
                     <input
+                      id="login-password"
                       type={showLoginPassword ? 'text' : 'password'}
                       required
+                      autoComplete="current-password"
                       placeholder={t('auth.passwordPlaceholder')}
                       value={loginPassword}
                       onChange={(e) => setLoginPassword(e.target.value)}
@@ -1773,6 +1976,7 @@ export function App() {
                     <button
                       type="button"
                       onClick={() => setShowLoginPassword((prev) => !prev)}
+                      aria-label={t('auth.passwordLabel')}
                       className="absolute inset-y-0 right-0 pr-3 flex items-center text-zinc-500 hover:text-zinc-300 transition-colors"
                     >
                       {showLoginPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
@@ -1819,7 +2023,7 @@ export function App() {
             {(!IS_PRIVATE_INSTANCE || isMasterAccessUnlocked) && authMode === 'register' && (
               <form onSubmit={handleRegister} className="w-full space-y-3.5 text-left text-xs">
                 <div>
-                  <label className="font-medium text-zinc-300 mb-1.5 block">
+                  <label htmlFor="reg-username" className="font-medium text-zinc-300 mb-1.5 block">
                     {t('auth.usernameLabel')}
                   </label>
                   <div className="relative">
@@ -1827,8 +2031,10 @@ export function App() {
                       <User className="w-3.5 h-3.5" />
                     </div>
                     <input
+                      id="reg-username"
                       type="text"
                       required
+                      autoComplete="username"
                       placeholder={t('auth.usernamePlaceholder')}
                       value={regUsername}
                       onChange={(e) => setRegUsername(e.target.value)}
@@ -1838,7 +2044,7 @@ export function App() {
                 </div>
 
                 <div>
-                  <label className="font-medium text-zinc-300 mb-1.5 block">
+                  <label htmlFor="reg-password" className="font-medium text-zinc-300 mb-1.5 block">
                     {t('auth.passwordLabel')}
                   </label>
                   <div className="relative">
@@ -1846,9 +2052,11 @@ export function App() {
                       <KeyRound className="w-3.5 h-3.5" />
                     </div>
                     <input
+                      id="reg-password"
                       type={showRegPassword ? 'text' : 'password'}
                       required
-                      placeholder={t('auth.confirmPasswordPlaceholder')}
+                      autoComplete="new-password"
+                      placeholder={t('auth.passwordPlaceholder')}
                       value={regPassword}
                       onChange={(e) => setRegPassword(e.target.value)}
                       className="w-full bg-[#08090a] border border-white/[0.08] text-zinc-100 placeholder:text-zinc-600 rounded-lg py-2 pl-9 pr-9 text-xs focus:border-white/30 focus:outline-none transition-colors"
@@ -1856,6 +2064,7 @@ export function App() {
                     <button
                       type="button"
                       onClick={() => setShowRegPassword((prev) => !prev)}
+                      aria-label={t('auth.passwordLabel')}
                       className="absolute inset-y-0 right-0 pr-3 flex items-center text-zinc-500 hover:text-zinc-300 transition-colors"
                     >
                       {showRegPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
@@ -1891,7 +2100,7 @@ export function App() {
                 </div>
 
                 <div>
-                  <label className="font-medium text-zinc-300 mb-1.5 block">
+                  <label htmlFor="reg-confirm-password" className="font-medium text-zinc-300 mb-1.5 block">
                     {t('auth.confirmPasswordLabel')}
                   </label>
                   <div className="relative">
@@ -1899,9 +2108,11 @@ export function App() {
                       <Lock className="w-3.5 h-3.5" />
                     </div>
                     <input
+                      id="reg-confirm-password"
                       type={showRegConfirmPassword ? 'text' : 'password'}
                       required
-                      placeholder={t('auth.passwordPlaceholder')}
+                      autoComplete="new-password"
+                      placeholder={t('auth.confirmPasswordPlaceholder')}
                       value={regConfirmPassword}
                       onChange={(e) => setRegConfirmPassword(e.target.value)}
                       className="w-full bg-[#08090a] border border-white/[0.08] text-zinc-100 placeholder:text-zinc-600 rounded-lg py-2 pl-9 pr-14 text-xs focus:border-white/30 focus:outline-none transition-colors"
@@ -1913,6 +2124,7 @@ export function App() {
                       <button
                         type="button"
                         onClick={() => setShowRegConfirmPassword((prev) => !prev)}
+                        aria-label={t('auth.confirmPasswordLabel')}
                         className="text-zinc-500 hover:text-zinc-300 transition-colors"
                       >
                         {showRegConfirmPassword ? (
@@ -1987,9 +2199,9 @@ export function App() {
           initial={{ opacity: 0, scale: 0.98, y: 8 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-          className="relative w-full max-w-sm bg-[#0f1013] border border-white/[0.08] hairline-top shadow-[0_24px_50px_rgba(0,0,0,0.8)] rounded-xl p-6 sm:p-7 overflow-hidden z-10"
+          className="relative w-full max-w-sm bg-[#0f1013] border border-white/[0.08] hairline-top shadow-[0_24px_50px_rgba(0,0,0,0.8)] rounded-xl p-5 sm:p-7 overflow-hidden z-10"
         >
-          <div className="absolute top-4 right-4 z-20">
+          <div className="flex justify-end mb-2">
             <LanguageSwitcher />
           </div>
 
@@ -2036,8 +2248,11 @@ export function App() {
                   <KeyRound className="w-3.5 h-3.5" />
                 </div>
                 <input
+                  id="unlock-password"
                   type={showUnlockPassword ? 'text' : 'password'}
                   required
+                  autoComplete="current-password"
+                  aria-label={t('auth.passwordLabel')}
                   placeholder={t('auth.passwordPlaceholder')}
                   value={unlockPassword}
                   onChange={(e) => setUnlockPassword(e.target.value)}
@@ -2046,6 +2261,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => setShowUnlockPassword((prev) => !prev)}
+                  aria-label={t('auth.passwordLabel')}
                   className="absolute inset-y-0 right-0 pr-3 flex items-center text-zinc-500 hover:text-zinc-300 transition-colors"
                 >
                   {showUnlockPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
@@ -2338,6 +2554,7 @@ export function App() {
         <VaultList
           items={displayItems}
           folders={folders}
+          clipboardClearMs={clipboardClearMs}
           onCreateFolder={handleCreateFolder}
           onDeleteFolder={handleDeleteFolder}
           onTogglePin={handleTogglePin}
@@ -2378,6 +2595,7 @@ export function App() {
           onSave={handleSaveItem}
           initialType={createInitialType}
           folders={folders}
+          clipboardClearMs={clipboardClearMs}
           onCreateFolder={handleCreateFolder}
           onOpenQrScanner={() => setIsQrModalOpen(true)}
           onShare={handleOpenShareItem}
@@ -2404,6 +2622,7 @@ export function App() {
           <PasswordGeneratorModal
             isOpen={isGeneratorOpen}
             onClose={() => setIsGeneratorOpen(false)}
+            clipboardClearMs={clipboardClearMs}
           />
         )}
 
@@ -2412,8 +2631,13 @@ export function App() {
             isOpen={isBackupOpen}
             onClose={() => setIsBackupOpen(false)}
             items={items}
+            folders={folders}
             masterKey={masterKey}
             kdfSalt={userConfig?.kdf_salt || ''}
+            kdfAlgorithm={userConfig?.kdf_algorithm || 'argon2id'}
+            initialImportPayload={pendingImportPayload}
+            onConsumeInitialImportPayload={() => setPendingImportPayload(null)}
+            clipboardClearMs={clipboardClearMs}
             onVaultRestored={handleVaultRestored}
           />
         )}
@@ -2432,6 +2656,8 @@ export function App() {
               setVaultVersion(newVer);
             }}
             items={items}
+            folders={folders}
+            isDuressSession={isDuressSession}
             onOpenBackup={() => {
               setIsSecurityOpen(false);
               setIsBackupOpen(true);
@@ -2468,14 +2694,18 @@ export function App() {
         isOpen={isCmdPaletteOpen}
         onClose={() => setIsCmdPaletteOpen(false)}
         items={displayItems}
+        clipboardClearMs={clipboardClearMs}
         onOpenAddAccount={() => {
           setEditingItem(null);
           setCreateInitialType('totp');
           setIsEditModalOpen(true);
         }}
+        onOpenQrScanner={() => setIsQrModalOpen(true)}
         onOpenGenerator={() => setIsGeneratorOpen(true)}
+        onOpenSecurity={() => setIsSecurityOpen(true)}
+        onOpenBackup={() => setIsBackupOpen(true)}
         onTriggerSync={() => {
-          if (masterKey) pushLocalVault('', masterKey);
+          void handleManualSync();
         }}
         onLockVault={handleLockVault}
       />

@@ -21,11 +21,27 @@ export interface EmailAlertOptions {
   ipCountry?: string;
   timestamp?: number;
   lang?: 'es' | 'en';
+  appUrl?: string;
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 export function buildSecurityAlertHtml(options: EmailAlertOptions): string {
   const isEn = options.lang === 'en';
   const dateStr = new Date(options.timestamp || Date.now()).toUTCString();
+  const safeTitle = escapeHtml(options.title);
+  const safeEventType = escapeHtml(options.eventType);
+  const safeDeviceName = options.deviceName ? escapeHtml(options.deviceName) : undefined;
+  const safeIpCountry = options.ipCountry ? escapeHtml(options.ipCountry) : undefined;
+  const rawAppUrl = (options.appUrl || 'https://pass.revoltgroup.com.ar').trim().replace(/\/+$/, '');
+  const safeAppUrl = /^https?:\/\//i.test(rawAppUrl) ? escapeHtml(rawAppUrl) : 'https://pass.revoltgroup.com.ar';
 
   const labels = isEn
     ? {
@@ -62,7 +78,7 @@ export function buildSecurityAlertHtml(options: EmailAlertOptions): string {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${options.title}</title>
+  <title>${safeTitle}</title>
 </head>
 <body style="margin:0;padding:0;background-color:#090d16;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#f1f5f9;">
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#090d16;padding:32px 16px;">
@@ -96,27 +112,27 @@ export function buildSecurityAlertHtml(options: EmailAlertOptions): string {
           <tr>
             <td style="padding:28px;">
               <h2 style="margin:0 0 16px;font-size:18px;font-weight:700;color:#ffffff;line-height:1.4;">
-                ${options.title}
+                ${safeTitle}
               </h2>
 
               <table role="presentation" width="100%" style="margin:20px 0;background-color:#090d16;border:1px solid #1e293b;border-radius:12px;padding:16px;">
                 <tr>
                   <td style="padding:8px;font-size:13px;color:#94a3b8;width:35%;">${labels.event}:</td>
-                  <td style="padding:8px;font-size:13px;font-weight:600;color:#38bdf8;">${options.eventType}</td>
+                  <td style="padding:8px;font-size:13px;font-weight:600;color:#38bdf8;">${safeEventType}</td>
                 </tr>
                 ${
-                  options.deviceName
+                  safeDeviceName
                     ? `<tr>
                   <td style="padding:8px;font-size:13px;color:#94a3b8;border-top:1px solid #1e293b;">${labels.device}:</td>
-                  <td style="padding:8px;font-size:13px;font-weight:500;color:#f1f5f9;border-top:1px solid #1e293b;">${options.deviceName}</td>
+                  <td style="padding:8px;font-size:13px;font-weight:500;color:#f1f5f9;border-top:1px solid #1e293b;">${safeDeviceName}</td>
                 </tr>`
                     : ''
                 }
                 ${
-                  options.ipCountry
+                  safeIpCountry
                     ? `<tr>
                   <td style="padding:8px;font-size:13px;color:#94a3b8;border-top:1px solid #1e293b;">${labels.country}:</td>
-                  <td style="padding:8px;font-size:13px;font-weight:600;color:#f59e0b;border-top:1px solid #1e293b;">🌍 ${options.ipCountry}</td>
+                  <td style="padding:8px;font-size:13px;font-weight:600;color:#f59e0b;border-top:1px solid #1e293b;">🌍 ${safeIpCountry}</td>
                 </tr>`
                     : ''
                 }
@@ -138,7 +154,7 @@ export function buildSecurityAlertHtml(options: EmailAlertOptions): string {
 
               <!-- Button -->
               <div style="text-align:center;margin:28px 0 12px;">
-                <a href="https://pass.revoltgroup.com.ar" style="display:inline-block;padding:12px 28px;background:linear-gradient(135deg,#10b981 0%,#059669 100%);color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;border-radius:10px;box-shadow:0 4px 12px rgba(16,185,129,0.3);">
+                <a href="${safeAppUrl}" style="display:inline-block;padding:12px 28px;background:linear-gradient(135deg,#10b981 0%,#059669 100%);color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;border-radius:10px;box-shadow:0 4px 12px rgba(16,185,129,0.3);">
                   ${labels.ctaBtn} →
                 </a>
               </div>
@@ -206,7 +222,8 @@ export async function dispatchEmailAlert(
   env: Env,
   options: EmailAlertOptions
 ): Promise<{ success: boolean; error?: string }> {
-  const html = buildSecurityAlertHtml(options);
+  const resolvedAppUrl = options.appUrl || env.APP_DOMAIN || 'https://pass.revoltgroup.com.ar';
+  const html = buildSecurityAlertHtml({ ...options, appUrl: resolvedAppUrl });
 
   if (options.provider === 'resend') {
     if (!options.resendApiKey) {
@@ -231,8 +248,16 @@ export async function dispatchEmailAlert(
     }
 
     try {
+      let defaultFromDomain = 'pass.revoltgroup.com.ar';
+      try {
+        if (env.APP_DOMAIN) {
+          defaultFromDomain = new URL(env.APP_DOMAIN).hostname;
+        }
+      } catch {
+        // Keep default domain
+      }
       await env.SEND_EMAIL.send({
-        from: options.resendFromEmail || 'noreply@pass.revoltgroup.com.ar',
+        from: options.resendFromEmail || `noreply@${defaultFromDomain}`,
         to: options.to,
         subject: options.title,
         content: html,

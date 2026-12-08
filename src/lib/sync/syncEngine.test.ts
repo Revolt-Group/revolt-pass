@@ -22,7 +22,10 @@ describe('Sync Engine Unit Tests', () => {
   beforeEach(async () => {
     await clearLocalData();
     const salt = generateSalt();
-    masterKey = await deriveMasterKeyDirect('test-password-123', salt, 'pbkdf2');
+    masterKey = await deriveMasterKeyDirect('test-password-123', salt, {
+      algorithm: 'pbkdf2',
+      iterations: 1000,
+    });
   });
 
   afterEach(() => {
@@ -61,6 +64,9 @@ describe('Sync Engine Unit Tests', () => {
         issuer: 'GitHub',
         account: 'user',
         secret: 'JBSWY3DPEHPK3PXP',
+        digits: 6,
+        period: 30,
+        algorithm: 'SHA1',
         recovery_codes: [{ code: 'CODE1', used: false }],
         created_at: 1000,
         updated_at: 2000,
@@ -72,6 +78,9 @@ describe('Sync Engine Unit Tests', () => {
         issuer: 'GitHub',
         account: 'user',
         secret: 'JBSWY3DPEHPK3PXP',
+        digits: 6,
+        period: 30,
+        algorithm: 'SHA1',
         recovery_codes: [{ code: 'CODE2', used: true }],
         notes: 'Merged note',
         created_at: 1000,
@@ -93,6 +102,9 @@ describe('Sync Engine Unit Tests', () => {
           issuer: 'Google',
           account: 'a@gmail.com',
           secret: 'JBSWY3DPEHPK3PXP',
+          digits: 6,
+          period: 30,
+          algorithm: 'SHA1',
           created_at: 1000,
           updated_at: 1000,
         },
@@ -102,6 +114,9 @@ describe('Sync Engine Unit Tests', () => {
           issuer: 'Google',
           account: 'a@gmail.com',
           secret: 'JBSW Y3DP EHPK 3PXP', // Same secret spaced
+          digits: 6,
+          period: 30,
+          algorithm: 'SHA1',
           created_at: 1000,
           updated_at: 2000,
         },
@@ -111,6 +126,9 @@ describe('Sync Engine Unit Tests', () => {
           issuer: 'AWS',
           account: 'root',
           secret: 'KRUGS4ZANFZSA53E',
+          digits: 6,
+          period: 30,
+          algorithm: 'SHA1',
           created_at: 1000,
           updated_at: 1000,
         },
@@ -129,6 +147,9 @@ describe('Sync Engine Unit Tests', () => {
         issuer: 'Service',
         account: 'test',
         secret: 'JBSWY3DPEHPK3PXP',
+        digits: 6,
+        period: 30,
+        algorithm: 'SHA1',
         created_at: 1000,
         updated_at: 1000,
       };
@@ -139,6 +160,9 @@ describe('Sync Engine Unit Tests', () => {
         issuer: 'Service',
         account: 'test',
         secret: 'JBSWY3DPEHPK3PXP',
+        digits: 6,
+        period: 30,
+        algorithm: 'SHA1',
         deleted_at: 2500,
         created_at: 1000,
         updated_at: 2500,
@@ -226,21 +250,24 @@ describe('Sync Engine Unit Tests', () => {
       await saveUserConfig({
         user_id: 'usr-401',
         username: 'testuser',
-        salt: 'somesalt',
+        kdf_salt: 'somesalt',
         session_token: 'expired_token',
+        auto_lock_minutes: 5,
+        clipboard_clear_seconds: 45,
       });
 
-      // Mock fetch returning 401
-      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-        new Response(JSON.stringify({ error: { code: 'UNAUTHORIZED', message: 'Session expired' } }), {
+      // Mock both /api/vault (401) and silent /api/auth/session refresh (401) without real network calls
+      const mockFetch = vi.fn().mockImplementation(async () =>
+        new Response(JSON.stringify({ success: false, error: { code: 'UNAUTHORIZED', message: 'Session expired' } }), {
           status: 401,
           headers: { 'Content-Type': 'application/json' },
         })
       );
 
-      const result = await pullRemoteVault('usr-401', masterKey);
+      const result = await pullRemoteVault('https://mock.revolt.local', masterKey, mockFetch as unknown as typeof fetch);
       expect(result.pulled).toBe(false);
       expect(getSyncState()).toBe('error');
+      expect(mockFetch).toHaveBeenCalledTimes(2);
     });
   });
 });

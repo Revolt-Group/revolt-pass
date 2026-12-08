@@ -93,3 +93,15 @@ export function cancelClipboardClear(): void {
 export function isClipboardClearScheduled(): boolean {
   return activeClearTimer !== null;
 }
+
+/**
+ * Immediately cancels any scheduled clipboard timer and flushes the clipboard
+ * if it still holds the last copied secret (used on manual/auto vault lock).
+ */
+export function flushClipboardGuard(): void {
+  const secretToClear = lastCopiedSecret;
+  cancelClipboardClear();
+  if (secretToClear) {
+    void performGuardedClear(secretToClear);
+  }
+}

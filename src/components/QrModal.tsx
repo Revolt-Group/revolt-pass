@@ -35,7 +35,8 @@ interface QrModalProps {
 type IngestionTab = 'camera' | 'dropzone' | 'paste' | 'manual';
 
 export function QrModal({ isOpen, onClose, onSaveAccount }: QrModalProps) {
-  const { t } = useTranslation();
+  const { t, lang } = useTranslation();
+  const isEn = lang === 'en';
   const [activeTab, setActiveTab] = useState<IngestionTab>('camera');
 
   // Form State
@@ -73,9 +74,14 @@ export function QrModal({ isOpen, onClose, onSaveAccount }: QrModalProps) {
     try {
       const dataUrl = await resizeImageFile(file, 96);
       setIconUrl(dataUrl);
-      toast.success('Foto / Logo cargado y optimizado');
+      toast.success(isEn ? 'Logo / photo loaded & optimized' : 'Foto / Logo cargado y optimizado');
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Error al procesar la imagen';
+      const msg =
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? 'Error processing image'
+            : 'Error al procesar la imagen';
       toast.error(msg);
     } finally {
       setIsUploadingImage(false);
@@ -120,15 +126,29 @@ export function QrModal({ isOpen, onClose, onSaveAccount }: QrModalProps) {
         if (acc.secret) setSecret(sanitizeBase32(acc.secret));
         if (acc.digits) setDigits(acc.digits === 8 ? 8 : 6);
         if (acc.period) setPeriod(acc.period);
-        if (acc.algorithm) setAlgorithm(acc.algorithm === 'SHA256' ? 'SHA256' : 'SHA1');
+        if (acc.algorithm) {
+          setAlgorithm(
+            acc.algorithm === 'SHA512'
+              ? 'SHA512'
+              : acc.algorithm === 'SHA256'
+                ? 'SHA256'
+                : 'SHA1'
+          );
+        }
 
         setScanSuccess(true);
-        toast.success(`Google Authenticator: ${acc.issuer || 'Cuenta'} detectada`);
+        toast.success(
+          isEn
+            ? `Google Authenticator: ${acc.issuer || 'Account'} detected`
+            : `Google Authenticator: ${acc.issuer || 'Cuenta'} detectada`
+        );
         setActiveTab('manual');
         return;
       } else if (migrationRes.accounts.length > 1) {
         toast.success(
-          `Google Authenticator: paquete de migración con ${migrationRes.accounts.length} cuentas detectado.`
+          isEn
+            ? `Google Authenticator: migration bundle with ${migrationRes.accounts.length} accounts detected.`
+            : `Google Authenticator: paquete de migración con ${migrationRes.accounts.length} cuentas detectado.`
         );
         window.dispatchEvent(
           new CustomEvent('revolt:open-import-migration', {
@@ -151,12 +171,20 @@ export function QrModal({ isOpen, onClose, onSaveAccount }: QrModalProps) {
       if (parsed.algorithm) setAlgorithm(parsed.algorithm);
 
       setScanSuccess(true);
-      toast.success(`Código QR detectado: ${parsed.issuer || 'Cuenta'}`);
+      toast.success(
+        isEn
+          ? `QR Code detected: ${parsed.issuer || 'Account'}`
+          : `Código QR detectado: ${parsed.issuer || 'Cuenta'}`
+      );
       setActiveTab('manual'); // Transition to form for review and save
     } catch {
-      toast.error('El código escaneado no es un URI de TOTP válido (otpauth://totp/...)');
+      toast.error(
+        isEn
+          ? 'The scanned code is not a valid TOTP URI (otpauth://totp/...)'
+          : 'El código escaneado no es un URI de TOTP válido (otpauth://totp/...)'
+      );
     }
-  }, [onClose]);
+  }, [onClose, isEn]);
 
   // -------------------------------------------------------------------------
   // Live Camera Scanner with @zxing/browser
@@ -177,7 +205,11 @@ export function QrModal({ isOpen, onClose, onSaveAccount }: QrModalProps) {
 
         const devices = await BrowserQRCodeReader.listVideoInputDevices();
         if (devices.length === 0) {
-          throw new Error('No se detectó ninguna cámara en este dispositivo.');
+          throw new Error(
+            isEn
+              ? 'No camera was detected on this device.'
+              : 'No se detectó ninguna cámara en este dispositivo.'
+          );
         }
 
         setVideoDevices(devices);
@@ -198,7 +230,12 @@ export function QrModal({ isOpen, onClose, onSaveAccount }: QrModalProps) {
         }
       } catch (err: unknown) {
         if (!isCancelled) {
-          const message = err instanceof Error ? err.message : 'Error al acceder a la cámara';
+          const message =
+            err instanceof Error
+              ? err.message
+              : isEn
+                ? 'Error accessing camera'
+                : 'Error al acceder a la cámara';
           setCameraError(message);
           setIsScanning(false);
         }
@@ -212,7 +249,7 @@ export function QrModal({ isOpen, onClose, onSaveAccount }: QrModalProps) {
       setIsScanning(false);
       controls?.stop();
     };
-  }, [isOpen, activeTab, selectedDeviceId, handleParsedUri]);
+  }, [isOpen, activeTab, selectedDeviceId, handleParsedUri, isEn]);
 
   // -------------------------------------------------------------------------
   // Image Processing (Dropzone / Clipboard Paste)
@@ -228,38 +265,90 @@ export function QrModal({ isOpen, onClose, onSaveAccount }: QrModalProps) {
       if (result) {
         handleParsedUri(result.getText());
       } else {
-        toast.error('No se pudo encontrar ningún código QR en la imagen');
+        toast.error(
+          isEn
+            ? 'No QR code could be found in the image'
+            : 'No se pudo encontrar ningún código QR en la imagen'
+        );
       }
     } catch {
-      toast.error('No se detectó un código QR nítido en la imagen proporcionada');
+      toast.error(
+        isEn
+          ? 'No readable QR code was detected in the provided image'
+          : 'No se detectó un código QR nítido en la imagen proporcionada'
+      );
     } finally {
       setIsProcessingImage(false);
     }
-  }, [handleParsedUri]);
+  }, [handleParsedUri, isEn]);
 
-  // Global listener for Ctrl + V screenshot pasting
+  const handleReadClipboardButton = async () => {
+    try {
+      if (navigator.clipboard?.read) {
+        const clipboardItems = await navigator.clipboard.read();
+        for (const item of clipboardItems) {
+          const imgType = item.types.find((type) => type.startsWith('image/'));
+          if (imgType) {
+            const blob = await item.getType(imgType);
+            const file = new File([blob], 'clipboard-qr.png', { type: imgType });
+            await processImageFile(file);
+            return;
+          }
+        }
+      }
+      if (navigator.clipboard?.readText) {
+        const text = (await navigator.clipboard.readText()).trim();
+        if (text.startsWith('otpauth://') || text.startsWith('otpauth-migration://')) {
+          handleParsedUri(text);
+          return;
+        }
+      }
+      toast.error(
+        isEn
+          ? 'No QR image or otpauth:// URI found in clipboard.'
+          : 'No se encontró ninguna imagen QR ni enlace otpauth:// en el portapapeles.'
+      );
+    } catch {
+      toast.error(
+        isEn
+          ? 'Clipboard access denied. Press Ctrl+V / Cmd+V directly.'
+          : 'Acceso al portapapeles denegado. Presiona Ctrl+V / Cmd+V directamente.'
+      );
+    }
+  };
+
+  // Global listener for Ctrl + V screenshot or otpauth:// URI pasting
   useEffect(() => {
     if (!isOpen) return;
 
     const handlePaste = (e: ClipboardEvent) => {
       const items = e.clipboardData?.items;
-      if (!items) return;
-
-      for (let i = 0; i < items.length; i++) {
-        if (items[i].type.startsWith('image/')) {
-          const file = items[i].getAsFile();
-          if (file) {
-            e.preventDefault();
-            void processImageFile(file);
-            break;
+      if (items) {
+        for (let i = 0; i < items.length; i++) {
+          if (items[i].type.startsWith('image/')) {
+            const file = items[i].getAsFile();
+            if (file) {
+              e.preventDefault();
+              void processImageFile(file);
+              return;
+            }
           }
         }
+      }
+
+      const pastedText = e.clipboardData?.getData('text/plain')?.trim();
+      if (
+        pastedText &&
+        (pastedText.startsWith('otpauth://') || pastedText.startsWith('otpauth-migration://'))
+      ) {
+        e.preventDefault();
+        handleParsedUri(pastedText);
       }
     };
 
     window.addEventListener('paste', handlePaste);
     return () => window.removeEventListener('paste', handlePaste);
-  }, [isOpen, processImageFile]);
+  }, [isOpen, processImageFile, handleParsedUri]);
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
@@ -269,9 +358,17 @@ export function QrModal({ isOpen, onClose, onSaveAccount }: QrModalProps) {
     }
   };
 
+  const parseRecoveryCodesInput = (raw: string): RecoveryCode[] =>
+    raw
+      .split(/[\r\n,;]+/)
+      .map((code) => code.trim())
+      .filter((code) => code.length > 0)
+      .map((code) => ({ code, used: false }));
+
   const handleAddRecoveryCode = () => {
-    if (!newRecoveryInput.trim()) return;
-    setRecoveryCodes((prev) => [...prev, { code: newRecoveryInput.trim(), used: false }]);
+    const parsed = parseRecoveryCodesInput(newRecoveryInput);
+    if (parsed.length === 0) return;
+    setRecoveryCodes((prev) => [...prev, ...parsed]);
     setNewRecoveryInput('');
   };
 
@@ -283,20 +380,31 @@ export function QrModal({ isOpen, onClose, onSaveAccount }: QrModalProps) {
     e.preventDefault();
 
     if (!issuer.trim() || !account.trim() || !secret.trim()) {
-      toast.error('Por favor completa el nombre del servicio, cuenta y secreto Base32');
+      toast.error(
+        isEn
+          ? 'Please fill in service name, account, and Base32 secret'
+          : 'Por favor completa el nombre del servicio, cuenta y secreto Base32'
+      );
       return;
     }
 
     const cleanSecret = sanitizeBase32(secret);
     if (!isValidBase32(cleanSecret)) {
-      toast.error('El secreto contiene caracteres no válidos para Base32 (alfabeto A-Z, 2-7)');
+      toast.error(
+        isEn
+          ? 'The secret contains invalid Base32 characters (alphabet A-Z, 2-7)'
+          : 'El secreto contiene caracteres no válidos para Base32 (alfabeto A-Z, 2-7)'
+      );
       return;
     }
 
     const tags = tagsInput
       .split(',')
-      .map((t) => t.trim().replace(/^#/, ''))
-      .filter((t) => t.length > 0);
+      .map((tag) => tag.trim().replace(/^#/, ''))
+      .filter((tag) => tag.length > 0);
+
+    const pendingRecovery = parseRecoveryCodesInput(newRecoveryInput);
+    const finalRecoveryCodes = [...recoveryCodes, ...pendingRecovery];
 
     const newItem: VaultItem = {
       id: crypto.randomUUID(),
@@ -308,7 +416,7 @@ export function QrModal({ isOpen, onClose, onSaveAccount }: QrModalProps) {
       digits,
       period,
       algorithm,
-      recovery_codes: recoveryCodes,
+      recovery_codes: finalRecoveryCodes,
       tags: tags.length > 0 ? tags : undefined,
       created_at: Date.now(),
       updated_at: Date.now(),
@@ -316,11 +424,14 @@ export function QrModal({ isOpen, onClose, onSaveAccount }: QrModalProps) {
 
     try {
       await onSaveAccount(newItem);
-      toast.success(`Cuenta "${newItem.issuer}" guardada exitosamente`);
       resetFormState();
       onClose();
     } catch {
-      toast.error('Error al persistir la cuenta en la bóveda');
+      toast.error(
+        isEn
+          ? 'Failed to save account to the vault'
+          : 'Error al persistir la cuenta en la bóveda'
+      );
     }
   };
 
@@ -364,6 +475,7 @@ export function QrModal({ isOpen, onClose, onSaveAccount }: QrModalProps) {
                   <Dialog.Close asChild>
                     <button
                       type="button"
+                      aria-label={isEn ? 'Close' : 'Cerrar'}
                       className="p-1.5 rounded-md text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors"
                     >
                       <X className="w-4 h-4" />
@@ -427,7 +539,7 @@ export function QrModal({ isOpen, onClose, onSaveAccount }: QrModalProps) {
                               onClick={() => setActiveTab('manual')}
                               className="mt-2 px-3 py-1 bg-zinc-800 text-zinc-200 rounded-lg text-xs hover:bg-zinc-700"
                             >
-                              Ingresar datos manualmente
+                              {isEn ? 'Enter data manually' : 'Ingresar datos manualmente'}
                             </button>
                           </div>
                         )}
@@ -435,7 +547,9 @@ export function QrModal({ isOpen, onClose, onSaveAccount }: QrModalProps) {
 
                       {videoDevices.length > 1 && (
                         <div className="mt-3 w-full flex items-center justify-between text-xs">
-                          <label className="text-zinc-400">Seleccionar cámara:</label>
+                          <label className="text-zinc-400">
+                            {isEn ? 'Select camera:' : 'Seleccionar cámara:'}
+                          </label>
                           <select
                             value={selectedDeviceId}
                             onChange={(e) => setSelectedDeviceId(e.target.value)}
@@ -443,7 +557,7 @@ export function QrModal({ isOpen, onClose, onSaveAccount }: QrModalProps) {
                           >
                             {videoDevices.map((d) => (
                               <option key={d.deviceId} value={d.deviceId}>
-                                {d.label || `Cámara ${d.deviceId.slice(0, 5)}`}
+                                {d.label || `${isEn ? 'Camera' : 'Cámara'} ${d.deviceId.slice(0, 5)}`}
                               </option>
                             ))}
                           </select>
@@ -469,53 +583,94 @@ export function QrModal({ isOpen, onClose, onSaveAccount }: QrModalProps) {
                     >
                       <UploadCloud className="w-10 h-10 text-violet-400 mb-3" />
                       <p className="text-sm font-medium text-white mb-1">
-                        Arrastra y suelta tu captura de pantalla o imagen con el código QR
+                        {isEn
+                          ? 'Drag & drop your QR code screenshot or image'
+                          : 'Arrastra y suelta tu captura de pantalla o imagen con el código QR'}
                       </p>
-                      <p className="text-xs text-zinc-400 mb-4">Soporta PNG, JPEG, WEBP</p>
+                      <p className="text-xs text-zinc-400 mb-4">
+                        {isEn ? 'Supports PNG, JPEG, WEBP' : 'Soporta PNG, JPEG, WEBP'}
+                      </p>
                       <label className="px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold rounded-xl cursor-pointer text-zinc-200 transition-colors">
-                        Seleccionar archivo
+                        {isEn ? 'Select file' : 'Seleccionar archivo'}
                         <input
                           type="file"
                           accept="image/*"
                           className="hidden"
                           onChange={(e) => {
-                            if (e.target.files?.[0]) processImageFile(e.target.files[0]);
+                            const f = e.target.files?.[0];
+                            if (f) void processImageFile(f);
+                            e.target.value = '';
                           }}
                         />
                       </label>
                       {isProcessingImage && (
                         <p className="mt-3 text-xs text-violet-400 animate-pulse">
-                          Decodificando código QR...
+                          {isEn ? 'Decoding QR code...' : 'Decodificando código QR...'}
                         </p>
                       )}
                     </div>
                   )}
 
-                  {/* TAB 3: Direct Paste (Ctrl + V) */}
+                  {/* TAB 3: Direct Paste (Ctrl + V or Button) */}
                   {activeTab === 'paste' && (
-                    <div className="w-full py-12 border border-zinc-800 rounded-2xl flex flex-col items-center justify-center text-center p-6 bg-zinc-900/20">
+                    <div className="w-full py-10 border border-zinc-800 rounded-2xl flex flex-col items-center justify-center text-center p-6 bg-zinc-900/20">
                       <div className="w-12 h-12 rounded-xl bg-violet-600/10 border border-violet-500/20 flex items-center justify-center mb-3">
                         <ClipboardPaste className="w-6 h-6 text-violet-400" />
                       </div>
                       <h4 className="text-sm font-semibold text-white mb-1">
-                        Captura de pantalla en portapapeles
+                        {isEn
+                          ? 'QR screenshot or otpauth:// link in clipboard'
+                          : 'Captura de pantalla o enlace otpauth:// en portapapeles'}
                       </h4>
                       <p className="text-xs text-zinc-400 max-w-sm mb-4">
-                        Toma una captura de pantalla del código QR (ej. <kbd className="px-1.5 py-0.5 bg-zinc-800 rounded text-zinc-300 font-mono">Win + Shift + S</kbd>) y presiona <kbd className="px-1.5 py-0.5 bg-zinc-800 rounded text-zinc-300 font-mono">Ctrl + V</kbd> directamente aquí.
+                        {isEn ? (
+                          <>
+                            Take a screenshot of the QR code or copy an <code className="text-zinc-300">otpauth://</code> URI and press{' '}
+                            <kbd className="px-1.5 py-0.5 bg-zinc-800 rounded text-zinc-300 font-mono">Ctrl + V</kbd> here.
+                          </>
+                        ) : (
+                          <>
+                            Toma una captura de pantalla del código QR o copia un enlace <code className="text-zinc-300">otpauth://</code> y presiona{' '}
+                            <kbd className="px-1.5 py-0.5 bg-zinc-800 rounded text-zinc-300 font-mono">Ctrl + V</kbd> aquí.
+                          </>
+                        )}
                       </p>
+                      <button
+                        type="button"
+                        onClick={handleReadClipboardButton}
+                        disabled={isProcessingImage}
+                        className="mb-3 px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold rounded-xl text-zinc-100 border border-zinc-700 transition-colors flex items-center gap-1.5"
+                      >
+                        <ClipboardPaste className="w-3.5 h-3.5 text-violet-400" />
+                        <span>
+                          {isProcessingImage
+                            ? isEn
+                              ? 'Reading clipboard...'
+                              : 'Leyendo portapapeles...'
+                            : isEn
+                              ? 'Paste from clipboard'
+                              : 'Pegar desde portapapeles'}
+                        </span>
+                      </button>
                       <div className="px-3 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-[11px] text-zinc-500 font-mono">
-                        Escuchando evento paste del portapapeles...
+                        {isEn
+                          ? 'Listening for clipboard paste events...'
+                          : 'Escuchando evento paste del portapapeles...'}
                       </div>
                     </div>
                   )}
 
-                  {/* Form / Manual Entry (TAB 4 or after successful scan) */}
-                  {(activeTab === 'manual' || scanSuccess) && (
+                  {/* Form / Manual Entry (TAB 4) */}
+                  {activeTab === 'manual' && (
                     <form onSubmit={handleSubmit} className="space-y-4">
                       {scanSuccess && (
                         <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center gap-2 text-xs text-emerald-400">
                           <CheckCircle2 className="w-4 h-4 shrink-0" />
-                          <span>Código QR decodificado exitosamente. Revisa los datos y añade recovery codes si posees.</span>
+                          <span>
+                            {isEn
+                              ? 'QR code decoded successfully. Review the details and add recovery codes if you have them.'
+                              : 'Código QR decodificado exitosamente. Revisa los datos y añade recovery codes si posees.'}
+                          </span>
                         </div>
                       )}
 
@@ -524,13 +679,14 @@ export function QrModal({ isOpen, onClose, onSaveAccount }: QrModalProps) {
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                           <div className="flex items-center gap-3">
                             <div className="relative group/avatar">
-                              <BrandIcon issuer={issuer || 'Cuenta'} iconUrl={iconUrl} size={40} className="shrink-0 ring-1 ring-white/10" />
+                              <BrandIcon issuer={issuer || (isEn ? 'Account' : 'Cuenta')} iconUrl={iconUrl} size={40} className="shrink-0 ring-1 ring-white/10" />
                               {iconUrl && (
                                 <button
                                   type="button"
                                   onClick={() => setIconUrl('')}
                                   className="absolute -top-1.5 -right-1.5 p-1 rounded-full bg-zinc-800 border border-white/20 text-zinc-400 hover:text-rose-400 shadow-md transition-colors"
-                                  title="Restablecer logo por defecto"
+                                  title={isEn ? 'Reset to default logo' : 'Restablecer logo por defecto'}
+                                  aria-label={isEn ? 'Reset to default logo' : 'Restablecer logo por defecto'}
                                 >
                                   <X className="w-3 h-3" />
                                 </button>
@@ -539,12 +695,20 @@ export function QrModal({ isOpen, onClose, onSaveAccount }: QrModalProps) {
                             <div>
                               <h4 className="text-xs font-semibold text-white flex items-center gap-1.5">
                                 <ImageIcon className="w-3.5 h-3.5 text-violet-400" />
-                                <span>Logo / Foto de la Cuenta (Opcional)</span>
+                                <span>
+                                  {isEn
+                                    ? 'Account Logo / Photo (Optional)'
+                                    : 'Logo / Foto de la Cuenta (Opcional)'}
+                                </span>
                               </h4>
                               <p className="text-[11px] text-zinc-400">
                                 {iconUrl
-                                  ? 'Logo personalizado activo'
-                                  : 'Subí una foto o ingresá una URL'}
+                                  ? isEn
+                                    ? 'Custom logo active'
+                                    : 'Logo personalizado activo'
+                                  : isEn
+                                    ? 'Upload a photo or enter an image URL'
+                                    : 'Sube una foto o ingresa una URL'}
                               </p>
                             </div>
                           </div>
@@ -564,7 +728,15 @@ export function QrModal({ isOpen, onClose, onSaveAccount }: QrModalProps) {
                               className="px-2.5 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors"
                             >
                               <Upload className="w-3.5 h-3.5 text-zinc-400" />
-                              <span>{isUploadingImage ? 'Cargando...' : 'Subir Foto'}</span>
+                              <span>
+                                {isUploadingImage
+                                  ? isEn
+                                    ? 'Loading...'
+                                    : 'Cargando...'
+                                  : isEn
+                                    ? 'Upload Photo'
+                                    : 'Subir Foto'}
+                              </span>
                             </button>
                             <button
                               type="button"
@@ -572,7 +744,7 @@ export function QrModal({ isOpen, onClose, onSaveAccount }: QrModalProps) {
                               className="px-2.5 py-1.5 bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 border border-zinc-800 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors"
                             >
                               <Link className="w-3.5 h-3.5" />
-                              <span>{showUrlInput ? 'Ocultar' : 'URL'}</span>
+                              <span>{showUrlInput ? (isEn ? 'Hide' : 'Ocultar') : 'URL'}</span>
                             </button>
                           </div>
                         </div>
@@ -583,7 +755,7 @@ export function QrModal({ isOpen, onClose, onSaveAccount }: QrModalProps) {
                               type="url"
                               value={iconUrl.startsWith('data:') ? '' : iconUrl}
                               onChange={(e) => setIconUrl(e.target.value)}
-                              placeholder="https://ejemplo.com/logo.png"
+                              placeholder="https://example.com/logo.png"
                               className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-violet-500/50 transition-colors"
                             />
                           </div>
@@ -668,6 +840,7 @@ export function QrModal({ isOpen, onClose, onSaveAccount }: QrModalProps) {
                           >
                             <option value="SHA1">SHA-1</option>
                             <option value="SHA256">SHA-256</option>
+                            <option value="SHA512">SHA-512</option>
                           </select>
                         </div>
                       </div>

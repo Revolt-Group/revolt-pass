@@ -33,8 +33,14 @@ jobs:
       - name: Run linter
         run: pnpm lint
 
-      - name: Run test suite
-        run: pnpm test
+      - name: Run TypeScript typecheck
+        run: pnpm typecheck
+
+      - name: Run test suite with coverage gates
+        run: pnpm test:coverage
+
+      - name: Verify release notes parser
+        run: pnpm release:dry-run
 
       - name: TypeScript check & production build
         run: pnpm build && pnpm build:extension && pnpm build:cli && node dist-cli/rpctl.mjs --version

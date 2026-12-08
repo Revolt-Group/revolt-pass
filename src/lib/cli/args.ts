@@ -12,6 +12,7 @@ export type CliCommand =
   | 'sync'
   | 'list'
   | 'get'
+  | 'gen'
   | 'share'
   | 'run'
   | 'ssh-agent'
@@ -38,6 +39,8 @@ export interface ParsedCliArgs {
     clipTtl?: number;
     to?: string;
     permissions?: 'read' | 'write';
+    fingerprint?: string;
+    length?: number;
     env: string[];
     envFile?: string;
     mask: boolean;
@@ -55,6 +58,7 @@ const VALID_COMMANDS = new Set<CliCommand>([
   'sync',
   'list',
   'get',
+  'gen',
   'share',
   'run',
   'ssh-agent',
@@ -147,8 +151,19 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
       return next;
     };
 
-    if (token === '--instance' || token.startsWith('--instance=')) {
-      flags.instance = token.includes('=') ? token.slice('--instance='.length) : takeValue('--instance');
+    if (
+      token === '--instance' ||
+      token === '--url' ||
+      token.startsWith('--instance=') ||
+      token.startsWith('--url=')
+    ) {
+      if (token.startsWith('--instance=')) {
+        flags.instance = token.slice('--instance='.length);
+      } else if (token.startsWith('--url=')) {
+        flags.instance = token.slice('--url='.length);
+      } else {
+        flags.instance = takeValue(token);
+      }
       continue;
     }
     if (token === '--username' || token === '-u' || token.startsWith('--username=')) {
@@ -187,6 +202,19 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
         throw new Error(`Invalid value for --permissions: expected "read" or "write", received "${val}".`);
       }
       flags.permissions = val;
+      continue;
+    }
+    if (token === '--fingerprint' || token.startsWith('--fingerprint=')) {
+      flags.fingerprint = token.includes('=') ? token.slice('--fingerprint='.length) : takeValue('--fingerprint');
+      continue;
+    }
+    if (token === '--length' || token === '-l' || token.startsWith('--length=')) {
+      const val = token.includes('=') ? token.slice('--length='.length) : takeValue('--length');
+      const len = Math.floor(parsePositiveNumber(val, '--length'));
+      if (len < 8 || len > 128) {
+        throw new Error(`Invalid value for --length: expected an integer between 8 and 128, received "${val}".`);
+      }
+      flags.length = len;
       continue;
     }
     if (token === '--env' || token === '-e' || token.startsWith('--env=')) {
@@ -248,22 +276,30 @@ export function formatCliHelp(): string {
     '  lock [--revoke]                     Lock session and purge ephemeral key from OS Keychain',
     '  status [--json]                     Display current vault, sync, and OS Keychain session status',
     '  sync [--json]                       Bidirectional Zero-Knowledge sync with Cloudflare D1',
-    '  list [--type <t>] [--folder <f>]    List active vault items and decrypted E2EE folders',
+    '  list [--type <t>] [--folder <f>]    List active vault items and decrypted E2EE folders (--shared)',
     '  get <item> [--raw|--totp]           Copy secret/TOTP (45s auto-clear) or print raw value',
+    '  gen [--length <n>] [--raw]          Generate a cryptographically random password (default: 24 chars)',
     '  share <item> --to <@user>           Share an item E2EE via ECDH P-384 (ADR-014)',
     '  run [options] -- <cmd> [args...]    Inject rp:// secrets into child process memory (zero .env on disk)',
     '  ssh-agent <start|status|list-keys>  Expose server_key items via local OpenSSH Agent socket',
     '',
     'Common Options:',
-    '  --instance <url>        Revolt Pass HTTPS instance URL (or localhost for dev)',
-    '  --username <user>       Account username',
+    '  --instance, --url <url> Revolt Pass HTTPS instance URL (or localhost for dev)',
+    '  --username, -u <user>   Account username',
     '  --password-stdin        Read master password from stdin (for scripts/CI)',
     '  --ttl <minutes>         Ephemeral session / SSH agent auto-lock TTL (default: 30 / 15)',
-    '  --raw                   Output raw secret/TOTP to stdout (no clipboard)',
+    '  --revoke                Revoke the remote D1 session during `rpctl lock`',
+    '  --type <type>           Filter `list` by item type (totp, login, card, note, server_key, identity)',
+    '  --folder <name|id>      Filter `list` by decrypted E2EE folder name or ID',
+    '  --shared                Include ECDH P-384 received shared items in `list` / `get`',
+    '  --raw                   Output raw secret/TOTP/generated password to stdout (no clipboard)',
     '  --totp                  Force RFC 6238 TOTP code generation',
-    '  --field <name>          Extract specific field (password, username, totp, api_token, private_key, custom:<k>)',
+    '  --field, -f <name>      Extract specific field (password, username, totp, api_token, private_key, custom:<k>)',
+    '  --length, -l <8..128>   Password length for `rpctl gen` (default: 24)',
     '  --clip-ttl <seconds>    Clipboard auto-clear timeout in seconds (default: 45)',
-    '  --env <KEY=rp://...>    Inject an extra secret reference for `rpctl run` (repeatable)',
+    '  --permissions <r|w>     Access level for `rpctl share`: read (default) or write',
+    '  --fingerprint <fp>      Verify recipient ECDH P-384 fingerprint before encrypting in `rpctl share`',
+    '  --env, -e <KEY=rp://..> Inject an extra secret reference for `rpctl run` (repeatable)',
     '  --env-file <path>       Read-only template file of `KEY=rp://...` references for `rpctl run`',
     '  --mask                  Redact resolved secret values from piped child stdout/stderr',
     '  --socket <path>         Custom IPC socket / Windows Named Pipe for `rpctl ssh-agent`',

@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import {
   Shield,
@@ -17,10 +17,12 @@ import {
   AlertTriangle,
   Key,
   QrCode,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
-import type { VaultItem } from '../types/vault';
+import type { VaultItem, Folder } from '../types/vault';
 import { QrCarouselModal } from './QrCarouselModal';
 import {
   exportEncryptedBackup,
@@ -49,8 +51,13 @@ interface BackupModalProps {
   isOpen: boolean;
   onClose: () => void;
   items: VaultItem[];
+  folders?: Folder[];
   masterKey: CryptoKey | null;
   kdfSalt: string;
+  kdfAlgorithm?: 'pbkdf2' | 'argon2id';
+  initialImportPayload?: string | null;
+  onConsumeInitialImportPayload?: () => void;
+  clipboardClearMs?: number;
   onVaultRestored: (newItems: VaultItem[]) => void;
 }
 
@@ -58,12 +65,20 @@ export function BackupModal({
   isOpen,
   onClose,
   items,
+  folders = [],
   masterKey,
   kdfSalt,
+  kdfAlgorithm = 'argon2id',
+  initialImportPayload,
+  onConsumeInitialImportPayload,
+  clipboardClearMs = 45000,
   onVaultRestored,
 }: BackupModalProps) {
-  const { t } = useTranslation();
-  const [activeTab, setActiveTab] = useState<'export' | 'import'>('export');
+  const { t, lang } = useTranslation();
+  const isEn = lang === 'en';
+  const [activeTab, setActiveTab] = useState<'export' | 'import'>(() =>
+    initialImportPayload ? 'import' : 'export'
+  );
 
   // Export State
   const [plaintextConfirmed, setPlaintextConfirmed] = useState(false);
@@ -74,6 +89,10 @@ export function BackupModal({
   const [pasteMode, setPasteMode] = useState(false);
   const [pastedContent, setPastedContent] = useState('');
   const [isDragging, setIsDragging] = useState(false);
+  const [pendingEncryptedRaw, setPendingEncryptedRaw] = useState<string | null>(null);
+  const [backupPassword, setBackupPassword] = useState('');
+  const [showBackupPassword, setShowBackupPassword] = useState(false);
+  const [isDecryptingBackup, setIsDecryptingBackup] = useState(false);
 
   // Parsed Import & Reconciliation State
   const [parsedImport, setParsedImport] = useState<ImportResult | null>(null);
@@ -88,6 +107,9 @@ export function BackupModal({
     setParsedImport(null);
     setReconciliation(null);
     setPastedContent('');
+    setPendingEncryptedRaw(null);
+    setBackupPassword('');
+    setShowBackupPassword(false);
     setStrategy('keep_existing');
   };
 
@@ -96,14 +118,18 @@ export function BackupModal({
   // ---------------------------------------------------------------------------
   const handleExportEncrypted = async () => {
     if (!masterKey) {
-      toast.error('La bóveda está bloqueada. No se puede exportar.');
+      toast.error(
+        isEn
+          ? 'Vault is locked. Cannot export.'
+          : 'La bóveda está bloqueada. No se puede exportar.'
+      );
       return;
     }
 
     setIsExporting(true);
     try {
       const dateStr = new Date().toISOString().slice(0, 10);
-      const jsonContent = await exportEncryptedBackup(items, masterKey, kdfSalt);
+      const jsonContent = await exportEncryptedBackup(items, masterKey, kdfSalt, 1, kdfAlgorithm);
       triggerFileDownload(
         jsonContent,
         `revolt-pass-encrypted-${dateStr}.json`,
@@ -111,9 +137,13 @@ export function BackupModal({
       );
       localStorage.setItem('revolt_last_backup', Date.now().toString());
       window.dispatchEvent(new Event('revolt:backup-updated'));
-      toast.success('Copia de seguridad cifrada (AES-256-GCM) descargada');
+      toast.success(
+        isEn
+          ? 'Encrypted backup (AES-256-GCM) downloaded'
+          : 'Copia de seguridad cifrada (AES-256-GCM) descargada'
+      );
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Error al exportar';
+      const msg = err instanceof Error ? err.message : isEn ? 'Export failed' : 'Error al exportar';
       toast.error(msg);
     } finally {
       setIsExporting(false);
@@ -125,9 +155,13 @@ export function BackupModal({
       const dateStr = new Date().toISOString().slice(0, 10);
       const jsonContent = exportVaultToAegis(items);
       triggerFileDownload(jsonContent, `aegis-vault-${dateStr}.json`, 'application/json');
-      toast.success('Bóveda en formato abierto Aegis JSON exportada');
+      toast.success(
+        isEn
+          ? 'Vault exported in open Aegis JSON format'
+          : 'Bóveda en formato abierto Aegis JSON exportada'
+      );
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Error al exportar';
+      const msg = err instanceof Error ? err.message : isEn ? 'Export failed' : 'Error al exportar';
       toast.error(msg);
     }
   };
@@ -135,11 +169,13 @@ export function BackupModal({
   const handleExportBitwarden = () => {
     try {
       const dateStr = new Date().toISOString().slice(0, 10);
-      const csvContent = exportVaultToBitwardenCsv(items);
+      const csvContent = exportVaultToBitwardenCsv(items, folders);
       triggerFileDownload(csvContent, `bitwarden-vault-${dateStr}.csv`, 'text/csv;charset=utf-8;');
-      toast.success('Bóveda CSV universal exportada');
+      toast.success(
+        isEn ? 'Universal Bitwarden CSV exported' : 'Bóveda CSV universal exportada'
+      );
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Error al exportar';
+      const msg = err instanceof Error ? err.message : isEn ? 'Export failed' : 'Error al exportar';
       toast.error(msg);
     }
   };
@@ -149,22 +185,28 @@ export function BackupModal({
       const dateStr = new Date().toISOString().slice(0, 10);
       const txtContent = exportVaultToOtpAuthList(items);
       triggerFileDownload(txtContent, `otpauth-tokens-${dateStr}.txt`, 'text/plain;charset=utf-8;');
-      toast.success('Lista de enlaces otpauth:// exportada');
+      toast.success(
+        isEn ? 'otpauth:// URI list exported' : 'Lista de enlaces otpauth:// exportada'
+      );
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Error al exportar';
+      const msg = err instanceof Error ? err.message : isEn ? 'Export failed' : 'Error al exportar';
       toast.error(msg);
     }
   };
 
   const handleExportPlaintext = () => {
     if (!plaintextConfirmed) {
-      toast.error('Debes confirmar que comprendes los riesgos');
+      toast.error(
+        isEn
+          ? 'You must confirm that you understand the security risks'
+          : 'Debes confirmar que comprendes los riesgos'
+      );
       return;
     }
 
     try {
       const dateStr = new Date().toISOString().slice(0, 10);
-      const jsonContent = exportPlaintextBackup(items);
+      const jsonContent = exportPlaintextBackup(items, 1, folders);
       triggerFileDownload(
         jsonContent,
         `revolt-pass-plaintext-${dateStr}.json`,
@@ -172,116 +214,218 @@ export function BackupModal({
       );
       localStorage.setItem('revolt_last_backup', Date.now().toString());
       window.dispatchEvent(new Event('revolt:backup-updated'));
-      toast.warning('Archivo en texto plano descargado. Guárdalo en un medio seguro.');
+      toast.warning(
+        isEn
+          ? 'Plaintext file downloaded. Store it in a physically secure medium.'
+          : 'Archivo en texto plano descargado. Guárdalo en un medio seguro.'
+      );
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Error al exportar';
+      const msg = err instanceof Error ? err.message : isEn ? 'Export failed' : 'Error al exportar';
       toast.error(msg);
     }
   };
 
+  const mapVaultItemsToImported = useCallback(
+    (vaultItems: VaultItem[]) =>
+      vaultItems.map((item) => ({
+        name: item.account,
+        issuer: item.issuer,
+        secret: item.secret,
+        type: item.type === 'totp' ? ('totp' as const) : ('hotp' as const),
+        algorithm:
+          item.algorithm === 'SHA512'
+            ? ('SHA512' as const)
+            : item.algorithm === 'SHA256'
+              ? ('SHA256' as const)
+              : ('SHA1' as const),
+        digits: item.digits,
+        period: item.period,
+        platform: 'unknown' as const,
+        recovery_codes: item.recovery_codes,
+        notes: item.notes,
+        tags: item.tags,
+        pinned: item.pinned,
+        icon_url: item.icon_url,
+        originalVaultItem: item,
+      })),
+    []
+  );
+
   // ---------------------------------------------------------------------------
   // Import Processing (Universal & Reconciliation)
   // ---------------------------------------------------------------------------
-  const processRawText = async (text: string, fileName?: string) => {
-    const trimmed = text.trim();
-    if (!trimmed) return;
+  const processRawText = useCallback(
+    async (text: string, fileName?: string, passwordOverride?: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
 
-    // Check if it's a native encrypted Revolt Pass backup first
-    const nativeFormat = detectBackupFormat(trimmed);
-    if (nativeFormat === 'encrypted') {
-      if (!masterKey) {
-        toast.error('Bóveda bloqueada: no se puede descifrar el respaldo cifrado');
+      // Check if it's a native encrypted Revolt Pass backup first
+      const nativeFormat = detectBackupFormat(trimmed);
+      if (nativeFormat === 'encrypted') {
+        if (!masterKey && !passwordOverride) {
+          toast.error(
+            isEn
+              ? 'Vault is locked: cannot decrypt encrypted backup'
+              : 'Bóveda bloqueada: no se puede descifrar el respaldo cifrado'
+          );
+          return;
+        }
+        try {
+          const decryptedItems = await importEncryptedBackup(
+            trimmed,
+            masterKey,
+            passwordOverride
+          );
+          const converted = mapVaultItemsToImported(decryptedItems);
+          const summary = analyzeReconciliation(items, converted);
+          setPendingEncryptedRaw(null);
+          setBackupPassword('');
+          setParsedImport({
+            platform: 'unknown',
+            platformLabel: isEn ? 'Revolt Pass Encrypted Backup' : 'Respaldo Cifrado Revolt Pass',
+            accounts: converted,
+            warnings: [],
+          });
+          setReconciliation(summary);
+          toast.success(
+            isEn
+              ? `Encrypted backup verified: ${converted.length} items`
+              : `Respaldo cifrado validado: ${converted.length} cuentas`
+          );
+          return;
+        } catch (err: unknown) {
+          if (err instanceof Error && err.message === 'BACKUP_PASSWORD_REQUIRED') {
+            setPendingEncryptedRaw(trimmed);
+            toast.info(
+              isEn
+                ? 'This backup was encrypted with another Master Password or salt. Enter its password below.'
+                : 'Este respaldo fue cifrado con otra Contraseña Maestra o salt. Ingresa su contraseña abajo.'
+            );
+            return;
+          }
+          toast.error(
+            isEn
+              ? 'Could not decrypt the backup with the provided password.'
+              : 'No se pudo descifrar el archivo con la contraseña proporcionada.'
+          );
+          return;
+        }
+      }
+
+      if (nativeFormat === 'plaintext') {
+        try {
+          const plaintextItems = importPlaintextBackup(trimmed);
+          const converted = mapVaultItemsToImported(plaintextItems);
+          const summary = analyzeReconciliation(items, converted);
+          setParsedImport({
+            platform: 'unknown',
+            platformLabel: isEn
+              ? 'Revolt Pass Backup (Plaintext)'
+              : 'Respaldo Revolt Pass (Texto Plano)',
+            accounts: converted,
+            warnings: [],
+          });
+          setReconciliation(summary);
+          toast.success(
+            isEn
+              ? `Backup verified: ${converted.length} items`
+              : `Respaldo validado: ${converted.length} cuentas`
+          );
+          return;
+        } catch {
+          toast.error(
+            isEn
+              ? 'Failed to parse plaintext backup file.'
+              : 'Error al leer el archivo de respaldo en texto plano.'
+          );
+          return;
+        }
+      }
+
+      // Otherwise, run Universal Platform Importer & Detector
+      const res = detectAndParseImport(trimmed, fileName);
+
+      if (res.accounts.length === 0) {
+        if (res.warnings.length > 0) {
+          toast.error(res.warnings[0]);
+        } else {
+          toast.error(
+            isEn
+              ? 'No valid accounts were detected in the provided content.'
+              : 'No se detectaron cuentas válidas para importar en el contenido.'
+          );
+        }
         return;
       }
-      try {
-        const decryptedItems = await importEncryptedBackup(trimmed, masterKey);
-        // Convert to ImportedAccount format while retaining full VaultItem metadata
-        const converted = decryptedItems.map((item) => ({
-          name: item.account,
-          issuer: item.issuer,
-          secret: item.secret,
-          type: item.type === 'totp' ? ('totp' as const) : ('hotp' as const),
-          algorithm: item.algorithm === 'SHA256' ? ('SHA256' as const) : ('SHA1' as const),
-          digits: item.digits,
-          period: item.period,
-          platform: 'unknown' as const,
-          recovery_codes: item.recovery_codes,
-          notes: item.notes,
-          tags: item.tags,
-          pinned: item.pinned,
-          icon_url: item.icon_url,
-          originalVaultItem: item,
-        }));
-        const summary = analyzeReconciliation(items, converted);
-        setParsedImport({
-          platform: 'unknown',
-          platformLabel: 'Respaldo Cifrado Revolt Pass',
-          accounts: converted,
-          warnings: [],
-        });
-        setReconciliation(summary);
-        toast.success(`Respaldo cifrado validado: ${converted.length} cuentas`);
-        return;
-      } catch {
-        toast.error('No se pudo descifrar el archivo con la clave maestra actual.');
-        return;
-      }
+
+      const summary = analyzeReconciliation(items, res.accounts);
+      setParsedImport(res);
+      setReconciliation(summary);
+      toast.success(
+        isEn
+          ? `${res.platformLabel}: ${res.accounts.length} accounts identified`
+          : `${res.platformLabel}: ${res.accounts.length} cuentas identificadas`
+      );
+    },
+    [masterKey, items, isEn, mapVaultItemsToImported]
+  );
+
+  // Auto-process incoming multi-account QR migration payload from QrModal
+  useEffect(() => {
+    if (!isOpen || !initialImportPayload) return;
+    let active = true;
+    void Promise.resolve().then(async () => {
+      if (!active) return;
+      setActiveTab('import');
+      await processRawText(initialImportPayload);
+      onConsumeInitialImportPayload?.();
+    });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, initialImportPayload, processRawText, onConsumeInitialImportPayload]);
+
+  const handleUnlockPendingEncryptedBackup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingEncryptedRaw || !backupPassword) return;
+    setIsDecryptingBackup(true);
+    try {
+      await processRawText(pendingEncryptedRaw, undefined, backupPassword);
+    } finally {
+      setIsDecryptingBackup(false);
     }
+  };
 
-    if (nativeFormat === 'plaintext') {
+  const handleFileSelected = async (file: File) => {
+    if (file.type.startsWith('image/') || /\.(png|jpe?g|webp)$/i.test(file.name)) {
       try {
-        const plaintextItems = importPlaintextBackup(trimmed);
-        const converted = plaintextItems.map((item) => ({
-          name: item.account,
-          issuer: item.issuer,
-          secret: item.secret,
-          type: item.type === 'totp' ? ('totp' as const) : ('hotp' as const),
-          algorithm: item.algorithm === 'SHA256' ? ('SHA256' as const) : ('SHA1' as const),
-          digits: item.digits,
-          period: item.period,
-          platform: 'unknown' as const,
-          recovery_codes: item.recovery_codes,
-          notes: item.notes,
-          tags: item.tags,
-          pinned: item.pinned,
-          icon_url: item.icon_url,
-          originalVaultItem: item,
-        }));
-        const summary = analyzeReconciliation(items, converted);
-        setParsedImport({
-          platform: 'unknown',
-          platformLabel: 'Respaldo Revolt Pass (Texto Plano)',
-          accounts: converted,
-          warnings: [],
-        });
-        setReconciliation(summary);
-        toast.success(`Respaldo validado: ${converted.length} cuentas`);
-        return;
+        const { BrowserQRCodeReader } = await import('@zxing/browser');
+        const imageUrl = URL.createObjectURL(file);
+        try {
+          const codeReader = new BrowserQRCodeReader();
+          const result = await codeReader.decodeFromImageUrl(imageUrl);
+          if (result) {
+            await processRawText(result.getText(), file.name);
+          } else {
+            toast.error(
+              isEn
+                ? 'No QR code found in the selected image.'
+                : 'No se encontró ningún código QR en la imagen seleccionada.'
+            );
+          }
+        } finally {
+          URL.revokeObjectURL(imageUrl);
+        }
       } catch {
-        toast.error('Error al leer el archivo de respaldo en texto plano.');
-        return;
-      }
-    }
-
-    // Otherwise, run Universal Platform Importer & Detector
-    const res = detectAndParseImport(trimmed, fileName);
-
-    if (res.accounts.length === 0) {
-      if (res.warnings.length > 0) {
-        toast.error(res.warnings[0]);
-      } else {
-        toast.error('No se detectaron cuentas válidas para importar en el contenido.');
+        toast.error(
+          isEn
+            ? 'Could not decode a QR code from the selected image.'
+            : 'No se pudo decodificar un código QR en la imagen seleccionada.'
+        );
       }
       return;
     }
 
-    const summary = analyzeReconciliation(items, res.accounts);
-    setParsedImport(res);
-    setReconciliation(summary);
-    toast.success(`${res.platformLabel}: ${res.accounts.length} cuentas identificadas`);
-  };
-
-  const handleFileSelected = (file: File) => {
     const reader = new FileReader();
     reader.onload = async (e) => {
       const text = e.target?.result as string;
@@ -298,12 +442,15 @@ export function BackupModal({
       const merged = applyReconciliation(items, reconciliation, strategy);
       onVaultRestored(merged);
       toast.success(
-        `Importación completada: ahora tienes ${merged.length} cuentas en tu bóveda.`
+        isEn
+          ? `Import completed: you now have ${merged.length} items in your vault.`
+          : `Importación completada: ahora tienes ${merged.length} cuentas en tu bóveda.`
       );
       handleResetImportState();
       onClose();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Error al fusionar cuentas';
+      const msg =
+        err instanceof Error ? err.message : isEn ? 'Error merging accounts' : 'Error al fusionar cuentas';
       toast.error(msg);
     } finally {
       setIsProcessingImport(false);
@@ -342,6 +489,7 @@ export function BackupModal({
             <Dialog.Close asChild>
               <button
                 type="button"
+                aria-label={isEn ? 'Close' : 'Cerrar'}
                 className="p-1.5 rounded-md text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors"
               >
                 <X className="w-4 h-4" />
@@ -559,7 +707,9 @@ export function BackupModal({
               <div className="space-y-4 text-xs">
                 {/* Platform Compatibility Showcase Pills */}
                 <div className="flex flex-wrap gap-1 text-[10px] text-zinc-400 pb-1">
-                  <span className="text-zinc-500">Compatibilidad:</span>
+                  <span className="text-zinc-500">
+                    {isEn ? 'Compatible with:' : 'Compatibilidad:'}
+                  </span>
                   {[
                     'Google Authenticator',
                     'Authy',
@@ -571,6 +721,7 @@ export function BackupModal({
                     'Ente',
                     'LastPass',
                     'otpauth://',
+                    'QR PNG/JPG',
                   ].map((p) => (
                     <span
                       key={p}
@@ -584,13 +735,85 @@ export function BackupModal({
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".json,.csv,.2fas,.txt"
+                  accept=".json,.csv,.2fas,.txt,image/png,image/jpeg,image/webp"
                   className="hidden"
                   onChange={(e) => {
                     const file = e.target.files?.[0];
-                    if (file) handleFileSelected(file);
+                    if (file) void handleFileSelected(file);
+                    e.target.value = '';
                   }}
                 />
+
+                {pendingEncryptedRaw && !parsedImport && (
+                  <form
+                    onSubmit={handleUnlockPendingEncryptedBackup}
+                    className="p-4 rounded-xl bg-amber-950/20 border border-amber-500/30 space-y-3"
+                  >
+                    <div className="flex items-start gap-2.5">
+                      <FileLock2 className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                      <div className="space-y-0.5">
+                        <div className="font-semibold text-amber-200 text-xs">
+                          {isEn
+                            ? 'Backup Master Password Required'
+                            : 'Se requiere la Contraseña Maestra del respaldo'}
+                        </div>
+                        <p className="text-[11px] text-zinc-400">
+                          {isEn
+                            ? 'This encrypted backup uses a different KDF salt or password than your current session.'
+                            : 'Este respaldo cifrado usa una sal KDF o contraseña distinta a la de tu sesión actual.'}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex gap-2">
+                      <div className="relative flex-1">
+                        <input
+                          type={showBackupPassword ? 'text' : 'password'}
+                          value={backupPassword}
+                          onChange={(e) => setBackupPassword(e.target.value)}
+                          placeholder={
+                            isEn
+                              ? 'Enter backup Master Password...'
+                              : 'Ingresa la Contraseña Maestra del respaldo...'
+                          }
+                          className="w-full bg-[#08090a] border border-white/15 rounded-lg pl-3 pr-9 py-1.5 text-xs text-white placeholder:text-zinc-600 focus:outline-none focus:border-amber-400"
+                          autoFocus
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowBackupPassword((v) => !v)}
+                          aria-label={isEn ? 'Toggle password visibility' : 'Mostrar u ocultar contraseña'}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white"
+                        >
+                          {showBackupPassword ? (
+                            <EyeOff className="w-3.5 h-3.5" />
+                          ) : (
+                            <Eye className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={isDecryptingBackup || !backupPassword}
+                        className="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-black font-semibold text-xs disabled:opacity-40 shrink-0"
+                      >
+                        {isDecryptingBackup
+                          ? isEn
+                            ? 'Decrypting...'
+                            : 'Descifrando...'
+                          : isEn
+                            ? 'Decrypt'
+                            : 'Descifrar'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleResetImportState}
+                        className="px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300 text-xs shrink-0"
+                      >
+                        {t('common.cancel')}
+                      </button>
+                    </div>
+                  </form>
+                )}
 
                 {!parsedImport ? (
                   <>
@@ -606,7 +829,7 @@ export function BackupModal({
                         e.preventDefault();
                         setIsDragging(false);
                         const file = e.dataTransfer.files?.[0];
-                        if (file) handleFileSelected(file);
+                        if (file) void handleFileSelected(file);
                       }}
                       className={`p-6 rounded-xl border border-dashed transition-all flex flex-col items-center justify-center text-center cursor-pointer group ${
                         isDragging
@@ -645,7 +868,7 @@ export function BackupModal({
                           />
                           <button
                             type="button"
-                            onClick={() => processRawText(pastedContent)}
+                            onClick={() => void processRawText(pastedContent)}
                             disabled={!pastedContent.trim()}
                             className="py-1.5 px-3 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-white border border-white/10 font-medium text-xs transition-all disabled:opacity-40"
                           >
@@ -693,9 +916,9 @@ export function BackupModal({
                       <button
                         type="button"
                         onClick={handleResetImportState}
-                        className="py-1 px-2.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] text-zinc-400 hover:text-white border border-white/[0.06] text-[11px] transition-colors"
+                        className="py-1 px-2.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] text-zinc-400 hover:text-white border border-white/[0.06] text-[11px] transition-colors shrink-0"
                       >
-                        Cambiar archivo
+                        {isEn ? 'Change file' : 'Cambiar archivo'}
                       </button>
                     </div>
 
@@ -704,7 +927,9 @@ export function BackupModal({
                       <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-300 text-[11px] space-y-1">
                         <div className="flex items-center gap-1.5 font-semibold">
                           <AlertTriangle className="w-3.5 h-3.5" />
-                          <span>Observaciones durante la importación:</span>
+                          <span>
+                            {isEn ? 'Import observations:' : 'Observaciones durante la importación:'}
+                          </span>
                         </div>
                         {parsedImport.warnings.map((w, idx) => (
                           <p key={idx} className="text-zinc-400 text-[10px] pl-5">
@@ -717,7 +942,7 @@ export function BackupModal({
                     {/* Reconciliation Strategy Radio Selector */}
                     <div className="p-3.5 rounded-xl bg-[#16181d]/50 border border-white/[0.06] space-y-2">
                       <span className="text-[11px] font-semibold text-zinc-300 uppercase tracking-wider block">
-                        Estrategia de Sincronización
+                        {isEn ? 'Reconciliation Strategy' : 'Estrategia de Sincronización'}
                       </span>
 
                       <div className="space-y-1.5">
@@ -733,7 +958,9 @@ export function BackupModal({
                           <div className="flex-1 min-w-0">
                             <span className="font-medium text-xs block">{t('backup.strategyKeepExisting')}</span>
                             <span className="text-[10px] text-zinc-500">
-                              Agrega solo las cuentas nuevas. Conserva las que ya tengas sin cambios.
+                              {isEn
+                                ? 'Adds only new accounts. Keeps existing ones unchanged.'
+                                : 'Agrega solo las cuentas nuevas. Conserva las que ya tengas sin cambios.'}
                             </span>
                           </div>
                         </label>
@@ -750,7 +977,9 @@ export function BackupModal({
                           <div className="flex-1 min-w-0">
                             <span className="font-medium text-xs block">{t('backup.strategyOverwrite')}</span>
                             <span className="text-[10px] text-zinc-500">
-                              Actualiza las cuentas coincidentes con las claves del archivo importado.
+                              {isEn
+                                ? 'Updates matching accounts with secrets from the imported file.'
+                                : 'Actualiza las cuentas coincidentes con las claves del archivo importado.'}
                             </span>
                           </div>
                         </label>
@@ -767,7 +996,9 @@ export function BackupModal({
                           <div className="flex-1 min-w-0">
                             <span className="font-medium text-xs block">{t('backup.strategyKeepBoth')}</span>
                             <span className="text-[10px] text-zinc-500">
-                              Conserva las actuales y añade las importadas con la etiqueta "(Importado)".
+                              {isEn
+                                ? 'Keeps existing entries and adds imported duplicates tagged "(Imported)".'
+                                : 'Conserva las actuales y añade las importadas con la etiqueta "(Importado)".'}
                             </span>
                           </div>
                         </label>
@@ -778,7 +1009,9 @@ export function BackupModal({
                     {reconciliation && (
                       <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1 custom-scrollbar">
                         <span className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider block">
-                          Vista previa de cuentas ({reconciliation.diffs.length})
+                          {isEn
+                            ? `Accounts preview (${reconciliation.diffs.length})`
+                            : `Vista previa de cuentas (${reconciliation.diffs.length})`}
                         </span>
 
                         {reconciliation.diffs.map((d, idx) => (
@@ -837,7 +1070,7 @@ export function BackupModal({
                       {isProcessingImport ? (
                         <>
                           <RefreshCw className="w-3.5 h-3.5 animate-spin text-black" />
-                          <span>Procesando...</span>
+                          <span>{isEn ? 'Processing...' : 'Procesando...'}</span>
                         </>
                       ) : (
                         <>
@@ -879,6 +1112,7 @@ export function BackupModal({
         isOpen={showQrCarousel}
         onClose={() => setShowQrCarousel(false)}
         items={items}
+        clipboardClearMs={clipboardClearMs}
       />
     </Dialog.Root>
   );

@@ -3,11 +3,13 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { Copy, Check, RotateCw, X, KeyRound, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { toast } from 'sonner';
+import { copyToClipboardSecurely } from '../lib/security/clipboardGuard.ts';
 import { useTranslation } from '../i18n/index.ts';
 
 interface PasswordGeneratorModalProps {
   isOpen: boolean;
   onClose: () => void;
+  clipboardClearMs?: number;
 }
 
 const CHAR_POOLS = {
@@ -20,8 +22,23 @@ const CHAR_POOLS = {
   ambiguousNumbers: '01',
 };
 
-export function PasswordGeneratorModal({ isOpen, onClose }: PasswordGeneratorModalProps) {
-  const { t } = useTranslation();
+function randomInt(max: number): number {
+  const limit = Math.floor(0x100000000 / max) * max;
+  const buf = new Uint32Array(1);
+  let val = 0;
+  do {
+    crypto.getRandomValues(buf);
+    val = buf[0];
+  } while (val >= limit);
+  return val % max;
+}
+
+export function PasswordGeneratorModal({
+  isOpen,
+  onClose,
+  clipboardClearMs = 45000,
+}: PasswordGeneratorModalProps) {
+  const { t, lang } = useTranslation();
   const [length, setLength] = useState(20);
   const [includeUpper, setIncludeUpper] = useState(true);
   const [includeLower, setIncludeLower] = useState(true);
@@ -34,34 +51,44 @@ export function PasswordGeneratorModal({ isOpen, onClose }: PasswordGeneratorMod
   const [isRotating, setIsRotating] = useState(false);
 
   const generatePassword = useCallback(() => {
-    let pool = '';
+    const activePools: string[] = [];
     if (includeUpper) {
-      pool += CHAR_POOLS.uppercase + (avoidAmbiguous ? '' : CHAR_POOLS.ambiguousUpper);
+      activePools.push(CHAR_POOLS.uppercase + (avoidAmbiguous ? '' : CHAR_POOLS.ambiguousUpper));
     }
     if (includeLower) {
-      pool += CHAR_POOLS.lowercase + (avoidAmbiguous ? '' : CHAR_POOLS.ambiguousLower);
+      activePools.push(CHAR_POOLS.lowercase + (avoidAmbiguous ? '' : CHAR_POOLS.ambiguousLower));
     }
     if (includeNumbers) {
-      pool += CHAR_POOLS.numbers + (avoidAmbiguous ? '' : CHAR_POOLS.ambiguousNumbers);
+      activePools.push(CHAR_POOLS.numbers + (avoidAmbiguous ? '' : CHAR_POOLS.ambiguousNumbers));
     }
     if (includeSymbols) {
-      pool += CHAR_POOLS.symbols;
+      activePools.push(CHAR_POOLS.symbols);
     }
 
-    if (!pool) {
+    const fullPool = activePools.join('');
+    if (!fullPool) {
       setPassword('');
       return;
     }
 
-    const randomValues = new Uint32Array(length);
-    crypto.getRandomValues(randomValues);
-
-    let result = '';
-    for (let i = 0; i < length; i++) {
-      result += pool[randomValues[i] % pool.length];
+    // Guarantee at least one character from every enabled character class
+    const chars: string[] = [];
+    for (const classPool of activePools) {
+      if (chars.length < length) {
+        chars.push(classPool[randomInt(classPool.length)]);
+      }
+    }
+    while (chars.length < length) {
+      chars.push(fullPool[randomInt(fullPool.length)]);
     }
 
-    setPassword(result);
+    // Unbiased CSPRNG Fisher-Yates shuffle
+    for (let i = chars.length - 1; i > 0; i--) {
+      const j = randomInt(i + 1);
+      [chars[i], chars[j]] = [chars[j], chars[i]];
+    }
+
+    setPassword(chars.join(''));
   }, [length, includeUpper, includeLower, includeNumbers, includeSymbols, avoidAmbiguous]);
 
   useEffect(() => {
@@ -99,7 +126,7 @@ export function PasswordGeneratorModal({ isOpen, onClose }: PasswordGeneratorMod
 
   const handleCopy = async () => {
     if (!password) return;
-    await navigator.clipboard.writeText(password);
+    await copyToClipboardSecurely(password, clipboardClearMs);
     setIsCopied(true);
     toast.success(t('generator.copiedPassword'));
     setTimeout(() => setIsCopied(false), 2000);
@@ -150,6 +177,7 @@ export function PasswordGeneratorModal({ isOpen, onClose }: PasswordGeneratorMod
                   <Dialog.Close asChild>
                     <button
                       type="button"
+                      aria-label={lang === 'es' ? 'Cerrar' : 'Close'}
                       className="p-1.5 rounded-md text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors"
                     >
                       <X className="w-4 h-4" />
@@ -158,15 +186,25 @@ export function PasswordGeneratorModal({ isOpen, onClose }: PasswordGeneratorMod
                 </div>
 
                 {/* Generated password display */}
-                <div className="mt-5 relative">
-                  <div className="flex items-center justify-between p-3.5 bg-[#08090a] border border-white/[0.08] rounded-lg font-mono text-sm md:text-base break-all select-all text-white">
-                    <span className="tracking-wider pr-10">{password}</span>
-                    <div className="flex items-center gap-1.5 ml-2 absolute right-2">
+                <div className="mt-5">
+                  <div className="flex items-center justify-between gap-2 p-3.5 bg-[#08090a] border border-white/[0.08] rounded-lg font-mono text-sm md:text-base text-white">
+                    <span className="flex-1 min-w-0 tracking-wider break-all select-all">
+                      {password || (
+                        <span className="text-zinc-500 font-sans text-xs">
+                          {lang === 'es'
+                            ? 'Selecciona al menos un tipo de carácter'
+                            : 'Select at least one character type'}
+                        </span>
+                      )}
+                    </span>
+                    <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
                         onClick={handleRegenerate}
-                        className="p-1.5 rounded-md text-zinc-400 hover:text-white hover:bg-[#16181d] transition-colors"
+                        disabled={!password}
+                        className="p-1.5 rounded-md text-zinc-400 hover:text-white hover:bg-[#16181d] disabled:opacity-40 transition-colors"
                         title={t('generator.regenerate')}
+                        aria-label={t('generator.regenerate')}
                       >
                         <motion.div animate={{ rotate: isRotating ? 360 : 0 }}>
                           <RotateCw className="w-4 h-4" />
@@ -175,12 +213,14 @@ export function PasswordGeneratorModal({ isOpen, onClose }: PasswordGeneratorMod
                       <button
                         type="button"
                         onClick={handleCopy}
-                        className={`p-1.5 rounded-md transition-colors ${
+                        disabled={!password}
+                        className={`p-1.5 rounded-md disabled:opacity-40 transition-colors ${
                           isCopied
                             ? 'bg-emerald-500/20 text-emerald-400'
                             : 'text-zinc-400 hover:text-white hover:bg-[#16181d]'
                         }`}
                         title={t('generator.copyPassword')}
+                        aria-label={t('generator.copyPassword')}
                       >
                         {isCopied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
                       </button>
@@ -300,7 +340,8 @@ export function PasswordGeneratorModal({ isOpen, onClose }: PasswordGeneratorMod
                   <button
                     type="button"
                     onClick={handleCopy}
-                    className="px-4 py-1.5 text-xs font-medium rounded-lg bg-white hover:bg-zinc-200 text-black shadow-sm flex items-center gap-1.5 transition-all active:scale-[0.99]"
+                    disabled={!password}
+                    className="px-4 py-1.5 text-xs font-medium rounded-lg bg-white hover:bg-zinc-200 disabled:opacity-40 text-black shadow-sm flex items-center gap-1.5 transition-all active:scale-[0.99]"
                   >
                     {isCopied ? <Check className="w-3.5 h-3.5 text-black" /> : <Copy className="w-3.5 h-3.5 text-black" />}
                     {isCopied ? t('generator.copiedPassword') : t('generator.copyPassword')}

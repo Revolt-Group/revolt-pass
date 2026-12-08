@@ -521,5 +521,74 @@ describe('Milestone v2.1 — Browser Extension MV3 Domain Matcher & Session Mana
         expect(authFail.errorCode).toBe('AUTH_ERROR');
       }
     });
+
+    it('isolates multi-tenant public suffixes (workers.dev / github.io) and enforces 5-attempt PIN lockout (v2.6.1)', async () => {
+      // Multi-tenant PaaS suffixes must NOT share eTLD+1 across tenants
+      const tenantVault: VaultItem[] = [
+        {
+          id: 'item-victim-worker',
+          type: 'login',
+          issuer: 'VictimApp',
+          account: 'admin@victim.test',
+          secret: '',
+          digits: 6,
+          period: 30,
+          algorithm: 'SHA1',
+          login_data: {
+            username: 'admin@victim.test',
+            password: 'VictimPassword!1',
+            urls: ['https://victim.workers.dev/login'],
+          },
+          created_at: 1000,
+          updated_at: 1000,
+        },
+      ];
+
+      expect(matchVaultItemsForTabUrl(tenantVault, 'https://victim.workers.dev/login')).toHaveLength(1);
+      expect(matchVaultItemsForTabUrl(tenantVault, 'https://attacker.workers.dev/login')).toHaveLength(0);
+
+      // 5 consecutive wrong PIN attempts trigger PIN_LOCKED_OUT
+      const salt = generateSalt();
+      const masterPassword = 'Lockout-Test-Password-2026!';
+      const key = await deriveMasterKeyDirect(masterPassword, salt, {
+        algorithm: 'pbkdf2',
+        iterations: 1000,
+      });
+      const encrypted = await encryptVault(SAMPLE_ITEMS, key);
+      const snap: EncryptedVaultSnapshot = {
+        encrypted_blob: encrypted.encryptedBlob,
+        iv: encrypted.iv,
+        kdf_salt: bytesToBase64(salt),
+        kdf_algorithm: 'pbkdf2',
+        kdf_iterations: 1000,
+      };
+
+      const alarms = new MockAlarms();
+      const storage = new MockSessionStorage();
+      const manager = new Mv3SessionManager(alarms, storage);
+      await manager.unlockWithMasterPassword(masterPassword, snap);
+      const pinPkg = await manager.wrapActiveMasterKeyWithPin('135790');
+      expect(pinPkg.ok).toBe(true);
+      if (!pinPkg.ok) return;
+
+      // Also verify searchUnlockedItems while unlocked
+      const searchRes = await manager.searchUnlockedItems('github');
+      expect(searchRes.ok).toBe(true);
+      if (searchRes.ok) {
+        expect(searchRes.data.some((it) => it.id === 'item-github')).toBe(true);
+      }
+
+      await manager.lock();
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const res = await manager.unlockWithPin('000000', pinPkg.data, snap);
+        expect(res.ok).toBe(false);
+        if (!res.ok) expect(res.errorCode).toBe('INVALID_CREDENTIALS');
+      }
+      const fifth = await manager.unlockWithPin('000000', pinPkg.data, snap);
+      expect(fifth.ok).toBe(false);
+      if (!fifth.ok) {
+        expect(fifth.errorCode).toBe('PIN_LOCKED_OUT');
+      }
+    }, 15_000);
   });
 });

@@ -91,6 +91,7 @@ describe('IndexedDB Storage Layer (idb)', () => {
       kdf_salt: 'salt123',
       session_token: 'initial_token_abc',
       auto_lock_minutes: 10,
+      clipboard_clear_seconds: 45,
     };
 
     await saveUserConfig(userConfig);

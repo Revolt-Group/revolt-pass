@@ -4,7 +4,7 @@
 | Metadata | Detail |
 | :--- | :--- |
 | **Document Identifier** | `RP-ADR-004` |
-| **Version** | `2.6.0-PROD` |
+| **Version** | `2.6.1-PROD` |
 | **Status** | Approved / Living Architecture Decision Record |
 | **Format Standard** | Nygard / MADR (Markdown Architectural Decision Records) |
 | **License** | GNU AGPLv3 + Revolt Group Trademark Policy |
@@ -457,7 +457,7 @@ Furthermore, any recovery mechanism had to strictly adhere to two foundational r
    - Severely hazardous: unencrypted JSON files in local download directories expose all credentials to local disk malware. **Rejected.**
 3. **D1 Rolling Snapshots (Max 5 versions) with OCC Rollback + Offline Physical Emergency Kit (Selected Option):**
    - **D1 Snapshots:** Every `PUT /api/vault` call atomically archives the preceding state in `vault_snapshots` and automatically prunes entries exceeding 5 versions per user. Atomic rollback (`POST /api/vault/restore/:vault_version`) assigns `version = current.version + 1`, maintaining optimistic concurrency control monotonicity.
-   - **Printable Physical Emergency Kit:** Offline client-side in-memory generator assembling an HTML document optimized for `window.print()`, containing a vector SVG QR code (updated in `v2.5.1` to encode exclusively `instanceUrl`, keeping vault ciphertext off printed paper) and step-by-step instructions, reserving a physical box for handwritten Master Password storage (*air-gapped storage*).
+   - **Printable Physical Emergency Kit:** Offline client-side in-memory generator assembling an HTML document optimized for `window.print()` (updated in `v2.6.1` with zero inline `<script>` tags for strict CSP compliance and ES/EN bilingual support), containing a vector SVG QR code (updated in `v2.5.1` to encode exclusively `instanceUrl`, keeping vault ciphertext off printed paper) and step-by-step instructions, reserving a physical box for handwritten Master Password storage (*air-gapped storage*).
 
 ### Decision
 1. Create the `vault_snapshots` table in Cloudflare D1 and implement `GET /api/vault/snapshots` and `POST /api/vault/restore/:vault_version` with monotonic OCC versioning (`version = current.version + 1`).
@@ -475,8 +475,8 @@ Furthermore, any recovery mechanism had to strictly adhere to two foundational r
 Under Manifest V3 (MV3), browsers forcibly terminate idle background Service Workers after ~5 minutes, wiping all volatile RAM state. Additionally, browser credential managers face severe risks of credential exfiltration via cross-origin iframes, homograph phishing domains, or deceptive subdomain prefixes (`github.com.attacker.org`).
 
 ### Decision
-1. **Strict Registrable Domain (`eTLD+1`) & Cross-Origin Isolation:** `src/lib/extension/domainMatcher.ts` enforces HTTPS/localhost origins, extracts `eTLD+1` across multi-part ccSLDs (`.gob.ar`, `.co.uk`, etc.), and rejects any request where the sender frame origin diverges from the top-level tab origin (`all_frames: false`).
-2. **Deterministic 2-Minute Auto-Lock (`chrome.alarms`):** `Mv3SessionManager` schedules `revolt_pass_mv3_autolock` with `delayInMinutes: 2`, purging `MasterKey` from RAM prior to browser SW suspension.
+1. **Strict Registrable Domain (`eTLD+1`), Multi-Tenant PaaS & Cross-Origin Isolation:** `src/lib/extension/domainMatcher.ts` enforces HTTPS/localhost origins, extracts `eTLD+1` across multi-part ccSLDs (`.gob.ar`, `.co.uk`, etc.) while isolating multi-tenant PaaS suffixes (`workers.dev`, `pages.dev`, `github.io`, `vercel.app`, `netlify.app` as of `v2.6.1`), and rejects any request where the sender frame origin diverges from the top-level tab origin (`all_frames: false`) while recognizing legitimate popup senders via `isExtensionUiSender(sender)`.
+2. **Deterministic 2-Minute Auto-Lock (`chrome.alarms`) & PIN Lockout:** `Mv3SessionManager` schedules `revolt_pass_mv3_autolock` with `delayInMinutes: 2`, purging `MasterKey` from RAM prior to browser SW suspension, and enforces PIN lockout after 5 failed attempts (`PIN_LOCKED_OUT`, `v2.6.1`). As of `v2.6.1`, `src/lib/crypto/kdfCore.ts` runs Worker-free Argon2id (3 iterations) inside MV3.
 3. **Non-Silent SW Termination Recovery:** Upon unlocking in RAM, a non-sensitive boolean marker is set in `chrome.storage.session`. If the browser terminates the Service Worker while unlocked, the next access detects `masterKey === null` paired with the active session marker and explicitly returns `LOCKED_REAUTH_REQUIRED` (`SW_TERMINATED_REAUTH_REQUIRED`), prompting clean reauthentication rather than failing silently.
 4. **Standalone Popup Unlock & Post-Submit 2FA Continuation:** The extension popup provides an independent unlock workflow decoupled from open PWA tabs, and automatically injects or copies the 6-digit TOTP code upon login form submission (`autofillEngine.ts`).
 
@@ -540,7 +540,7 @@ Developers, DevOps engineers, and system administrators need to consume password
    - Resolves `rp://<item>/<field>` references and `.env` templates strictly inside child process memory (`shell: false`), scrubs `REVOLT_PASS_*` variables, supports live `[REDACTED:rpctl]` masking on `stdout`/`stderr` (`--mask`), and clears secret references in `finally`.
 4. **Zero-Knowledge SSH Agent (`rpctl ssh-agent`, `sshWire.ts`, `sshKeyCrypto.ts`, `sshAgentServer.ts`):**
    - Implements the OpenSSH Agent wire protocol (`draft-miller-ssh-agent`) over a `0o600` Unix socket (Linux/macOS) or user-scoped Named Pipe `\\.\pipe\revolt-pass-ssh-agent-<user>` (Windows) with a `256 KiB` anti-DoS frame limit (`MAX_SSH_AGENT_FRAME_BYTES`).
-   - Serves `server_key` items in native OpenSSH (`BEGIN OPENSSH PRIVATE KEY`) and PKCS#8/PEM formats (including passphrases) for `ssh-ed25519`, `ecdsa-sha2-nistp256`/`384`/`521`, and `ssh-rsa` (`rsa-sha2-256`/`512`), featuring `SSH_AGENTC_LOCK`/`UNLOCK` (`scrypt` + `timingSafeEqual`), interactive `--confirm`, configurable `--ttl` auto-lock (default 15 min), and RAM key buffer zeroization.
+   - Serves `server_key` items in native OpenSSH (`BEGIN OPENSSH PRIVATE KEY`, with pure-TS `bcrypt_pbkdf` + AES-CTR/CBC/GCM passphrase decryption as of `v2.6.1`) and PKCS#8/PEM formats for `ssh-ed25519`, `ecdsa-sha2-nistp256`/`384`/`521`, and `ssh-rsa` (`rsa-sha2-256`/`512`), featuring sequential IPC frame queuing, `SSH_AGENTC_LOCK`/`UNLOCK` preserving `--ttl` (`scrypt` + `timingSafeEqual`), interactive `--confirm`, configurable auto-lock (`--ttl`, default 15 min), and RAM key buffer zeroization.
 
 ### Consequences
 * **Positive:**

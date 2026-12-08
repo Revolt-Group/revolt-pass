@@ -7,6 +7,34 @@ y este proyecto se rige por [Control Semántico de Versiones (SemVer)](https://s
 
 ---
 
+## [2.6.1] - 2026-12-08
+
+### Seguridad y Endurecimiento del Backend
+- **CSP Estricta y Open Graph Dinámico (`src/worker/index.ts`):** Agregado `'wasm-unsafe-eval'` en `script-src` y `worker-src 'self'` para garantizar la ejecución de Argon2id WASM en navegadores estrictos; reescritura dinámica de `og:url`, `og:image` y `twitter:image` usando `env.APP_DOMAIN || url.origin`.
+- **Cabeceras CORS y Rotación de Token Libre de Carreras (`src/worker/api.ts`, `src/lib/sync/syncEngine.ts`):** Expuesta cabecera `Access-Control-Expose-Headers: X-New-Session-Token, ETag`; rotación de token diferida *después* de validar `400`/`404`/`409` en `PUT /api/vault` y `POST /api/vault/restore/:v` (eliminando condición de carrera `409 Conflict`); verificación de descifrado `decryptVault` antes de sobrescribir la bóveda local en IndexedDB.
+- **Aislamiento de Sesiones y Passkeys:** `POST /api/auth/session` filtra por `AND device_name = ?` para que la PWA en Chrome y la Extensión MV3 ya no pisen sus sesiones mutuamente; `GET /api/sessions` filtra `AND expires_at > unixepoch()`; `POST /api/passkeys` rechaza con `403 PASSKEY_REVOKED` la resurrección de passkeys revocadas; `verifyPlatformPasskey` exige `userVerification: 'required'`.
+- **Protección SSRF y XSS:** Validación HTTPS estricta anti-SSRF en `POST /api/notifications/push-subscribe` (con verificación de propiedad por usuario) y proxy server-side de `webhook_url` en `POST /api/security/duress-alert`; escape HTML completo en `src/worker/email.ts` y soporte `clear_resend_api_key: true`.
+- **Integridad de Upgrade KDF, RFC 6238 `SHA512` y Reconciliación:** Incorporado `rewrapVaultItemKeys`, re-cifrado atómico de carpetas (`folders`) y purga de `vault_snapshots` previos en `POST /api/auth/upgrade-kdf`; soporte RFC 6238 `SHA512` de extremo a extremo; `reconcileItems.ts` respeta desanclado y limpieza de notas/carpetas en ediciones más recientes del mismo ID; `PUT /api/shared-items/:id` permite al propietario alternar permisos `read` ↔ `write`.
+- **Portabilidad, Respaldos Cross-Salt y Kit de Emergencia CSP-Safe:** Restauración cross-salt de respaldos cifrados mediante contraseña del respaldo (`BACKUP_PASSWORD_REQUIRED`), preservación de carpetas/campos personalizados/URLs/tarjetas/identidades/claves en exportadores e importadores, y Kit de Emergencia libre de `<script>` inline (compatible con CSP estricta) con paridad bilingüe ES/EN.
+- **Overrides de Cadena de Suministro (`package.json`):** Agregados overrides `ws >= 8.23.0` y `terser >= 5.51.3`, manteniendo **0 vulnerabilidades conocidas** en `pnpm audit --audit-level=moderate`.
+
+### Extensión de Navegador MV3 (`extension/` y `src/lib/extension/`)
+- **Aislamiento del Popup y Corrección de Cuelgue Argon2id:** Corregido bug crítico `CROSS_ORIGIN_MISMATCH` en el popup mediante `isExtensionUiSender(sender)`, corregido cuelgue de Argon2id en MV3 (iteraciones `3` frente a `600000`), alineado `device_name`, y separado núcleo KDF sin Worker (`src/lib/crypto/kdfCore.ts`) eliminando `kdf.worker.js` muerto.
+- **Aislamiento PaaS Multi-Tenant, Bloqueo PIN y Autofill en 2 Pasos:** Aislamiento de sufijos públicos PaaS (`workers.dev`, `pages.dev`, `github.io`, `vercel.app`, `netlify.app`), bloqueo PIN tras 5 intentos fallidos (`PIN_LOCKED_OUT`) y soporte para formularios login en 2 pasos + SPA 2FA con `MutationObserver`.
+- **Rediseño Integral del Popup y Empaquetado:** Interfaz monocromática (`#08090a`/`#0f1013`) con conmutador ES/EN, búsqueda global en bóveda, refresco en 1 clic, botones copiar usuario/contraseña/TOTP + autofill, cuenta regresiva auto-lock y cajón PIN; íconos PNG exactos `16/32/48/128` vía `sharp`, `homepage_url` y `gecko.id: "extension@revoltgroup.com.ar"` en `extension/manifest.json`.
+
+### CLI (`rpctl`) y Agente OpenSSH (`cli/` y `src/lib/cli/`)
+- **Windows Credential Manager, TTY Oculto y `bcrypt_pbkdf` en TypeScript Puro:** Corregido Windows Credential Manager (`-EncodedCommand` UTF-16LE + lectura segura por `stdin`), prompt oculto de contraseña en raw TTY e implementación pura TS de `bcrypt_pbkdf` + AES-CTR/CBC/GCM para claves `OPENSSH PRIVATE KEY` cifradas con passphrase.
+- **Endurecimiento del Agente y Nuevas Capacidades CLI:** Preservación de TTL `--ttl` durante `SSH_AGENTC_LOCK`, cola secuencial de tramas IPC, nuevo comando generador `rpctl gen`, alias `--url`, verificación `--fingerprint` en `rpctl share`, resolución `.cmd`/`.bat` en Windows y buffer deslizante para redacción `--mask`.
+
+### Experiencia de Usuario (PWA), Modales, Accesibilidad e Higiene CI
+- **Ciclo de Sesión, Aislamiento Duress y Ediciones Compartidas (`src/App.tsx`):** Eliminado bucle infinito de `refreshFolders`, purga centralizada `purgeSessionAndLock` (RAM, modales y portapapeles), limpieza ordenada de listeners de red, aislamiento total del modo Coacción (Duress), propagación automática de ediciones del propietario a ítems compartidos activos y flujo conectado de migración multi-cuenta QR (`revolt:open-import-migration`).
+- **Remediación de UI, Accesibilidad e i18n:** Remediados los 9 modales más `VaultList`, `TotpCard`, `PolymorphicItemCard`, `CommandPalette` y `BrandIcon`: controles de notificaciones/disparadores visibles al desactivar email, timestamps Unix corregidos en Snapshots (sin fechas 1970), confirmaciones inline en 2 pasos (cero `window.confirm`), campos completos en los 6 tipos polimórficos (`api_token`, `custom_fields`, `zip_code`, `passport_number`, `license_number`, `birthdate`, `SHA512`), diseño responsive 375px sin solapamientos, zoom móvil accesible (WCAG 1.4.4) y paridad bilingüe ES/EN completa.
+- **Limpieza, Pruebas y Seguridad de Releases:** Eliminados archivos huérfanos (`public/icons.svg`, `src/assets/hero.png`, `functions/api/[[route]].ts`), removidos UTF-8 BOMs, corregidos enlaces en plantillas de Issues, agregado `github-actions` en Dependabot, ampliado CI (`typecheck`, `test:coverage`, `release:dry-run`), separación de entornos Vitest 5 (`node`/`dom`) con `tsconfig.test.json` (cero ruido `ECONNREFUSED`), y guarda en `scripts/sync-github-releases.mjs` para nunca sobrescribir artefactos de releases anteriores.
+- **Verificación Integral:** Versión actualizada a **`2.6.1`** en `package.json`, `src/constants/version.ts` y `extension/manifest.json`; verificadas `0` vulnerabilidades (`pnpm audit --audit-level=moderate`), `0` errores/advertencias (`oxlint` 132 archivos, `tsc -b --noEmit` incl. `tsconfig.test.json`), **233/233 pruebas aprobadas en 31 archivos de prueba** (cobertura V8: `67.03%` Stmts / `56.50%` Branch / `75.47%` Funcs / `68.81%` Lines), builds limpios PWA (`36` entradas precache), extensión MV3 (`background.js` `61.58 kB`, `popup.js` `19.67 kB`, `contentScript.js` `3.93 kB`) y CLI (`dist-cli/rpctl.mjs`, `200.30 kB`).
+
+---
+
 ## [2.6.0] - 2026-12-01
 
 ### Añadido

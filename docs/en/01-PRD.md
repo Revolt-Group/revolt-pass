@@ -4,7 +4,7 @@
 | Metadata | Detail |
 | :--- | :--- |
 | **Document Identifier** | `RP-PRD-001` |
-| **Version** | `2.6.0-PROD` |
+| **Version** | `2.6.1-PROD` |
 | **Status** | Approved / Canonical Specification |
 | **Organization** | Revolt Group |
 | **Production Domain** | `https://<your-domain-or-subdomain>.workers.dev` |
@@ -44,13 +44,13 @@ The design and development of Revolt Pass is strictly governed by five engineeri
 
 ## 3. Product Scope Management
 
-### 3.1 In-Scope (Committed and Implemented Scope v1.0 — v2.6.0)
+### 3.1 In-Scope (Committed and Implemented Scope v1.0 — v2.6.1)
 * **Polymorphic Secrets Suite (v2.0.0):** Full canonical support for 6 secret types: `totp`, `login` (with username, password, CSPRNG generator, URLs, embedded 2FA token, and chronological password history), `card` (card number, cardholder, expiration, CVV/PIN with automatic brand detection), `note` (secure Markdown), `server_key` (host, port, username, public key, private key, and passphrase), and `identity` (titles, names, IDs/passports, emails, phone numbers, and addresses).
 * **Per-Item Envelope Encryption (`item_key`):** Each item holds an independent 32-byte AES-256 symmetric key wrapped under the master key, guaranteeing granular secret isolation and readiness for asymmetric sharing (v2.5.0).
 * **30-Day Trash Bin with Cryptographic Auto-Purge:** Soft deletion with `deleted_at` timestamp, countdown display, 1-click restore, and automated permanent destruction after 30 days leaving zero residual leakage in the ciphertext.
 * **Historical Snapshots in Cloudflare D1 & Optimistic Rollback:** Transactional archiving of the last 5 vault versions in the D1 `vault_snapshots` table. 1-click restoration via `POST /api/vault/restore/:vault_version` assigning `version = current.version + 1` to preserve optimistic concurrency control consistency.
 * **Printable Physical Emergency Kit:** 100% client-side offline vector SVG recovery sheet generator featuring a quick-recovery instance URL QR code (`instanceUrl`) and handwritten master password box without external network requests (`window.print()`).
-* **TOTP Cryptographic Engine:** Full RFC 6238 support with HMAC-SHA1 and HMAC-SHA256, configurable digits (6 or 8), rotation intervals (default 30s), and pure RFC 4648 Base32 decoder without deprecated external dependencies.
+* **TOTP Cryptographic Engine:** Full RFC 6238 support with HMAC-SHA1, HMAC-SHA256, and HMAC-SHA512 (`v2.6.1`), configurable digits (6 or 8), rotation intervals (default 30s), and pure RFC 4648 Base32 decoder without deprecated external dependencies.
 * **Symmetric Encryption and KDF:** Key derivation via **Argon2id (64 MB RAM, 3 rounds recommended by OWASP 2024)** with backward support and transparent auto-upgrade for legacy **PBKDF2-SHA256 (600,000 iterations)**, and authenticated encryption of the entire vault via AES-256-GCM.
 * **Proactive Zero-Knowledge Alerts:** Real-time native push notifications via Web Push (RFC 8291/8292 with VAPID) and BYOK email alerts (Resend / Cloudflare).
 * **Biometric / Platform Authentication (WebAuthn / FIDO2):**

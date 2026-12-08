@@ -2,7 +2,8 @@
   "manifest_version": 3,
   "name": "Revolt Pass — Zero-Knowledge Vault & 2FA",
   "short_name": "Revolt Pass",
-  "version": "2.6.0",
+  "version": "2.6.1",
+  "homepage_url": "https://github.com/Revolt-Group/revolt-pass",
   "description": "Extensión Zero-Knowledge de contraseñas, llaves SSH y códigos 2FA TOTP con aislamiento de origen cruzado (eTLD+1) y auto-lock efímero.",
   "permissions": [
     "alarms",
@@ -19,13 +20,20 @@
     "service_worker": "background.js",
     "type": "module"
   },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
   "action": {
     "default_title": "Revolt Pass Vault",
     "default_popup": "popup.html",
     "default_icon": {
-      "16": "icons/icon-192.png",
-      "48": "icons/icon-192.png",
-      "128": "icons/icon-512.png"
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
     }
   },
   "content_scripts": [
@@ -41,7 +49,7 @@
   },
   "browser_specific_settings": {
     "gecko": {
-      "id": "extension@revoltpass.org",
+      "id": "extension@revoltgroup.com.ar",
       "strict_min_version": "115.0"
     }
   }

@@ -4,7 +4,7 @@
 | Metadata | Detail |
 | :--- | :--- |
 | **Document Identifier** | `RP-ARCH-002` |
-| **Version** | `2.6.0-PROD` |
+| **Version** | `2.6.1-PROD` |
 | **Status** | Approved / Architecture Specification |
 | **Production Domain** | `https://<your-domain-or-subdomain>.workers.dev` |
 | **Tech Stack** | React 19, TypeScript, Vite, Tailwind CSS, Workbox, Cloudflare Workers, Cloudflare D1 |
@@ -244,7 +244,7 @@ To support headless developer, DevOps, and sysadmin workflows with zero new runt
   - `keychain.ts`: ephemeral TTL session custody via `stdin` (Windows Credential Manager `Advapi32.dll`, macOS `/usr/bin/security -i`, Linux `secret-tool`, plus headless CI fallback `REVOLT_PASS_MASTER_PASSWORD`).
   - `clipboard.ts` & `processRunner.ts`: detached 45s SHA-256 conditional clipboard wipe and `rpctl run -- <command>` runner (`shell: false`, zero `.env` files on disk, `--mask`).
   - `sshKeyCrypto.ts` & `sshAgentServer.ts`: OpenSSH Agent IPC server over a `0o600` Unix socket (Linux/macOS) or user-scoped Named Pipe `\\.\pipe\revolt-pass-ssh-agent-<user>` (Windows) serving `server_key` items in OpenSSH and PKCS#8/PEM formats (`ssh-ed25519`, `ecdsa-sha2-nistp256/384/521`, `ssh-rsa` `rsa-sha2-256/512`), featuring `SSH_AGENTC_LOCK`/`UNLOCK`, `--confirm`, `--ttl`, and RAM buffer zeroization.
-* **Packaging & Worker:** `scripts/build-cli.mjs` bundles `dist-cli/rpctl.mjs` (`172.39 kB`, `49.20 kB` gzipped, `0` warnings) exposed via `package.json` (`"bin": { "rpctl": "./dist-cli/rpctl.mjs" }`). `parseDeviceName` in `src/worker/api.ts` recognizes `RevoltPass-CLI/` user agents (`"Windows · rpctl CLI"`, `"Linux · rpctl CLI"`, `"macOS · rpctl CLI"`). Zero Cloudflare D1 schema changes.
+* **Packaging & Worker:** `scripts/build-cli.mjs` bundles `dist-cli/rpctl.mjs` (`200.30 kB`, `0` warnings) exposed via `package.json` (`"bin": { "rpctl": "./dist-cli/rpctl.mjs" }`). `parseDeviceName` in `src/worker/api.ts` recognizes `RevoltPass-CLI/` user agents (`"Windows · rpctl CLI"`, `"Linux · rpctl CLI"`, `"macOS · rpctl CLI"`), `POST /api/auth/session` isolates sessions by `device_name`, and `src/lib/crypto/kdfCore.ts` decouples Worker-free KDF derivation for the MV3 extension (`dist-extension/` free of dead `kdf.worker.js`). Zero Cloudflare D1 schema changes.
 
 ---
 
@@ -771,7 +771,7 @@ The underlying SQLite relational engine of Cloudflare D1 is structured using pre
 ```sql
 -- =====================================================================
 -- D1 SCHEMA: REVOLT PASS DATABASE (schema.sql)
--- Version: 2.5.1 (unchanged schema in 2.5.2–2.6.0)
+-- Version: 2.5.1 (unchanged schema in 2.5.2–2.6.1)
 -- Engine: Cloudflare D1 (SQLite Serverless)
 -- =====================================================================
 

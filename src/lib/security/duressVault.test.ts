@@ -96,11 +96,8 @@ describe('Milestone v2.4 — Duress Password & Plausible Deniability Decoy Vault
     expect(chaffAttempt.matched).toBe(false);
   });
 
-  it('dispatches silent coercion audit alerts without throwing even when endpoints fail', async () => {
-    const mockFetch = vi
-      .fn()
-      .mockResolvedValueOnce(new Response('{}', { status: 200 }))
-      .mockRejectedValueOnce(new Error('Network offline'));
+  it('proxies emergency webhook via /api/security/duress-alert when authenticated and never throws on failures', async () => {
+    const mockFetch = vi.fn().mockRejectedValueOnce(new Error('Network offline'));
 
     await expect(
       triggerSilentDuressAuditAlert({
@@ -111,7 +108,7 @@ describe('Milestone v2.4 — Duress Password & Plausible Deniability Decoy Vault
       })
     ).resolves.toBeUndefined();
 
-    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
     expect(mockFetch).toHaveBeenNthCalledWith(
       1,
       '/api/security/duress-alert',
@@ -121,6 +118,7 @@ describe('Milestone v2.4 — Duress Password & Plausible Deniability Decoy Vault
           'X-User-Id': 'usr_123',
           'X-Session-Token': 'tok_abc',
         }),
+        body: expect.stringContaining('https://emergency.example.org/hook'),
       })
     );
   });

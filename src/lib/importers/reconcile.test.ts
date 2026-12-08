@@ -38,6 +38,10 @@ describe('Reconciliation Engine', () => {
       name: 'octocat',
       secret: 'JBSWY3DPEHPK3PXP',
       type: 'totp',
+      algorithm: 'SHA1',
+      digits: 6,
+      period: 30,
+      platform: 'google_auth',
     },
     // 2. Conflict on AWS (same issuer & name, different secret)
     {
@@ -45,6 +49,10 @@ describe('Reconciliation Engine', () => {
       name: 'root',
       secret: 'SECRETNEW2222222',
       type: 'totp',
+      algorithm: 'SHA1',
+      digits: 6,
+      period: 30,
+      platform: 'google_auth',
     },
     // 3. Brand new account
     {
@@ -52,6 +60,10 @@ describe('Reconciliation Engine', () => {
       name: 'dev@revolt.com',
       secret: 'KRUGS4ZANFZSA53E',
       type: 'totp',
+      algorithm: 'SHA1',
+      digits: 6,
+      period: 30,
+      platform: 'google_auth',
     },
   ];
 

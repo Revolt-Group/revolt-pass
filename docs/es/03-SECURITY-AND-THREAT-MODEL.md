@@ -4,7 +4,7 @@
 | Metadato | Detalle |
 | :--- | :--- |
 | **Identificador de Documento** | `RP-SEC-003` |
-| **Versión** | `2.6.0-PROD` |
+| **Versión** | `2.6.1-PROD` |
 | **Estado** | Aprobado / Especificación de Seguridad de Grado Criptográfico |
 | **Marco de Referencia** | OWASP ASVS v4.0, NIST SP 800-63B, RFC 6238, RFC 5869, RFC 9106 (Argon2), RFC 8291, RFC 8292, W3C WebAuthn Level 3 |
 | **Dominio Productivo** | `https://<tu-dominio-o-subdominio>.workers.dev` |
@@ -291,7 +291,7 @@ En entornos de navegador con recolección de basura (*Garbage Collection*), la s
 El Worker y las cabeceras emitidas por Cloudflare para el subdominio `https://<tu-dominio-o-subdominio>.workers.dev` aplican la siguiente directiva canónica:
 
 ```http
-Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://cdn.simpleicons.org; connect-src 'self'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self';
+Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://cdn.simpleicons.org; connect-src 'self'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self';
 Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
 X-Content-Type-Options: nosniff
 X-Frame-Options: DENY
@@ -374,8 +374,8 @@ Los Hitos v2.5 y v2.5.1 introducen compartición asimétrica entre usuarios, rec
 
 ### 3.8 Seguridad de Cadena de Suministro y Auditoría Continua (`v2.5.2`)
 Para prevenir compromisos a través de dependencias transitivas o herramientas de compilación:
-* **Cero Vulnerabilidades Conocidas (`pnpm audit`):** A partir de `v2.5.2`, el árbol completo de dependencias opera con **0 vulnerabilidades** conocidas (remediación integral de 48 hallazgos mediante actualización de `devDependencies` a `vite ^8.4.0`, `vitest ^5.1.2`, `happy-dom ^21.0.4`, `wrangler ^4.169.1`, `sharp ^0.35.6` y `pnpm.overrides` de seguridad para dependencias transitivas).
-* **Gate Obligatorio en CI (`.github/workflows/ci.yml`):** Cada push y pull request hacia `main` ejecuta obligatoriamente `pnpm audit --audit-level=moderate` junto con `pnpm lint` (`oxlint`, 0 errores/advertencias), `pnpm typecheck`, `pnpm test:coverage`, `pnpm build`, `pnpm build:extension` y `pnpm build:cli` (0 advertencias).
+* **Cero Vulnerabilidades Conocidas (`pnpm audit`):** A partir de `v2.5.2` (y endurecido en `v2.6.1` con overrides `ws >= 8.23.0` y `terser >= 5.51.3`), el árbol completo de dependencias opera con **0 vulnerabilidades** conocidas.
+* **Gate Obligatorio en CI (`.github/workflows/ci.yml`):** Cada push y pull request hacia `main` ejecuta obligatoriamente `pnpm audit --audit-level=moderate` junto con `pnpm lint` (`oxlint`, 132 archivos, 0 errores/advertencias), `pnpm typecheck` (incluyendo `tsconfig.test.json`), `pnpm test:coverage` (233/233 pruebas en 31 archivos), `pnpm build`, `pnpm build:extension`, `pnpm build:cli` y `pnpm release:dry-run`.
 
 ---
 
@@ -385,5 +385,6 @@ La extensión de la superficie hacia terminal e IPC del sistema operativo preser
 2. **Custodia Efímera en Keychain del SO sin Fugas en `argv` (`keychain.ts`):** Todas las escrituras/lecturas a **Windows Credential Manager** (`Advapi32.dll` vía PowerShell), **macOS Keychain** (`/usr/bin/security -i`) y **Linux Secret Service** (`secret-tool`) transfieren credenciales estrictamente vía `stdin` (nunca en argumentos de proceso visibles en `ps`), aplican TTL estricto (30 min por defecto), purgan entradas expiradas y sobreescriben buffers con ceros (`fill(0)`).
 3. **Ejecución Segura de Subprocesos (`rpctl run`, `processRunner.ts`):** Invoca el comando hijo con `shell: false` evitando inyección de comandos, inyecta referencias `rp://<item>/<campo>` exclusivamente en memoria de proceso sin archivos `.env`, elimina todas las variables internas `REVOLT_PASS_*` antes del `spawn`, ofrece redacción en tiempo real `[REDACTED:rpctl]` en `stdout`/`stderr` (`--mask`) y limpia referencias en `finally`.
 4. **Portapapeles Condicional por SHA-256 (`clipboard.ts`):** Lanza un proceso limpiador desacoplado (`45s` por defecto) que borra el portapapeles únicamente si el digest SHA-256 actual coincide con el secreto copiado.
-5. **Aislamiento IPC y Criptografía del Agente SSH (`sshWire.ts`, `sshKeyCrypto.ts`, `sshAgentServer.ts`):** El socket se aísla por usuario (Unix socket `0o600` en Linux/macOS, Named Pipe `\\.\pipe\revolt-pass-ssh-agent-<usuario>` en Windows), impone un límite anti-DoS de `256 KiB` por trama (`MAX_SSH_AGENT_FRAME_BYTES`), valida `SSH_AGENTC_LOCK`/`UNLOCK` mediante `scrypt` + `timingSafeEqual`, soporta confirmación interactiva `--confirm`, auto-bloqueo configurable (`--ttl`, 15 min por defecto) y zeroización de buffers de claves privadas en RAM.
+5. **Aislamiento IPC y Criptografía del Agente SSH (`sshWire.ts`, `sshKeyCrypto.ts`, `sshAgentServer.ts`):** El socket se aísla por usuario (Unix socket `0o600` en Linux/macOS, Named Pipe `\\.\pipe\revolt-pass-ssh-agent-<usuario>` en Windows), procesa tramas en cola secuencial con límite anti-DoS de `256 KiB` (`MAX_SSH_AGENT_FRAME_BYTES`), soporta descifrado puro TS `bcrypt_pbkdf` + AES-CTR/CBC/GCM para claves OpenSSH con passphrase (`v2.6.1`), valida `SSH_AGENTC_LOCK`/`UNLOCK` preservando `--ttl` mediante `scrypt` + `timingSafeEqual`, soporta confirmación interactiva `--confirm`, auto-bloqueo configurable y zeroización de buffers de claves privadas en RAM.
+6. **Endurecimiento Perimetral Anti-SSRF, Aislamiento de Sesiones y Resiliencia (`v2.6.1`):** Validación HTTPS estricta anti-SSRF en `POST /api/notifications/push-subscribe` (con propiedad por usuario) y proxy server-side de `webhook_url` en `POST /api/security/duress-alert`; escape HTML integral en `src/worker/email.ts`; aislamiento de sesiones por `device_name` entre PWA y MV3; rechazo `403 PASSKEY_REVOKED` ante resurrección de passkeys revocadas; rotación de token diferida tras validación `400`/`404`/`409` en `PUT /api/vault` y `restore`; bloqueo PIN tras 5 intentos fallidos (`PIN_LOCKED_OUT`) y aislamiento de sufijos PaaS multi-tenant en la extensión MV3.
 

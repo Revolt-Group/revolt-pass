@@ -37,6 +37,7 @@ export function EmergencyKitModal({
       kdfAlgorithm,
       lastBackupAt,
       instanceUrl,
+      lang,
     });
   };
 
@@ -78,6 +79,7 @@ export function EmergencyKitModal({
                     <button
                       type="button"
                       onClick={onClose}
+                      aria-label={lang === 'es' ? 'Cerrar' : 'Close'}
                       className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.05] transition-colors"
                     >
                       <X className="w-4 h-4" />
@@ -164,12 +166,24 @@ export function EmergencyKitModal({
                   <div className="mt-4 p-3 bg-white/[0.02] border border-white/[0.05] rounded-xl text-[11px] text-zinc-400 space-y-1">
                     <div className="font-semibold text-zinc-300 flex items-center gap-1.5">
                       <Check className="w-3.5 h-3.5 text-emerald-400" />
-                      Incluye en el documento:
+                      {lang === 'es' ? 'Incluye en el documento:' : 'Included in the document:'}
                     </div>
                     <ul className="list-disc list-inside space-y-0.5 text-zinc-400 pl-1">
-                      <li>Código QR de acceso directo a la instancia</li>
-                      <li>Recuadro designado para anotación manual con tinta</li>
-                      <li>Instrucciones paso a paso para restaurar la bóveda en caso de desastre</li>
+                      <li>
+                        {lang === 'es'
+                          ? 'Código QR de acceso directo a la instancia'
+                          : 'Direct-access QR code to your instance'}
+                      </li>
+                      <li>
+                        {lang === 'es'
+                          ? 'Recuadro designado para anotación manual con tinta'
+                          : 'Dedicated box for hand-written ink annotation'}
+                      </li>
+                      <li>
+                        {lang === 'es'
+                          ? 'Instrucciones paso a paso para restaurar la bóveda en caso de desastre'
+                          : 'Step-by-step disaster recovery restoration instructions'}
+                      </li>
                     </ul>
                   </div>
 
@@ -188,7 +202,9 @@ export function EmergencyKitModal({
                       className="px-4 py-2 bg-white hover:bg-zinc-200 text-black rounded-xl text-xs font-semibold shadow-md flex items-center gap-2 transition-all active:scale-[0.99]"
                     >
                       <Printer className="w-4 h-4 text-black" />
-                      <span>Imprimir / Guardar como PDF</span>
+                      <span>
+                        {lang === 'es' ? 'Imprimir / Guardar como PDF' : 'Print / Save as PDF'}
+                      </span>
                     </button>
                   </div>
                 </motion.div>

@@ -3,196 +3,558 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Revolt Pass — Extensión MV3</title>
+    <title>Revolt Pass — MV3</title>
     <style>
       :root {
         color-scheme: dark;
+        --bg: #08090a;
+        --surface: #0f1013;
+        --surface-2: #15171c;
+        --border: rgba(255, 255, 255, 0.08);
+        --border-strong: rgba(255, 255, 255, 0.16);
+        --text: #fafafa;
+        --text-muted: #a1a1aa;
+        --text-dim: #71717a;
+        --emerald: #34d399;
+        --emerald-bg: rgba(16, 185, 129, 0.14);
+        --amber: #fbbf24;
+        --amber-bg: rgba(245, 158, 11, 0.14);
+        --red: #f87171;
+        --red-bg: rgba(239, 68, 68, 0.14);
+      }
+      * {
+        box-sizing: border-box;
       }
       body {
         margin: 0;
-        width: 360px;
-        min-height: 440px;
-        background: #0a0a0c;
-        color: #f4f4f6;
-        font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-        padding: 16px;
-        box-sizing: border-box;
+        width: 372px;
+        min-height: 450px;
+        max-height: 580px;
+        overflow-y: auto;
+        background: var(--bg);
+        color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif;
+        font-size: 13px;
+        padding: 14px;
+        -webkit-font-smoothing: antialiased;
+      }
+      body::-webkit-scrollbar {
+        width: 5px;
+      }
+      body::-webkit-scrollbar-thumb {
+        background: rgba(255, 255, 255, 0.12);
+        border-radius: 999px;
       }
       .header {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+        gap: 8px;
+        border-bottom: 1px solid var(--border);
         padding-bottom: 12px;
-        margin-bottom: 14px;
+        margin-bottom: 12px;
+      }
+      .brand-wrap {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        min-width: 0;
+      }
+      .brand-icon {
+        width: 28px;
+        height: 28px;
+        border-radius: 8px;
+        background: var(--surface-2);
+        border: 1px solid var(--border-strong);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+      .brand-text {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
       }
       .brand {
         font-weight: 700;
-        font-size: 14px;
-        letter-spacing: 0.06em;
-        text-transform: uppercase;
+        font-size: 13px;
+        letter-spacing: -0.01em;
+        color: var(--text);
+        line-height: 1.2;
+      }
+      .brand-sub {
+        font-size: 11px;
+        color: var(--text-dim);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 145px;
+      }
+      .header-right {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-shrink: 0;
+      }
+      .lang-btn {
+        width: auto;
+        padding: 3px 7px;
+        font-size: 10px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        border-radius: 6px;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: var(--text-muted);
+        cursor: pointer;
+      }
+      .lang-btn:hover {
+        border-color: var(--border-strong);
+        color: var(--text);
       }
       .badge {
         font-size: 11px;
+        font-weight: 600;
         padding: 3px 8px;
         border-radius: 999px;
-        background: rgba(16, 185, 129, 0.15);
-        color: #34d399;
+        border: 1px solid transparent;
+        font-variant-numeric: tabular-nums;
+      }
+      .badge.unlocked {
+        background: var(--emerald-bg);
+        border-color: rgba(16, 185, 129, 0.28);
+        color: var(--emerald);
+      }
+      .badge.reauth {
+        background: var(--amber-bg);
+        border-color: rgba(245, 158, 11, 0.35);
+        color: var(--amber);
+      }
+      .badge.locked {
+        background: rgba(255, 255, 255, 0.06);
+        border-color: var(--border);
+        color: var(--text-muted);
+      }
+      .banner {
+        display: none;
+        padding: 9px 11px;
+        border-radius: 9px;
+        font-size: 12px;
+        line-height: 1.4;
+        margin-bottom: 10px;
       }
       .banner-reauth {
-        display: none;
-        background: rgba(245, 158, 11, 0.14);
-        border: 1px solid rgba(245, 158, 11, 0.4);
-        color: #fbbf24;
-        padding: 10px 12px;
-        border-radius: 10px;
-        font-size: 12px;
-        margin-bottom: 12px;
+        background: var(--amber-bg);
+        border: 1px solid rgba(245, 158, 11, 0.35);
+        color: var(--amber);
       }
       .banner-error {
-        display: none;
-        background: rgba(239, 68, 68, 0.14);
-        border: 1px solid rgba(239, 68, 68, 0.4);
-        color: #f87171;
-        padding: 10px 12px;
-        border-radius: 10px;
-        font-size: 12px;
-        margin-bottom: 12px;
+        background: var(--red-bg);
+        border: 1px solid rgba(239, 68, 68, 0.35);
+        color: var(--red);
       }
-      .hint {
-        font-size: 11px;
-        color: #a1a1aa;
-        margin-bottom: 10px;
-        line-height: 1.4;
-      }
-      .btn-secondary {
-        background: rgba(255, 255, 255, 0.08);
-        color: #e4e4e7;
-        margin-top: 8px;
+      .banner-info {
+        background: var(--emerald-bg);
+        border: 1px solid rgba(16, 185, 129, 0.3);
+        color: var(--emerald);
       }
       .card {
-        background: rgba(255, 255, 255, 0.04);
-        border: 1px solid rgba(255, 255, 255, 0.08);
-        border-radius: 12px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 11px;
         padding: 12px;
+        margin-bottom: 10px;
+      }
+      .hint {
+        font-size: 11.5px;
+        color: var(--text-muted);
+        margin-bottom: 11px;
+        line-height: 1.45;
+      }
+      .field-label {
+        display: block;
+        font-size: 11px;
+        font-weight: 500;
+        color: var(--text-muted);
+        margin-bottom: 5px;
+      }
+      .input-wrap {
+        position: relative;
         margin-bottom: 10px;
       }
       input {
         width: 100%;
-        box-sizing: border-box;
         padding: 9px 11px;
         border-radius: 8px;
-        border: 1px solid rgba(255, 255, 255, 0.15);
-        background: rgba(0, 0, 0, 0.4);
-        color: #fff;
+        border: 1px solid var(--border);
+        background: #08090a;
+        color: var(--text);
         font-size: 13px;
-        margin-bottom: 10px;
+        outline: none;
+        transition: border-color 120ms ease;
+      }
+      input:focus {
+        border-color: rgba(255, 255, 255, 0.32);
+      }
+      input.has-eye {
+        padding-right: 36px;
+      }
+      .eye-btn {
+        position: absolute;
+        right: 6px;
+        top: 50%;
+        transform: translateY(-50%);
+        width: 26px;
+        height: 26px;
+        padding: 0;
+        border: none;
+        background: transparent;
+        color: var(--text-dim);
+        border-radius: 6px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+      }
+      .eye-btn:hover {
+        color: var(--text);
+        background: rgba(255, 255, 255, 0.06);
       }
       button {
         width: 100%;
         padding: 9px 12px;
         border-radius: 8px;
+        border: 1px solid transparent;
+        background: #fafafa;
+        color: #08090a;
+        font-weight: 600;
+        font-size: 12.5px;
+        cursor: pointer;
+        transition: opacity 120ms ease, background 120ms ease;
+      }
+      button:hover:not(:disabled) {
+        opacity: 0.92;
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+      .btn-secondary {
+        background: var(--surface-2);
+        border-color: var(--border);
+        color: #e4e4e7;
+        margin-top: 8px;
+      }
+      .btn-secondary:hover:not(:disabled) {
+        border-color: var(--border-strong);
+        background: #1c1f26;
+      }
+      .btn-danger {
+        background: var(--red-bg);
+        border-color: rgba(239, 68, 68, 0.25);
+        color: var(--red);
+      }
+      .segmented {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 4px;
+        padding: 3px;
+        border-radius: 9px;
+        background: #08090a;
+        border: 1px solid var(--border);
+        margin-bottom: 12px;
+      }
+      .seg-btn {
+        padding: 6px 8px;
+        font-size: 12px;
+        font-weight: 600;
+        border-radius: 6px;
         border: none;
-        background: #3b82f6;
-        color: #fff;
+        background: transparent;
+        color: var(--text-muted);
+      }
+      .seg-btn.active {
+        background: var(--surface-2);
+        color: var(--text);
+        border: 1px solid var(--border);
+      }
+      .toolbar {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin-bottom: 10px;
+      }
+      .toolbar input {
+        margin-bottom: 0;
+        padding: 7px 10px;
+        font-size: 12px;
+        flex: 1;
+      }
+      .icon-btn {
+        width: 32px;
+        height: 32px;
+        padding: 0;
+        flex-shrink: 0;
+        border-radius: 8px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        color: var(--text-muted);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .icon-btn:hover:not(:disabled) {
+        border-color: var(--border-strong);
+        color: var(--text);
+      }
+      .icon-btn.danger:hover:not(:disabled) {
+        color: var(--red);
+        border-color: rgba(239, 68, 68, 0.35);
+      }
+      .domain-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 11px;
+        color: var(--text-dim);
+        margin-bottom: 8px;
+        padding: 0 2px;
+      }
+      .domain-pill {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11px;
+        color: var(--text-muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 220px;
+      }
+      .cred-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 11px;
+        margin-bottom: 8px;
+      }
+      .cred-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 8px;
+      }
+      .cred-title {
         font-weight: 600;
         font-size: 13px;
-        cursor: pointer;
+        color: var(--text);
+        line-height: 1.25;
+      }
+      .cred-sub {
+        font-size: 11.5px;
+        color: var(--text-muted);
+        word-break: break-all;
+        margin-top: 2px;
+      }
+      .type-chip {
+        font-size: 10px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        padding: 2px 6px;
+        border-radius: 5px;
+        background: var(--surface-2);
+        border: 1px solid var(--border);
+        color: var(--text-muted);
+        flex-shrink: 0;
+      }
+      .totp-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        background: #08090a;
+        border: 1px solid var(--border);
+        border-radius: 7px;
+        padding: 6px 9px;
+        margin-bottom: 8px;
+      }
+      .totp-code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 16px;
+        font-weight: 700;
+        letter-spacing: 0.14em;
+        color: var(--text);
+        font-variant-numeric: tabular-nums;
+      }
+      .totp-ttl {
+        font-size: 11px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        color: var(--emerald);
+        font-variant-numeric: tabular-nums;
+      }
+      .totp-ttl.warn {
+        color: var(--amber);
+      }
+      .cred-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .cred-actions button {
+        width: auto;
+        flex: 1;
+        min-width: 72px;
+        padding: 7px 8px;
+        font-size: 11.5px;
+      }
+      .empty-card {
+        text-align: center;
+        padding: 18px 12px;
+        color: var(--text-muted);
+        font-size: 12px;
+        line-height: 1.45;
+      }
+      .drawer {
+        display: none;
+        margin-top: 8px;
       }
     </style>
   </head>
   <body>
     <div class="header">
-      <span class="brand">Revolt Pass MV3</span>
-      <span id="status-badge" class="badge">Bloqueado</span>
-    </div>
-
-    <div id="reauth-banner" class="banner-reauth">
-      El Service Worker en segundo plano se suspendió por inactividad. Ingresá tu Contraseña Maestra para reautenticar tu sesión.
-    </div>
-
-    <div id="error-banner" class="banner-error"></div>
-
-    <div id="sync-view" class="card" style="display: none">
-      <div class="hint">
-        Vinculá la extensión con tu instancia Zero-Knowledge de Revolt Pass para sincronizar una instantánea cifrada local.
+      <div class="brand-wrap">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#fafafa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand">Revolt Pass</span>
+          <span id="profile-subtitle" class="brand-sub">MV3 Zero-Knowledge</span>
+        </div>
       </div>
-      <form id="sync-form">
-        <input
-          id="sync-instance-input"
-          type="url"
-          placeholder="URL de instancia (ej. https://vault.midominio.com)"
-          required
-        />
-        <input
-          id="sync-username-input"
-          type="text"
-          placeholder="Usuario"
-          autocomplete="username"
-          required
-        />
-        <input
-          id="sync-password-input"
-          type="password"
-          placeholder="Contraseña Maestra"
-          autocomplete="current-password"
-          required
-        />
-        <button type="submit">Sincronizar y Desbloquear</button>
-      </form>
-      <button id="cancel-sync-button" type="button" class="btn-secondary" style="display: none">
-        Volver al Desbloqueo Local
-      </button>
+      <div class="header-right">
+        <button id="lang-toggle" type="button" class="lang-btn" title="ES / EN">ES</button>
+        <span id="status-badge" class="badge locked">Bloqueado</span>
+      </div>
     </div>
 
-    <div id="unlock-view" class="card">
-      <form id="pin-unlock-form" style="display: none; margin-bottom: 12px">
-        <input
-          id="pin-input"
-          type="password"
-          inputmode="numeric"
-          placeholder="PIN rápido de extensión"
-          required
-        />
-        <button type="submit">Desbloquear con PIN</button>
+    <div id="reauth-banner" class="banner banner-reauth"></div>
+    <div id="error-banner" class="banner banner-error"></div>
+    <div id="info-banner" class="banner banner-info"></div>
+
+    <!-- First-time Link / Sync View -->
+    <div id="sync-view" class="card" style="display: none">
+      <div id="sync-hint" class="hint"></div>
+      <form id="sync-form">
+        <label id="sync-instance-label" class="field-label" for="sync-instance-input"></label>
+        <div class="input-wrap">
+          <input
+            id="sync-instance-input"
+            type="url"
+            placeholder="https://pass.revoltgroup.com.ar"
+            required
+          />
+        </div>
+        <label id="sync-username-label" class="field-label" for="sync-username-input"></label>
+        <div class="input-wrap">
+          <input
+            id="sync-username-input"
+            type="text"
+            autocomplete="username"
+            required
+          />
+        </div>
+        <label id="sync-password-label" class="field-label" for="sync-password-input"></label>
+        <div class="input-wrap">
+          <input
+            id="sync-password-input"
+            type="password"
+            class="has-eye"
+            autocomplete="current-password"
+            required
+          />
+          <button type="button" class="eye-btn" data-toggle-pwd="sync-password-input" aria-label="Toggle password">👁</button>
+        </div>
+        <button id="sync-submit-btn" type="submit"></button>
+      </form>
+      <button id="cancel-sync-button" type="button" class="btn-secondary" style="display: none"></button>
+    </div>
+
+    <!-- Local Unlock View -->
+    <div id="unlock-view" class="card" style="display: none">
+      <div id="unlock-tabs" class="segmented" style="display: none">
+        <button id="tab-pin-btn" type="button" class="seg-btn active">PIN</button>
+        <button id="tab-pwd-btn" type="button" class="seg-btn">Master</button>
+      </div>
+
+      <form id="pin-unlock-form" style="display: none">
+        <label id="pin-label" class="field-label" for="pin-input"></label>
+        <div class="input-wrap">
+          <input
+            id="pin-input"
+            type="password"
+            inputmode="numeric"
+            class="has-eye"
+            required
+          />
+          <button type="button" class="eye-btn" data-toggle-pwd="pin-input" aria-label="Toggle PIN">👁</button>
+        </div>
+        <button id="pin-submit-btn" type="submit"></button>
       </form>
 
       <form id="unlock-form">
-        <input
-          id="master-password-input"
-          type="password"
-          placeholder="Contraseña Maestra o PIN de extensión"
-          autocomplete="current-password"
-          required
-        />
-        <button type="submit">Desbloquear Bóveda</button>
-      </form>
-
-      <button id="open-sync-button" type="button" class="btn-secondary">
-        Sincronizar / Vincular Instancia
-      </button>
-    </div>
-
-    <div id="credentials-view" style="display: none">
-      <div id="credentials-list"></div>
-      <div class="card" style="margin-top: 10px">
-        <form id="setup-pin-form">
+        <label id="master-password-label" class="field-label" for="master-password-input"></label>
+        <div class="input-wrap">
           <input
-            id="setup-pin-input"
+            id="master-password-input"
             type="password"
-            inputmode="numeric"
-            placeholder="Configurar PIN rápido local (mín. 4 dígitos)"
-            minlength="4"
+            class="has-eye"
+            autocomplete="current-password"
             required
           />
-          <button type="submit" class="btn-secondary" style="margin-top: 0">
-            Guardar PIN de Extensión
-          </button>
-        </form>
+          <button type="button" class="eye-btn" data-toggle-pwd="master-password-input" aria-label="Toggle password">👁</button>
+        </div>
+        <button id="unlock-submit-btn" type="submit"></button>
+      </form>
+
+      <button id="open-sync-button" type="button" class="btn-secondary"></button>
+    </div>
+
+    <!-- Unlocked Credentials & Search View -->
+    <div id="credentials-view" style="display: none">
+      <div class="toolbar">
+        <input id="search-input" type="search" />
+        <button id="refresh-button" type="button" class="icon-btn" title="Sync">↻</button>
+        <button id="pin-drawer-toggle" type="button" class="icon-btn" title="PIN">⌘</button>
+        <button id="lock-button" type="button" class="icon-btn danger" title="Lock">⎋</button>
       </div>
-      <button id="lock-button" type="button" style="background: rgba(239, 68, 68, 0.2); color: #f87171">
-        Bloquear Ahora
-      </button>
+
+      <div id="pin-drawer" class="card drawer">
+        <form id="setup-pin-form">
+          <label id="setup-pin-label" class="field-label" for="setup-pin-input"></label>
+          <div class="input-wrap">
+            <input
+              id="setup-pin-input"
+              type="password"
+              inputmode="numeric"
+              class="has-eye"
+              minlength="4"
+              required
+            />
+            <button type="button" class="eye-btn" data-toggle-pwd="setup-pin-input" aria-label="Toggle PIN">👁</button>
+          </div>
+          <button id="setup-pin-submit-btn" type="submit" class="btn-secondary" style="margin-top: 0"></button>
+        </form>
+        <button id="clear-pin-button" type="button" class="btn-secondary btn-danger" style="display: none; margin-top: 8px"></button>
+      </div>
+
+      <div class="domain-bar">
+        <span id="section-label"></span>
+        <span id="domain-pill" class="domain-pill"></span>
+      </div>
+
+      <div id="credentials-list"></div>
     </div>
 
     <script type="module" src="./popup.js"></script>

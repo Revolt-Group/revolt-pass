@@ -30,6 +30,7 @@ const CURATED_RELEASE_TITLES = {
   '2.5.1': 'v2.5.1 — ADR-020 ZK Auth Verifier, Cross-Device Sync, MV3 Build & E2EE Folders',
   '2.5.2': 'v2.5.2 — Supply-Chain Dependency Hardening (0 Vulns) & Zero-Warning Builds',
   '2.6.0': 'v2.6.0 — Zero-Knowledge CLI (rpctl), Ephemeral Env Injection & OpenSSH Agent',
+  '2.6.1': 'v2.6.1 — Comprehensive UX, Security, MV3 Extension & CLI Hardening',
 };
 
 const VERSION_HEADING_RE = /^##\s+\[(\d+\.\d+\.\d+)\]\s*-\s*(\d{4}-\d{2}-\d{2})\s*$/;
@@ -155,7 +156,7 @@ async function githubRequest(url, token, options = {}) {
       Accept: 'application/vnd.github+json',
       Authorization: `Bearer ${token}`,
       'X-GitHub-Api-Version': '2022-11-28',
-      'User-Agent': 'RevoltPass-ReleaseSync/2.6.0',
+      'User-Agent': 'RevoltPass-ReleaseSync/2.6.1',
       ...(options.headers || {}),
     },
   });
@@ -249,11 +250,14 @@ async function main() {
   );
   const releaseByTag = new Map((existingReleases || []).map((r) => [r.tag_name, r]));
 
+  const pkgJson = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8'));
+  const expectedPackageTag = `v${pkgJson.version}`;
   const highestTag = taggedEntries[taggedEntries.length - 1].tag;
   const assetTargetTag =
     process.env.GITHUB_REF_TYPE === 'tag' && process.env.GITHUB_REF_NAME && existingTags.has(process.env.GITHUB_REF_NAME)
       ? process.env.GITHUB_REF_NAME
       : highestTag;
+  const shouldUploadAssets = Boolean(assetsDir) && assetTargetTag === expectedPackageTag;
 
   let prevTag = null;
   let targetReleaseRecord = null;
@@ -312,8 +316,12 @@ async function main() {
     prevTag = entry.tag;
   }
 
-  if (targetReleaseRecord && assetsDir) {
+  if (targetReleaseRecord && shouldUploadAssets) {
     await uploadReleaseAssets(repoSlug, targetReleaseRecord, assetsDir, token);
+  } else if (assetsDir && !shouldUploadAssets) {
+    process.stdout.write(
+      `Skipping asset upload: target release ${assetTargetTag} does not match package.json version ${expectedPackageTag}.\n`
+    );
   }
 
   process.stdout.write(`GitHub Releases sync complete (${taggedEntries.length} releases verified; latest: ${highestTag}).\n`);

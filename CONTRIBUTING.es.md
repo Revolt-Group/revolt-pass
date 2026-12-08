@@ -64,7 +64,7 @@ Antes de escribir código, por favor revisa nuestras reglas de arquitectura fund
 ## 🧪 Pautas de Pruebas (Testing)
 
 Mantenemos una alta cobertura de pruebas para las primitivas criptográficas, la lógica de sincronización y el núcleo CLI:
-* Las pruebas unitarias y de integración se ejecutan mediante **Vitest** (actualmente `227/227` pruebas pasando en `31` archivos de test).
+* Las pruebas unitarias y de integración se ejecutan mediante **Vitest 5** en entornos separados (`node` / `dom`, con `tsconfig.test.json`; actualmente `233/233` pruebas pasando en `31` archivos de test).
 * Los archivos de prueba residen junto al código fuente (ej. `*.test.ts`).
 * Antes de enviar un Pull Request, asegúrate de que todas las verificaciones de CI pasen con `0` vulnerabilidades, `0` errores y `0` advertencias:
   ```bash

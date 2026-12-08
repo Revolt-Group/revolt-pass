@@ -4,7 +4,7 @@
 | Metadato | Detalle |
 | :--- | :--- |
 | **Identificador de Documento** | `RP-RDM-005` |
-| **Versión Actual** | `2.6.0-PROD` (En Producción / Live) |
+| **Versión Actual** | `2.6.1-PROD` (En Producción / Live) |
 | **Estado** | Aprobado / Plan de Evolución Basado en Hitos de Calidad |
 | **Repositorio Remoto** | `https://github.com/Revolt-Group/revolt-pass.git` |
 | **Rama Principal** | `main` |
@@ -21,7 +21,7 @@ Cada hito o versión del proyecto se estructura en torno a una **Definición de 
 
 ```mermaid
 flowchart TD
-    subgraph COMPLETADAS ["✅ Cimientos Fundacionales y Capacidades en Producción (v1.0 — v2.6.0)"]
+    subgraph COMPLETADAS ["✅ Cimientos Fundacionales y Capacidades en Producción (v1.0 — v2.6.1)"]
         v10["Fases 1 a 8: Núcleo Criptográfico & PWA (v1.0.0)\nAES-256-GCM, PBKDF2 600k en Web Worker, Cloudflare D1 Edge, WebAuthn, AutoLock"]
         v11["Fase 9: Multidispositivo & Auditoría (v1.1.0)\nSesiones D1, Revocación remota granular, Passkeys FIDO2, Audit Logs"]
         v12["Fases 10 y 11: i18n, Backups & Apertura Open Source (v1.2.1)\nInternacionalización ES/EN, Backups cifrados, Modo Instancia Privada, AGPLv3"]
@@ -38,13 +38,14 @@ flowchart TD
         v251["Hito v2.5.1: Hardening ZK (ADR-020), Sync ECDH/Duress, MV3 Build & Carpetas E2EE\nauth_verifier_hash, X-Session-Token estricto, MV3 sync+PIN, carpetas E2EE (212/212 tests)"]
         v252["Hito v2.5.2: Seguridad de Dependencias (0 Vulns) & Higiene de Build (0 Warnings)\npnpm audit CI gate, Vite 8.4 / Vitest 5.1, AccountQrModal lazy, MV3 codeSplitting: false"]
         v26["Hito v2.6.0: Herramienta CLI (rpctl), Agente SSH (ADR-021) & GitHub Releases\n0 deps externas, Keychain SO, rpctl run, OpenSSH Agent, 15 releases auto (227/227 tests)"]
-        v10 --> v11 --> v12 --> v13 --> v131 --> v14 --> v141 --> v142 --> v143 --> v144 --> v15 --> v20 --> v25 --> v251 --> v252 --> v26
+        v261["Hito v2.6.1: Hardening Integral UX, Seguridad, Extensión MV3 & CLI\nAnti-SSRF/XSS, PaaS MV3 + PIN lockout, bcrypt_pbkdf + rpctl gen, WCAG 1.4.4 (233/233 tests)"]
+        v10 --> v11 --> v12 --> v13 --> v131 --> v14 --> v141 --> v142 --> v143 --> v144 --> v15 --> v20 --> v25 --> v251 --> v252 --> v26 --> v261
     end
 
     subgraph PROXIMAS ["🔵 Horizontes de Evolución Técnica (SemVer Creciente)"]
         v27["Hito v2.7.0: Aplicación de Escritorio Nativa (Tauri v2 + Rust)\nBinario liviano <10MB, bandeja del sistema, Windows Hello / Touch ID OS, auto-updater firmado"]
         v30["Hito v3.0.0: Backend Self-Hosted Desacoplado (Docker Compose / VPS)\nSalto MAJOR fuera de Cloudflare Workers/D1, SQLite/PostgreSQL"]
-        v26 -.-> v27 --> v30
+        v261 -.-> v27 --> v30
     end
 
     style COMPLETADAS fill:#0f172a,stroke:#22c55e,stroke-width:2px,color:#f8fafc
@@ -65,6 +66,7 @@ flowchart TD
     style v251 fill:#166534,stroke:#22c55e,color:#fff
     style v252 fill:#166534,stroke:#22c55e,color:#fff
     style v26 fill:#166534,stroke:#22c55e,color:#fff
+    style v261 fill:#166534,stroke:#22c55e,color:#fff
     style v27 fill:#1e1b4b,stroke:#818cf8,color:#fff
     style v30 fill:#1e1b4b,stroke:#818cf8,color:#fff
 ```
@@ -234,7 +236,7 @@ Las siguientes fases iniciales representan la base estructural que se encuentra 
 
 ---
 
-## 3. Bloque II: Evolución v2.x Desplegada en Producción (`v2.0.0` — `v2.6.0`)
+## 3. Bloque II: Evolución v2.x Desplegada en Producción (`v2.0.0` — `v2.6.1`)
 
 Los siguientes hitos consolidaron la transformación de Revolt Pass en una suite integral Zero-Knowledge y se encuentran **100% implementados, verificados y en producción**:
 
@@ -350,9 +352,19 @@ Los siguientes hitos consolidaron la transformación de Revolt Pass en una suite
 
 ---
 
+### 📍 Hito v2.6.1: Hardening Integral de Seguridad, UX/PWA, Extensión MV3 & CLI (`rpctl`) — [COMPLETADO / LIVE]
+* **Objetivo:** Consolidar la estabilidad, seguridad perimetral, accesibilidad y calidad en todo el ecosistema (Worker/D1, PWA, Extensión MV3, CLI `rpctl` y CI) antes de iniciar el cliente de escritorio nativo (`v2.7.0`).
+* **Entregables Clave y Definition of Done (DoD) - v2.6.1:**
+  - [x] **Seguridad Backend & Sync:** CSP `'wasm-unsafe-eval'` + `worker-src 'self'`, Open Graph dinámico (`APP_DOMAIN || url.origin`), `Access-Control-Expose-Headers: X-New-Session-Token, ETag`, rotación de token diferida tras validar `400`/`404`/`409`, aislamiento de sesiones por `device_name`, rechazo `403 PASSKEY_REVOKED`, anti-SSRF en `push-subscribe` y proxy `webhook_url` en `duress-alert`, escape HTML en `email.ts`, `rewrapVaultItemKeys` + recifrado atómico de carpetas en `upgrade-kdf`, RFC 6238 `SHA512`, respaldos cross-salt (`BACKUP_PASSWORD_REQUIRED`), Kit de Emergencia CSP-safe bilingüe y overrides `ws >= 8.23.0` / `terser >= 5.51.3`.
+  - [x] **Extensión MV3 Rediseñada & Blindada:** Corrección `CROSS_ORIGIN_MISMATCH` vía `isExtensionUiSender`, Argon2id sin Worker (`kdfCore.ts`, `3` iteraciones), aislamiento PaaS (`workers.dev`, `pages.dev`, `github.io`, `vercel.app`, `netlify.app`), bloqueo PIN tras 5 intentos (`PIN_LOCKED_OUT`), autofill 2 pasos + SPA 2FA `MutationObserver`, rediseño popup monocromático ES/EN y PNGs `16/32/48/128` + `gecko.id`.
+  - [x] **CLI `rpctl` & Agente SSH:** Windows Credential Manager (`-EncodedCommand` UTF-16LE), raw TTY oculto, `bcrypt_pbkdf` puro TS para claves OpenSSH cifradas, preservación `--ttl` en `SSH_AGENTC_LOCK`, cola secuencial IPC, nuevo comando `rpctl gen`, `--fingerprint` en `rpctl share`, resolución `.cmd`/`.bat` y buffer deslizante `--mask`.
+  - [x] **UX, Accesibilidad, Higiene y Pruebas:** Corrección integral de `App.tsx`, 9 modales y tarjetas (sin `window.confirm`, zoom WCAG 1.4.4, timestamps Unix en Snapshots, 6 tipos polimórficos completos), `tsconfig.test.json` + split Vitest 5 (`node`/`dom`, 0 ruido `ECONNREFUSED`), guarda anti-sobrescritura de artefactos en `sync-github-releases.mjs`, `0` vulnerabilidades (`pnpm audit`), `0` warnings/errors (`oxlint` 132 archivos, `tsc -b --noEmit`) y **233/233 pruebas aprobadas en 31 archivos** (`67.03%` Stmts / `56.50%` Branch / `75.47%` Funcs / `68.81%` Lines).
+
+---
+
 ## 4. Bloque III: Próximos Hitos en Orden Lógico y SemVer Creciente (`v2.7.0` → `v3.0.0`)
 
-Los siguientes hitos siguen una secuencia SemVer estrictamente creciente y un orden de ingeniería lógico que maximiza la reutilización del núcleo criptográfico desplegado en `v2.6.0`:
+Los siguientes hitos siguen una secuencia SemVer estrictamente creciente y un orden de ingeniería lógico que maximiza la reutilización del núcleo criptográfico consolidado en `v2.6.1`:
 
 ---
 

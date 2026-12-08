@@ -22,7 +22,7 @@ import {
   deriveMasterKeyDirect,
   generateSalt,
   type KdfAlgorithm,
-} from '../crypto/kdf.ts';
+} from '../crypto/kdfCore.ts';
 import {
   AES_GCM_IV_LENGTH_BYTES,
   AES_GCM_TAG_LENGTH_BITS,
@@ -308,12 +308,13 @@ export async function tryUnlockDuressEnvelope(
       return { matched: false, items: [], masterKey: null, silentAlert: false };
     }
 
+    const resolvedAlgo: KdfAlgorithm = envelope.kdf_algorithm ?? 'pbkdf2';
     const candidateKey = await deriveMasterKeyDirect(
       candidatePassword,
       saltBytes,
       {
-        algorithm: envelope.kdf_algorithm ?? 'pbkdf2',
-        iterations: envelope.kdf_iterations ?? 600000,
+        algorithm: resolvedAlgo,
+        iterations: envelope.kdf_iterations ?? (resolvedAlgo === 'argon2id' ? 3 : 600000),
       }
     );
 
@@ -399,6 +400,11 @@ export async function triggerSilentDuressAuditAlert(options: {
 
   const tasks: Promise<unknown>[] = [];
 
+  const validWebhook =
+    options.emergencyWebhookUrl && /^https:\/\//i.test(options.emergencyWebhookUrl)
+      ? options.emergencyWebhookUrl
+      : undefined;
+
   if (options.sessionToken && options.userId) {
     tasks.push(
       fetcher('/api/security/duress-alert', {
@@ -410,18 +416,15 @@ export async function triggerSilentDuressAuditAlert(options: {
         },
         body: JSON.stringify({
           reason: 'SESSION_VERIFICATION',
+          ...(validWebhook ? { webhook_url: validWebhook } : {}),
         }),
         keepalive: true,
       }).catch(() => undefined)
     );
-  }
-
-  if (
-    options.emergencyWebhookUrl &&
-    /^https:\/\//i.test(options.emergencyWebhookUrl)
-  ) {
+  } else if (validWebhook) {
+    // Offline/unauthenticated fallback when no server proxy is available
     tasks.push(
-      fetcher(options.emergencyWebhookUrl, {
+      fetcher(validWebhook, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

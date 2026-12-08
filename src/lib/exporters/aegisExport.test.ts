@@ -1,4 +1,4 @@
-﻿import { describe, it, expect } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { exportVaultToAegis, type AegisExportFormat } from './aegisExport';
 import type { VaultItem } from '../../types/vault';
 

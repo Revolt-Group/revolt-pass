@@ -49,6 +49,7 @@ import type {
   VaultItem,
   VaultSnapshotInfo,
   SharedItemRecord,
+  Folder,
 } from '../types/vault';
 import type { ApiResponse } from '../worker/types';
 import {
@@ -60,7 +61,8 @@ import { saveUserConfig, getUserConfig, updateSessionToken, saveLocalVault, getL
 import { evaluateVaultHygiene } from '../lib/security/vaultHygiene';
 import { checkPasswordPwned } from '../lib/security/pwnedCheck';
 import { deriveMasterKey, deriveAuthKey, generateSalt } from '../lib/crypto/kdf';
-import { encryptVault, decryptVault } from '../lib/crypto/vault';
+import { encryptVault, decryptVault, rewrapVaultItemKeys } from '../lib/crypto/vault';
+import { encryptFolderName } from '../lib/crypto/folders';
 import { pullRemoteVault } from '../lib/sync/syncEngine';
 import {
   ensureUserECDHKeys,
@@ -69,6 +71,7 @@ import {
   revokeSharedItem,
   rejectSharedItem,
   rewrapUserECDHKeyIfPresent,
+  updateSharedItemPermissions,
 } from '../lib/sync/sharingClient';
 import {
   createDuressVaultEnvelope,
@@ -87,6 +90,8 @@ interface SecurityModalProps {
   onConfigUpdated: (config: LocalUserConfig) => void;
   onMasterKeyUpdated?: (newKey: CryptoKey, newVersion: number) => void;
   items?: VaultItem[];
+  folders?: Folder[];
+  isDuressSession?: boolean;
   onOpenBackup?: () => void;
   onOpenEmergencyKit?: () => void;
   onVaultRestored?: (items: VaultItem[], newVersion: number) => void;
@@ -104,6 +109,8 @@ export function SecurityModal({
   onConfigUpdated,
   onMasterKeyUpdated,
   items = [],
+  folders = [],
+  isDuressSession = false,
   onOpenBackup,
   onOpenEmergencyKit,
   onVaultRestored,
@@ -157,12 +164,15 @@ export function SecurityModal({
 
   // Duress Password & Plausible Deniability State (Milestone v2.4 / ADR-019)
   const [duressPasswordInput, setDuressPasswordInput] = useState('');
+  const [duressPasswordConfirm, setDuressPasswordConfirm] = useState('');
+  const [showDuressPassword, setShowDuressPassword] = useState(false);
   const [duressWebhookInput, setDuressWebhookInput] = useState('');
   const [duressSilentAlert, setDuressSilentAlert] = useState(true);
   const [isSavingDuress, setIsSavingDuress] = useState(false);
 
   const handleConfigureDuressVault = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isDuressSession) return;
     if (duressPasswordInput.trim().length < 8) {
       toast.error(
         lang === 'es'
@@ -171,24 +181,68 @@ export function SecurityModal({
       );
       return;
     }
+    if (duressPasswordInput !== duressPasswordConfirm) {
+      toast.error(
+        lang === 'es'
+          ? 'Las contraseñas bajo coacción no coinciden.'
+          : 'Duress passwords do not match.'
+      );
+      return;
+    }
     setIsSavingDuress(true);
     try {
+      // Prevent accidentally setting the Duress password equal to the real Master Password
+      if (masterKey && userConfig?.kdf_salt) {
+        const saltBytes = Uint8Array.from(atob(userConfig.kdf_salt), (c) => c.charCodeAt(0));
+        const algo = userConfig.kdf_algorithm || 'pbkdf2';
+        const candidateKey = await deriveMasterKey(duressPasswordInput, saltBytes, {
+          algorithm: algo,
+          iterations: algo === 'argon2id' ? 3 : 600000,
+          memorySize: 65536,
+        });
+        const [candAuth, realAuth] = await Promise.all([
+          deriveAuthKey(candidateKey),
+          deriveAuthKey(masterKey),
+        ]);
+        if (candAuth === realAuth) {
+          toast.error(
+            lang === 'es'
+              ? 'La contraseña bajo coacción debe ser distinta a tu Contraseña Maestra real.'
+              : 'Duress password must be different from your real Master Password.'
+          );
+          return;
+        }
+      }
+
       const envelope = await createDuressVaultEnvelope(duressPasswordInput, {
         silentAlert: duressSilentAlert,
         emergencyWebhookUrl: duressWebhookInput.trim() || undefined,
       });
       saveLocalDuressEnvelope(envelope);
       const activeToken = sessionToken || userConfig?.session_token;
-      await syncDuressEnvelopeToServer(userId, activeToken, envelope);
+      const synced = await syncDuressEnvelopeToServer(userId, activeToken, envelope);
       setDuressPasswordInput('');
-      toast.success(
-        lang === 'es'
-          ? 'Bóveda señuelo bajo coacción cifrada y activada (indistinguible en reposo).'
-          : 'Duress decoy vault encrypted and armed (indistinguishable at rest).'
-      );
+      setDuressPasswordConfirm('');
+      if (synced) {
+        toast.success(
+          lang === 'es'
+            ? 'Bóveda señuelo bajo coacción cifrada y sincronizada en la nube (16 KiB).'
+            : 'Duress decoy vault encrypted and synced to cloud (16 KiB).'
+        );
+      } else {
+        toast.warning(
+          lang === 'es'
+            ? 'Bóveda señuelo armada localmente, pero no se pudo sincronizar con el servidor.'
+            : 'Duress decoy vault armed locally, but cloud sync failed.'
+        );
+      }
     } catch (err: unknown) {
       toast.error(
-        err instanceof Error ? err.message : 'Error al configurar bóveda señuelo'
+        err instanceof Error
+          ? err.message
+          : lang === 'es'
+            ? 'Error al configurar bóveda señuelo'
+            : 'Failed to configure decoy vault'
       );
     } finally {
       setIsSavingDuress(false);
@@ -196,16 +250,34 @@ export function SecurityModal({
   };
 
   const handleResetDuressToChaff = async () => {
+    if (isDuressSession) return;
     setIsSavingDuress(true);
     try {
       const chaffEnvelope = await resetToChaffDuressEnvelope();
       const activeToken = sessionToken || userConfig?.session_token;
-      await syncDuressEnvelopeToServer(userId, activeToken, chaffEnvelope);
+      const synced = await syncDuressEnvelopeToServer(userId, activeToken, chaffEnvelope);
       setDuressPasswordInput('');
-      toast.success(
-        lang === 'es'
-          ? 'Ranura reemplazada con ruido criptográfico uniforme (Chaff de 16 KiB).'
-          : 'Slot replaced with uniform cryptographic chaff (16 KiB).'
+      setDuressPasswordConfirm('');
+      if (synced) {
+        toast.success(
+          lang === 'es'
+            ? 'Ranura reemplazada con ruido criptográfico uniforme (Chaff de 16 KiB).'
+            : 'Slot replaced with uniform cryptographic chaff (16 KiB).'
+        );
+      } else {
+        toast.warning(
+          lang === 'es'
+            ? 'Chaff regenerado localmente, pero falló la sincronización con el servidor.'
+            : 'Chaff regenerated locally, but cloud sync failed.'
+        );
+      }
+    } catch (err: unknown) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : lang === 'es'
+            ? 'Error al regenerar chaff'
+            : 'Failed to regenerate chaff'
       );
     } finally {
       setIsSavingDuress(false);
@@ -278,6 +350,35 @@ export function SecurityModal({
       toast.error(err instanceof Error ? err.message : 'Error al revocar acceso');
     } finally {
       setRevokingShareId(null);
+    }
+  };
+
+  const [updatingSharePermId, setUpdatingSharePermId] = useState<string | null>(null);
+
+  const handleToggleSentSharePermission = async (sent: SharedItemRecord) => {
+    if (!userConfig) return;
+    const nextPerm = sent.permissions === 'write' ? 'read' : 'write';
+    setUpdatingSharePermId(sent.id);
+    try {
+      await updateSharedItemPermissions(userConfig, sent.id, nextPerm);
+      setSentSharedItems((prev) =>
+        prev.map((s) => (s.id === sent.id ? { ...s, permissions: nextPerm } : s))
+      );
+      toast.success(
+        lang === 'en'
+          ? `Permissions updated to ${nextPerm === 'write' ? 'Read & Write' : 'Read only'}`
+          : `Permisos actualizados a ${nextPerm === 'write' ? 'Lectura/Escritura' : 'Solo lectura'}`
+      );
+    } catch (err: unknown) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : lang === 'en'
+            ? 'Failed to update permissions'
+            : 'Error al actualizar permisos'
+      );
+    } finally {
+      setUpdatingSharePermId(null);
     }
   };
 
@@ -489,26 +590,13 @@ export function SecurityModal({
       if (data.success && data.data?.passkeys) {
         let list = data.data.passkeys;
 
-        // If this device holds a local Windows Hello passkey that is not in the remote list,
-        // display it immediately and sync it with the remote server in the background.
+        // If this device holds a local passkey that is not in the remote list,
+        // verify with the server — if it was remotely revoked (403 PASSKEY_REVOKED), purge it locally.
         if (userConfig?.webauthn_credential_id) {
           const localCredId = userConfig.webauthn_credential_id;
           const exists = list.some((p) => p.id === localCredId);
           if (!exists) {
             const pkName = userConfig.passkey_name || 'Windows Hello / Este dispositivo';
-            const devName = userConfig.device_name || 'Windows · Chrome';
-            const localPasskey: PasskeyInfo = {
-              id: localCredId,
-              user_id: userId,
-              name: pkName,
-              device_name: devName,
-              created_at: Math.floor(Date.now() / 1000),
-              last_used_at: Math.floor(Date.now() / 1000),
-              is_revoked: 0,
-            };
-            list = [localPasskey, ...list];
-
-            // Auto-enroll on server in background
             fetch('/api/passkeys', {
               method: 'POST',
               headers: {
@@ -520,7 +608,37 @@ export function SecurityModal({
                 credential_id: localCredId,
                 name: pkName,
               }),
-            }).catch(() => {});
+            })
+              .then(async (syncRes) => {
+                if (syncRes.status === 403) {
+                  const cleanedConfig: LocalUserConfig = {
+                    ...userConfig,
+                    webauthn_credential_id: undefined,
+                    wrapped_master_key: undefined,
+                  };
+                  await saveUserConfig(cleanedConfig);
+                  onConfigUpdated(cleanedConfig);
+                } else if (syncRes.ok) {
+                  const devName = userConfig.device_name || 'Windows · Chrome';
+                  setPasskeys((prev) =>
+                    prev.some((p) => p.id === localCredId)
+                      ? prev
+                      : [
+                          {
+                            id: localCredId,
+                            user_id: userId,
+                            name: pkName,
+                            device_name: devName,
+                            created_at: Math.floor(Date.now() / 1000),
+                            last_used_at: Math.floor(Date.now() / 1000),
+                            is_revoked: 0,
+                          },
+                          ...prev,
+                        ]
+                  );
+                }
+              })
+              .catch(() => {});
           }
         }
 
@@ -532,7 +650,7 @@ export function SecurityModal({
     } finally {
       setIsLoadingPasskeys(false);
     }
-  }, [userId, getActiveToken, userConfig]);
+  }, [userId, getActiveToken, userConfig, onConfigUpdated]);
 
   // ---------------------------------------------------------------------------
   // Data Fetching: Audit Logs
@@ -641,6 +759,7 @@ export function SecurityModal({
   const [snapshots, setSnapshots] = useState<VaultSnapshotInfo[]>([]);
   const [isLoadingSnapshots, setIsLoadingSnapshots] = useState(false);
   const [restoringVersion, setRestoringVersion] = useState<number | null>(null);
+  const [confirmRestoreVersion, setConfirmRestoreVersion] = useState<number | null>(null);
 
   const fetchSnapshots = useCallback(async () => {
     if (!userId) return;
@@ -671,10 +790,9 @@ export function SecurityModal({
   }, [userId, getActiveToken]);
 
   const handleRestoreSnapshot = async (version: number) => {
-    if (!userId) return;
-    const confirmMsg = t('snapshots.restoreConfirm', { version }) || `¿Restaurar la bóveda a la versión ${version}?`;
-    if (!window.confirm(confirmMsg)) return;
+    if (!userId || isDuressSession) return;
 
+    setConfirmRestoreVersion(null);
     setRestoringVersion(version);
     try {
       const activeToken = await getActiveToken();
@@ -908,9 +1026,54 @@ export function SecurityModal({
     }
   };
 
+  const handleClearStoredResendKey = async () => {
+    setIsSavingSettings(true);
+    try {
+      const activeToken = await getActiveToken();
+      const res = await fetch('/api/notifications/settings', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-User-Id': userId,
+          ...(activeToken ? { 'X-Session-Token': activeToken } : {}),
+        },
+        body: JSON.stringify({
+          push_enabled: pushEnabled,
+          email_enabled: emailEnabled,
+          email_provider: emailProvider,
+          clear_resend_api_key: true,
+          resend_from_email: resendFromEmail.trim() || undefined,
+          destination_email: destinationEmail.trim() || undefined,
+          notify_new_country: notifyNewCountry,
+          notify_new_session: notifyNewSession,
+          notify_passkey_added: notifyPasskeyAdded,
+          notify_session_revoked: notifySessionRevoked,
+        }),
+      });
+      const json = (await res.json()) as ApiResponse<{ message?: string }>;
+      if (json.success) {
+        setHasStoredResendKey(false);
+        setResendApiKey('');
+        toast.success(
+          lang === 'es' ? 'API Key de Resend eliminada' : 'Stored Resend API key removed'
+        );
+      } else {
+        toast.error(json.error?.message || 'Error');
+      }
+    } catch {
+      toast.error(lang === 'es' ? 'Error al eliminar la API Key' : 'Failed to remove API key');
+    } finally {
+      setIsSavingSettings(false);
+    }
+  };
+
   const handleTestEmail = async () => {
     if (!destinationEmail || !destinationEmail.includes('@')) {
-      toast.error(t('security.emailDestinationPlaceholder'));
+      toast.error(
+        lang === 'es'
+          ? 'Ingresa un correo electrónico de destino válido.'
+          : 'Enter a valid destination email address.'
+      );
       return;
     }
     setIsTestingEmail(true);
@@ -1000,10 +1163,19 @@ export function SecurityModal({
         candidateCurrentKey,
         newMasterKey
       );
+      const rewrappedItems = await rewrapVaultItemKeys(items, candidateCurrentKey, newMasterKey);
+
+      // Re-encrypt all folder names under the new Argon2id MasterKey
+      const reencryptedFolders = await Promise.all(
+        folders.map(async (f) => ({
+          id: f.id,
+          encrypted_name: await encryptFolderName(f.name, newMasterKey),
+        }))
+      );
 
       const localVault = await getLocalVault();
       const targetVersion = (localVault?.version ?? 1) + 1;
-      const encrypted = await encryptVault(items, newMasterKey, targetVersion);
+      const encrypted = await encryptVault(rewrappedItems, newMasterKey, targetVersion);
 
       const activeToken = await getActiveToken();
       const res = await fetch('/api/auth/upgrade-kdf', {
@@ -1020,6 +1192,7 @@ export function SecurityModal({
           encrypted_blob: encrypted.encryptedBlob,
           iv: encrypted.iv,
           ...(rewrappedEcdh ? { wrapped_ecdh_private_key: JSON.stringify(rewrappedEcdh) } : {}),
+          ...(reencryptedFolders.length > 0 ? { folders: reencryptedFolders } : {}),
         }),
       });
 
@@ -1040,12 +1213,22 @@ export function SecurityModal({
         }
       }
 
+      const updatedCachedFolders = reencryptedFolders.map((rf) => {
+        const orig = folders.find((f) => f.id === rf.id);
+        return {
+          id: rf.id,
+          encrypted_name: rf.encrypted_name,
+          created_at: orig?.created_at ?? Math.floor(Date.now() / 1000),
+        };
+      });
+
       const updatedConfig: LocalUserConfig = {
         ...userConfig,
         kdf_salt: newSaltBase64,
         kdf_algorithm: 'argon2id',
         wrapped_master_key: updatedWrappedKey,
         ...(rewrappedEcdh ? { wrapped_ecdh_private_key: rewrappedEcdh } : {}),
+        ...(updatedCachedFolders.length > 0 ? { cached_folders: updatedCachedFolders } : {}),
       };
       await saveUserConfig(updatedConfig);
       await saveLocalVault({
@@ -1058,6 +1241,7 @@ export function SecurityModal({
       });
       onConfigUpdated(updatedConfig);
       onMasterKeyUpdated?.(newMasterKey, finalVersion);
+      onVaultRestored?.(rewrappedItems, finalVersion);
 
       setKdfUpgradePassword('');
       toast.success(t('security.kdfUpgradeSuccess'));
@@ -1182,7 +1366,7 @@ export function SecurityModal({
 
       if (!res.ok) throw new Error('No se pudieron revocar las otras sesiones');
 
-      toast.success(t('toasts.allOtherSessionsRevoked') || 'Todas las demás sesiones fueron revocadas.');
+      toast.success(t('toasts.allOthersRevoked'));
       await fetchSessions();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Error al revocar otras sesiones';
@@ -1351,15 +1535,21 @@ export function SecurityModal({
         console.warn('Could not register passkey on server; saving locally.');
       }
 
-      const updatedConfig: LocalUserConfig = {
-        ...userConfig,
-        webauthn_credential_id: reg.credentialId,
-        wrapped_master_key: JSON.stringify(wrappedPkg),
-        passkey_name: assignedName,
-      };
+      // Preserve existing local Windows Hello quick-unlock key when enrolling a roaming cross-platform key
+      const shouldUpdateLocalUnlock =
+        attachment === 'platform' || !userConfig.webauthn_credential_id;
 
-      await saveUserConfig(updatedConfig);
-      onConfigUpdated(updatedConfig);
+      if (shouldUpdateLocalUnlock) {
+        const updatedConfig: LocalUserConfig = {
+          ...userConfig,
+          webauthn_credential_id: reg.credentialId,
+          wrapped_master_key: JSON.stringify(wrappedPkg),
+          passkey_name: assignedName,
+        };
+
+        await saveUserConfig(updatedConfig);
+        onConfigUpdated(updatedConfig);
+      }
 
       toast.success(
         attachment === 'cross-platform'
@@ -1437,7 +1627,7 @@ export function SecurityModal({
         return t('audit.registerSuccess');
       }
       if (log.event_type === 'PASSKEY_ADDED') {
-        const name = parsed.passkey_name || 'Passkey';
+        const name = parsed.passkey_name || parsed.name || 'Passkey';
         return t('audit.passkeyAdded', { name });
       }
       if (log.event_type === 'PASSKEY_RENAMED') {
@@ -1456,8 +1646,57 @@ export function SecurityModal({
         const target = parsed.target_name || parsed.name || 'Passkey';
         return t('audit.passkeyRevoked', { name: target });
       }
-      if (log.event_type === 'ALL_SESSIONS_REVOKED') {
+      if (
+        log.event_type === 'ALL_SESSIONS_REVOKED' ||
+        log.event_type === 'REVOKE_OTHER_SESSIONS'
+      ) {
         return t('audit.allSessionsRevoked');
+      }
+      if (log.event_type === 'VAULT_SYNC') {
+        return lang === 'en'
+          ? `Vault synced (v${parsed.version ?? '?'})`
+          : `Bóveda sincronizada (v${parsed.version ?? '?'})`;
+      }
+      if (log.event_type === 'VAULT_RESTORE_SNAPSHOT') {
+        return lang === 'en'
+          ? `Restored snapshot v${parsed.restored_from_version ?? '?'} -> v${parsed.new_version ?? '?'}`
+          : `Snapshot restaurado v${parsed.restored_from_version ?? '?'} -> v${parsed.new_version ?? '?'}`;
+      }
+      if (log.event_type === 'KDF_UPGRADED') {
+        return lang === 'en'
+          ? `Upgraded KDF to ${parsed.new_algorithm || 'Argon2id'}`
+          : `KDF actualizado a ${parsed.new_algorithm || 'Argon2id'}`;
+      }
+      if (log.event_type === 'ECDH_KEY_REGISTERED') {
+        return lang === 'en'
+          ? 'ECDH P-384 sharing public key registered'
+          : 'Clave pública ECDH P-384 registrada';
+      }
+      if (log.event_type === 'SHARED_ITEM_CREATED') {
+        return lang === 'en'
+          ? `Shared secret with @${parsed.recipient_username || '?'} (${parsed.permissions || 'read'})`
+          : `Secreto compartido con @${parsed.recipient_username || '?'} (${parsed.permissions || 'read'})`;
+      }
+      if (log.event_type === 'SHARED_ITEM_RECEIVED') {
+        return lang === 'en'
+          ? `Received shared secret from @${parsed.owner_username || '?'}`
+          : `Secreto compartido recibido de @${parsed.owner_username || '?'}`;
+      }
+      if (log.event_type === 'SHARED_ITEM_UPDATED') {
+        return lang === 'en'
+          ? `Shared secret updated (v${parsed.version ?? '?'})`
+          : `Secreto compartido actualizado (v${parsed.version ?? '?'})`;
+      }
+      if (log.event_type === 'SHARED_ITEM_REVOKED') {
+        return lang === 'en' ? 'Shared item access revoked' : 'Acceso a ítem compartido revocado';
+      }
+      if (log.event_type === 'SHARED_ITEM_REJECTED') {
+        return lang === 'en' ? 'Received shared item rejected' : 'Ítem compartido rechazado';
+      }
+      if (log.event_type === 'SESSION_VERIFICATION') {
+        return lang === 'en'
+          ? 'Session verified'
+          : 'Sesión verificada';
       }
       return Object.entries(parsed).map(([k, v]) => `${k}: ${v}`).join(' · ');
     } catch {
@@ -1520,7 +1759,7 @@ export function SecurityModal({
             <button
               type="button"
               onClick={() => setActiveTab('health')}
-              className={`flex-1 py-1.5 rounded-md font-medium flex items-center justify-center gap-2 transition-all ${
+              className={`shrink-0 whitespace-nowrap px-3 py-1.5 rounded-md font-medium flex items-center justify-center gap-1.5 transition-all ${
                 activeTab === 'health'
                   ? 'bg-[#16181d] text-white border border-white/[0.08] shadow-sm'
                   : 'text-zinc-400 hover:text-zinc-200'
@@ -1532,7 +1771,7 @@ export function SecurityModal({
             <button
               type="button"
               onClick={() => setActiveTab('sessions')}
-              className={`flex-1 py-1.5 rounded-md font-medium flex items-center justify-center gap-2 transition-all ${
+              className={`shrink-0 whitespace-nowrap px-3 py-1.5 rounded-md font-medium flex items-center justify-center gap-1.5 transition-all ${
                 activeTab === 'sessions'
                   ? 'bg-[#16181d] text-white border border-white/[0.08] shadow-sm'
                   : 'text-zinc-400 hover:text-zinc-200'
@@ -1544,7 +1783,7 @@ export function SecurityModal({
             <button
               type="button"
               onClick={() => setActiveTab('passkeys')}
-              className={`flex-1 py-1.5 rounded-md font-medium flex items-center justify-center gap-2 transition-all ${
+              className={`shrink-0 whitespace-nowrap px-3 py-1.5 rounded-md font-medium flex items-center justify-center gap-1.5 transition-all ${
                 activeTab === 'passkeys'
                   ? 'bg-[#16181d] text-white border border-white/[0.08] shadow-sm'
                   : 'text-zinc-400 hover:text-zinc-200'
@@ -1556,7 +1795,7 @@ export function SecurityModal({
             <button
               type="button"
               onClick={() => setActiveTab('notifications')}
-              className={`flex-1 py-1.5 rounded-md font-medium flex items-center justify-center gap-2 transition-all ${
+              className={`shrink-0 whitespace-nowrap px-3 py-1.5 rounded-md font-medium flex items-center justify-center gap-1.5 transition-all ${
                 activeTab === 'notifications'
                   ? 'bg-[#16181d] text-white border border-white/[0.08] shadow-sm'
                   : 'text-zinc-400 hover:text-zinc-200'
@@ -1568,7 +1807,7 @@ export function SecurityModal({
             <button
               type="button"
               onClick={() => setActiveTab('audit')}
-              className={`flex-1 py-1.5 rounded-md font-medium flex items-center justify-center gap-2 transition-all ${
+              className={`shrink-0 whitespace-nowrap px-3 py-1.5 rounded-md font-medium flex items-center justify-center gap-1.5 transition-all ${
                 activeTab === 'audit'
                   ? 'bg-[#16181d] text-white border border-white/[0.08] shadow-sm'
                   : 'text-zinc-400 hover:text-zinc-200'
@@ -1580,7 +1819,7 @@ export function SecurityModal({
             <button
               type="button"
               onClick={() => setActiveTab('snapshots')}
-              className={`flex-1 py-1.5 rounded-md font-medium flex items-center justify-center gap-2 transition-all ${
+              className={`shrink-0 whitespace-nowrap px-3 py-1.5 rounded-md font-medium flex items-center justify-center gap-1.5 transition-all ${
                 activeTab === 'snapshots'
                   ? 'bg-[#16181d] text-white border border-white/[0.08] shadow-sm'
                   : 'text-zinc-400 hover:text-zinc-200'
@@ -1592,7 +1831,7 @@ export function SecurityModal({
             <button
               type="button"
               onClick={() => setActiveTab('sharing')}
-              className={`flex-1 py-1.5 rounded-md font-medium flex items-center justify-center gap-2 transition-all ${
+              className={`shrink-0 whitespace-nowrap px-3 py-1.5 rounded-md font-medium flex items-center justify-center gap-1.5 transition-all ${
                 activeTab === 'sharing'
                   ? 'bg-[#16181d] text-white border border-white/[0.08] shadow-sm'
                   : 'text-zinc-400 hover:text-zinc-200'
@@ -1601,7 +1840,6 @@ export function SecurityModal({
               <Share2 className="w-3.5 h-3.5 text-indigo-400" />
               <span>{lang === 'en' ? 'Shared' : 'Compartidos'}</span>
             </button>
-
           </div>
 
           {/* Tab Content Container */}
@@ -1958,6 +2196,7 @@ export function SecurityModal({
                 </div>
 
                 {/* Duress Password & Plausible Deniability Decoy Vault (Milestone v2.4 / ADR-019) */}
+                {!isDuressSession && (
                 <div className="p-3.5 rounded-xl bg-[#08090a] border border-white/[0.08] space-y-3">
                   <div className="flex items-start justify-between gap-2">
                     <div>
@@ -1971,7 +2210,7 @@ export function SecurityModal({
                       </h4>
                       <p className="text-[11px] text-zinc-400 mt-0.5 leading-relaxed">
                         {lang === 'es'
-                          ? 'Si te fuerzan físicamente a desbloquear Revolt Pass, ingresá esta contraseña alternativa para abrir una bóveda señuelo creíble sin exponer tus secretos reales. El sobre cifrado tiene tamaño constante de 16 KiB (IND-CCA2), haciendo matemáticamente imposible detectar su existencia.'
+                          ? 'Si te fuerzan físicamente a desbloquear Revolt Pass, ingresa esta contraseña alternativa para abrir una bóveda señuelo creíble sin exponer tus secretos reales. El sobre cifrado tiene tamaño constante de 16 KiB (IND-CCA2), haciendo matemáticamente imposible detectar su existencia.'
                           : 'If physically coerced to unlock Revolt Pass, enter this alternate password to open a believable decoy vault without exposing your real secrets. The constant 16 KiB AES-256-GCM envelope makes its existence mathematically undetectable.'}
                       </p>
                     </div>
@@ -1979,29 +2218,55 @@ export function SecurityModal({
 
                   <form onSubmit={handleConfigureDuressVault} className="space-y-2.5">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div className="relative">
+                        <input
+                          type={showDuressPassword ? 'text' : 'password'}
+                          value={duressPasswordInput}
+                          onChange={(e) => setDuressPasswordInput(e.target.value)}
+                          placeholder={
+                            lang === 'es'
+                              ? 'Nueva contraseña bajo coacción (mín. 8 caract.)'
+                              : 'New duress password (min. 8 chars)'
+                          }
+                          className="w-full bg-[#16181d] border border-white/[0.1] rounded-lg pl-3 pr-9 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-amber-500/50"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowDuressPassword((v) => !v)}
+                          aria-label={lang === 'es' ? 'Mostrar u ocultar contraseña' : 'Toggle password visibility'}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-200"
+                        >
+                          {showDuressPassword ? (
+                            <EyeOff className="w-3.5 h-3.5" />
+                          ) : (
+                            <Eye className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
                       <input
-                        type="password"
-                        value={duressPasswordInput}
-                        onChange={(e) => setDuressPasswordInput(e.target.value)}
+                        type={showDuressPassword ? 'text' : 'password'}
+                        value={duressPasswordConfirm}
+                        onChange={(e) => setDuressPasswordConfirm(e.target.value)}
                         placeholder={
                           lang === 'es'
-                            ? 'Nueva contraseña bajo coacción (mín. 8 caract.)'
-                            : 'New duress password (min. 8 chars)'
-                        }
-                        className="bg-[#16181d] border border-white/[0.1] rounded-lg px-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-amber-500/50"
-                      />
-                      <input
-                        type="url"
-                        value={duressWebhookInput}
-                        onChange={(e) => setDuressWebhookInput(e.target.value)}
-                        placeholder={
-                          lang === 'es'
-                            ? 'Webhook HTTPS de alerta silente (opcional)'
-                            : 'Silent alert HTTPS webhook (optional)'
+                            ? 'Confirmar contraseña bajo coacción'
+                            : 'Confirm duress password'
                         }
                         className="bg-[#16181d] border border-white/[0.1] rounded-lg px-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-amber-500/50"
                       />
                     </div>
+
+                    <input
+                      type="url"
+                      value={duressWebhookInput}
+                      onChange={(e) => setDuressWebhookInput(e.target.value)}
+                      placeholder={
+                        lang === 'es'
+                          ? 'Webhook HTTPS de alerta silente (opcional)'
+                          : 'Silent alert HTTPS webhook (optional)'
+                      }
+                      className="w-full bg-[#16181d] border border-white/[0.1] rounded-lg px-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-amber-500/50"
+                    />
 
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <label className="flex items-center gap-2 text-[11px] text-zinc-300 cursor-pointer">
@@ -2029,7 +2294,11 @@ export function SecurityModal({
                         </button>
                         <button
                           type="submit"
-                          disabled={isSavingDuress || duressPasswordInput.trim().length < 8}
+                          disabled={
+                            isSavingDuress ||
+                            duressPasswordInput.trim().length < 8 ||
+                            duressPasswordInput !== duressPasswordConfirm
+                          }
                           className="py-1.5 px-3.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 text-[11px] font-medium transition-all disabled:opacity-50"
                         >
                           {lang === 'es' ? 'Armar Bóveda Señuelo' : 'Arm Decoy Vault'}
@@ -2038,6 +2307,7 @@ export function SecurityModal({
                     </div>
                   </form>
                 </div>
+                )}
               </div>
             )}
 
@@ -2568,20 +2838,39 @@ export function SecurityModal({
                       {emailProvider === 'resend' && (
                         <div className="space-y-2.5">
                           <div>
-                            <label className="text-[11px] font-medium text-zinc-300 block mb-1">
-                              {t('security.resendKeyLabel')}
-                            </label>
+                            <div className="flex items-center justify-between mb-1">
+                              <label className="text-[11px] font-medium text-zinc-300">
+                                {t('security.resendKeyLabel')}
+                              </label>
+                              {hasStoredResendKey && (
+                                <button
+                                  type="button"
+                                  onClick={handleClearStoredResendKey}
+                                  disabled={isSavingSettings}
+                                  className="text-[10px] text-rose-400 hover:text-rose-300 transition-colors"
+                                >
+                                  {lang === 'es' ? 'Eliminar clave guardada' : 'Clear stored key'}
+                                </button>
+                              )}
+                            </div>
                             <div className="relative">
                               <input
                                 type={showResendKey ? 'text' : 'password'}
                                 value={resendApiKey}
                                 onChange={(e) => setResendApiKey(e.target.value)}
-                                placeholder={hasStoredResendKey ? '•••••••••••••••• (API Key guardada)' : t('security.resendKeyPlaceholder')}
+                                placeholder={
+                                  hasStoredResendKey
+                                    ? lang === 'es'
+                                      ? '•••••••••••••••• (API Key guardada)'
+                                      : '•••••••••••••••• (API Key saved)'
+                                    : t('security.resendKeyPlaceholder')
+                                }
                                 className="w-full bg-[#16181d] border border-white/[0.08] rounded-lg pl-3 pr-9 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-500 font-mono"
                               />
                               <button
                                 type="button"
                                 onClick={() => setShowResendKey(!showResendKey)}
+                                aria-label={lang === 'es' ? 'Mostrar u ocultar API key' : 'Toggle API key visibility'}
                                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-200"
                               >
                                 {showResendKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
@@ -2603,75 +2892,86 @@ export function SecurityModal({
                           </div>
                         </div>
                       )}
+                    </div>
+                  )}
 
-                      {/* Triggers selection */}
-                      <div className="space-y-2 pt-2 border-t border-white/[0.06]">
-                        <label className="text-[11px] font-semibold text-zinc-300 block">
-                          {t('security.eventsSectionTitle')}
+                  {/* Event Triggers & Save Actions (Always visible for both Web Push & Email toggles) */}
+                  <div className="space-y-3 pt-3 border-t border-white/[0.06]">
+                    <div className="space-y-2">
+                      <label className="text-[11px] font-semibold text-zinc-300 block">
+                        {t('security.eventsSectionTitle')}
+                      </label>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                        <label className="flex items-center gap-2 text-zinc-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={notifyNewCountry}
+                            onChange={(e) => setNotifyNewCountry(e.target.checked)}
+                            className="rounded border-white/[0.1] bg-[#16181d] text-emerald-500 focus:ring-0"
+                          />
+                          <span>{t('security.eventNewCountry')}</span>
                         </label>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
-                          <label className="flex items-center gap-2 text-zinc-300 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={notifyNewCountry}
-                              onChange={(e) => setNotifyNewCountry(e.target.checked)}
-                              className="rounded border-white/[0.1] bg-[#16181d] text-emerald-500 focus:ring-0"
-                            />
-                            <span>{t('security.eventNewCountry')}</span>
-                          </label>
-                          <label className="flex items-center gap-2 text-zinc-300 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={notifyNewSession}
-                              onChange={(e) => setNotifyNewSession(e.target.checked)}
-                              className="rounded border-white/[0.1] bg-[#16181d] text-emerald-500 focus:ring-0"
-                            />
-                            <span>{t('security.eventNewSession')}</span>
-                          </label>
-                          <label className="flex items-center gap-2 text-zinc-300 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={notifyPasskeyAdded}
-                              onChange={(e) => setNotifyPasskeyAdded(e.target.checked)}
-                              className="rounded border-white/[0.1] bg-[#16181d] text-emerald-500 focus:ring-0"
-                            />
-                            <span>{t('security.eventPasskeyAdded')}</span>
-                          </label>
-                          <label className="flex items-center gap-2 text-zinc-300 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={notifySessionRevoked}
-                              onChange={(e) => setNotifySessionRevoked(e.target.checked)}
-                              className="rounded border-white/[0.1] bg-[#16181d] text-emerald-500 focus:ring-0"
-                            />
-                            <span>{t('security.eventSessionRevoked')}</span>
-                          </label>
-                        </div>
+                        <label className="flex items-center gap-2 text-zinc-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={notifyNewSession}
+                            onChange={(e) => setNotifyNewSession(e.target.checked)}
+                            className="rounded border-white/[0.1] bg-[#16181d] text-emerald-500 focus:ring-0"
+                          />
+                          <span>{t('security.eventNewSession')}</span>
+                        </label>
+                        <label className="flex items-center gap-2 text-zinc-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={notifyPasskeyAdded}
+                            onChange={(e) => setNotifyPasskeyAdded(e.target.checked)}
+                            className="rounded border-white/[0.1] bg-[#16181d] text-emerald-500 focus:ring-0"
+                          />
+                          <span>{t('security.eventPasskeyAdded')}</span>
+                        </label>
+                        <label className="flex items-center gap-2 text-zinc-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={notifySessionRevoked}
+                            onChange={(e) => setNotifySessionRevoked(e.target.checked)}
+                            className="rounded border-white/[0.1] bg-[#16181d] text-emerald-500 focus:ring-0"
+                          />
+                          <span>{t('security.eventSessionRevoked')}</span>
+                        </label>
                       </div>
+                    </div>
 
-                      {/* Email Actions */}
-                      <div className="flex items-center gap-2 pt-2">
-                        <button
-                          type="button"
-                          onClick={handleSaveNotificationSettings}
-                          disabled={isSavingSettings || isLoadingSettings}
-                          className="flex-1 py-1.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-medium transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
-                        >
-                          {isSavingSettings ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-                          <span>{t('security.saveNotificationSettings')}</span>
-                        </button>
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={handleSaveNotificationSettings}
+                        disabled={isSavingSettings || isLoadingSettings}
+                        className="flex-1 py-1.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-medium transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
+                      >
+                        {isSavingSettings ? (
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Check className="w-3.5 h-3.5" />
+                        )}
+                        <span>{t('security.saveNotificationSettings')}</span>
+                      </button>
+                      {emailEnabled && (
                         <button
                           type="button"
                           onClick={handleTestEmail}
                           disabled={isTestingEmail || !destinationEmail}
                           className="py-1.5 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-zinc-200 border border-white/[0.08] font-medium transition-all flex items-center gap-1.5 disabled:opacity-50"
                         >
-                          {isTestingEmail ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5 text-sky-400" />}
+                          {isTestingEmail ? (
+                            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Send className="w-3.5 h-3.5 text-sky-400" />
+                          )}
                           <span>{t('security.testEmail')}</span>
                         </button>
-                      </div>
+                      )}
                     </div>
-                  )}
+                  </div>
                 </div>
 
                 {/* 4. KDF Cryptographic Engine Card */}
@@ -2811,7 +3111,9 @@ export function SecurityModal({
                       } else if (
                         log.event_type === 'SESSION_REVOKED' ||
                         log.event_type === 'PASSKEY_REVOKED' ||
-                        log.event_type === 'ALL_SESSIONS_REVOKED'
+                        log.event_type === 'ALL_SESSIONS_REVOKED' ||
+                        log.event_type === 'REVOKE_OTHER_SESSIONS' ||
+                        log.event_type === 'SHARED_ITEM_REVOKED'
                       ) {
                         badge = (
                           <span className="px-1.5 py-0.5 rounded bg-rose-500/10 border border-rose-500/20 text-rose-400 font-mono text-[10px]">
@@ -2927,24 +3229,46 @@ export function SecurityModal({
                               </span>
                             </div>
                             <p className="text-[11px] text-zinc-500 font-mono mt-0.5">
-                              {new Date(snap.created_at).toLocaleString()}
+                              {formatTimestamp(snap.created_at)}
                             </p>
                           </div>
                         </div>
 
-                        <button
-                          type="button"
-                          disabled={restoringVersion !== null}
-                          onClick={() => handleRestoreSnapshot(snap.vault_version)}
-                          className="px-3 py-1.5 rounded-lg bg-[#16181d] hover:bg-blue-500/20 text-blue-400 hover:text-blue-300 border border-white/[0.08] hover:border-blue-500/30 text-xs font-medium flex items-center gap-1.5 transition-all shrink-0 disabled:opacity-50"
-                        >
-                          <RotateCcw className={`w-3.5 h-3.5 ${restoringVersion === snap.vault_version ? 'animate-spin' : ''}`} />
-                          <span>
-                            {restoringVersion === snap.vault_version
-                              ? t('security.restoringSnapshot')
-                              : t('security.restoreSnapshot')}
-                          </span>
-                        </button>
+                        {!isDuressSession && (
+                          confirmRestoreVersion === snap.vault_version ? (
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                disabled={restoringVersion !== null}
+                                onClick={() => void handleRestoreSnapshot(snap.vault_version)}
+                                className="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-black text-xs font-semibold transition-colors"
+                              >
+                                {lang === 'en' ? 'Confirm restore' : 'Confirmar'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmRestoreVersion(null)}
+                                className="px-2 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300 text-xs transition-colors"
+                              >
+                                {t('common.cancel')}
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={restoringVersion !== null}
+                              onClick={() => setConfirmRestoreVersion(snap.vault_version)}
+                              className="px-3 py-1.5 rounded-lg bg-[#16181d] hover:bg-blue-500/20 text-blue-400 hover:text-blue-300 border border-white/[0.08] hover:border-blue-500/30 text-xs font-medium flex items-center gap-1.5 transition-all shrink-0 disabled:opacity-50"
+                            >
+                              <RotateCcw className={`w-3.5 h-3.5 ${restoringVersion === snap.vault_version ? 'animate-spin' : ''}`} />
+                              <span>
+                                {restoringVersion === snap.vault_version
+                                  ? t('security.restoringSnapshot')
+                                  : t('security.restoreSnapshot')}
+                              </span>
+                            </button>
+                          )
+                        )}
                       </div>
                     ))}
                   </div>
@@ -3079,18 +3403,41 @@ export function SecurityModal({
                                 {formatTimestamp(sent.created_at)}
                               </p>
                             </div>
-                            <button
-                              type="button"
-                              disabled={revokingShareId === sent.id}
-                              onClick={() => handleRevokeSentShare(sent.id)}
-                              className="px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/20 text-[11px] font-medium shrink-0 transition-colors disabled:opacity-50"
-                            >
-                              {revokingShareId === sent.id
-                                ? '...'
-                                : lang === 'en'
-                                  ? 'Revoke'
-                                  : 'Revocar'}
-                            </button>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                disabled={updatingSharePermId === sent.id}
+                                onClick={() => void handleToggleSentSharePermission(sent)}
+                                className="px-2.5 py-1 rounded-lg bg-white/[0.05] hover:bg-indigo-500/20 text-zinc-300 hover:text-indigo-200 border border-white/[0.08] text-[11px] font-medium transition-colors disabled:opacity-50"
+                                title={
+                                  lang === 'en'
+                                    ? 'Toggle read / write permissions'
+                                    : 'Alternar permisos de lectura / escritura'
+                                }
+                              >
+                                {updatingSharePermId === sent.id
+                                  ? '...'
+                                  : sent.permissions === 'write'
+                                    ? lang === 'en'
+                                      ? 'Set Read-only'
+                                      : 'Pasar a lectura'
+                                    : lang === 'en'
+                                      ? 'Allow Write'
+                                      : 'Permitir edición'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={revokingShareId === sent.id}
+                                onClick={() => handleRevokeSentShare(sent.id)}
+                                className="px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/20 text-[11px] font-medium transition-colors disabled:opacity-50"
+                              >
+                                {revokingShareId === sent.id
+                                  ? '...'
+                                  : lang === 'en'
+                                    ? 'Revoke'
+                                    : 'Revocar'}
+                              </button>
+                            </div>
                           </div>
                         );
                       })}

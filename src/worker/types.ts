@@ -107,6 +107,7 @@ export interface UpgradeKdfRequestBody {
   encrypted_blob: string;
   iv: string;
   wrapped_ecdh_private_key?: string;
+  folders?: Array<{ id: string; encrypted_name: string }>;
 }
 
 export interface PushSubscriptionRequestBody {
@@ -136,6 +137,7 @@ export interface UpdateNotificationSettingsRequestBody {
   email_enabled?: boolean;
   email_provider?: 'resend' | 'cloudflare';
   resend_api_key?: string;
+  clear_resend_api_key?: boolean;
   resend_from_email?: string;
   destination_email?: string;
   notify_new_country?: boolean;
@@ -205,6 +207,7 @@ export interface RegisterPasskeyRequestBody {
   credential_id: string;
   name: string;
   device_name?: string;
+  allow_reactivate?: boolean;
 }
 
 export interface UpdateSessionRequestBody {

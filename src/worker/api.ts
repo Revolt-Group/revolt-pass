@@ -48,7 +48,57 @@ function getSecurityHeaders(env?: Env): Record<string, string> {
     'Access-Control-Allow-Origin': env?.APP_DOMAIN || '*',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, X-User-Id, X-Session-Token, If-None-Match',
+    'Access-Control-Expose-Headers': 'X-New-Session-Token, ETag',
   };
+}
+
+const TRUSTED_WEB_PUSH_HOST_SUFFIXES = [
+  'fcm.googleapis.com',
+  'android.googleapis.com',
+  'updates.push.services.mozilla.com',
+  'push.services.mozilla.com',
+  'web.push.apple.com',
+  'push.apple.com',
+  'notify.windows.com',
+  'wns.windows.com',
+  'push.api.opera.com',
+];
+
+function isSafeExternalHttpsUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    if (parsed.username || parsed.password) return false;
+    if (parsed.port && parsed.port !== '443') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (!host || !host.includes('.')) return false;
+    // Block IPv4/IPv6 literals and local/internal domains (SSRF mitigation)
+    if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) || host.includes(':')) return false;
+    if (
+      host === 'localhost' ||
+      host.endsWith('.localhost') ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      host.endsWith('.arpa')
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isAllowedWebPushEndpoint(rawEndpoint: string): boolean {
+  if (!isSafeExternalHttpsUrl(rawEndpoint)) return false;
+  try {
+    const host = new URL(rawEndpoint).hostname.toLowerCase();
+    return TRUSTED_WEB_PUSH_HOST_SUFFIXES.some(
+      (suffix) => host === suffix || host.endsWith(`.${suffix}`)
+    );
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -858,16 +908,17 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
       // and do NOT overwrite any existing active session by User-Agent.
       const effectiveExpiresAt = hasVerifier ? sessionExpiresAt : nowEpoch + 300;
 
-      // 2b. Only reuse an existing session by User-Agent when auth_verifier_hash is verified
+      // 2b. Only reuse an existing session by User-Agent + device_name when auth_verifier_hash is verified
+      // Prevents Chrome PWA and MV3 Browser Extension (same User-Agent, different device_name) from clobbering each other
       if (hasVerifier && userAgent) {
         const existingDeviceSession = await env.DB.prepare(
           `SELECT id, user_id, device_name, user_agent, ip_country, last_active_at, created_at, expires_at, is_revoked
            FROM sessions 
-           WHERE user_id = ? AND user_agent = ? AND is_revoked = 0 AND expires_at > unixepoch()
+           WHERE user_id = ? AND user_agent = ? AND device_name = ? AND is_revoked = 0 AND expires_at > unixepoch()
            ORDER BY last_active_at DESC
            LIMIT 1`
         )
-          .bind(targetUserId, userAgent)
+          .bind(targetUserId, userAgent, resolvedDeviceName)
           .first<SessionItem>();
 
         if (existingDeviceSession) {
@@ -1000,7 +1051,7 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
     if (request.method === 'GET' && (path === '/api/sessions' || path === '/api/v1/sessions')) {
       const userId = request.headers.get('X-User-Id');
       if (!userId) {
-        return errorResponse('UNAUTHORIZED', 'Cabecera X-User-Id requerida', 401);
+        return errorResponse('UNAUTHORIZED', 'Cabecera X-User-Id requerida', 401, undefined, env);
       }
 
       const sessionError = await checkSessionValidity(request, env, userId);
@@ -1009,7 +1060,7 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
       const { results } = await env.DB.prepare(
         `SELECT id, user_id, device_name, user_agent, ip_country, last_active_at, created_at, expires_at, is_revoked
          FROM sessions 
-         WHERE user_id = ? AND is_revoked = 0 
+         WHERE user_id = ? AND is_revoked = 0 AND expires_at > unixepoch()
          ORDER BY last_active_at DESC`
       )
         .bind(userId)
@@ -1056,7 +1107,7 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
         success: true,
         data: { sessions: deduplicatedSessions },
         timestamp: Date.now(),
-      });
+      }, 200, {}, env);
     }
 
     // -----------------------------------------------------------------------
@@ -1065,12 +1116,12 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
     if (request.method === 'POST' && (path === '/api/sessions/revoke-others' || path === '/api/v1/sessions/revoke-others')) {
       const userId = request.headers.get('X-User-Id');
       if (!userId) {
-        return errorResponse('UNAUTHORIZED', 'Cabecera X-User-Id requerida', 401);
+        return errorResponse('UNAUTHORIZED', 'Cabecera X-User-Id requerida', 401, undefined, env);
       }
 
       const sessionToken = request.headers.get('X-Session-Token');
       if (!sessionToken) {
-        return errorResponse('MISSING_SESSION_TOKEN', 'Cabecera X-Session-Token requerida para revocar otras sesiones', 400);
+        return errorResponse('MISSING_SESSION_TOKEN', 'Cabecera X-Session-Token requerida para revocar otras sesiones', 400, undefined, env);
       }
 
       const sessionError = await checkSessionValidity(request, env, userId);
@@ -1084,17 +1135,20 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
         .first<{ id: string }>();
 
       if (!currentSession) {
-        return errorResponse('SESSION_REVOKED', 'Sesión inválida', 401);
+        return errorResponse('SESSION_REVOKED', 'Sesión inválida', 401, undefined, env);
       }
+
+      const revokeIpCountry = getIpCountry(request) || null;
+      const revokeDeviceName = parseDeviceName(request.headers.get('User-Agent'));
 
       await env.DB.batch([
         env.DB.prepare(
           'UPDATE sessions SET is_revoked = 1 WHERE user_id = ? AND id != ? AND is_revoked = 0'
         ).bind(userId, currentSession.id),
         env.DB.prepare(
-          `INSERT INTO audit_logs (user_id, event_type, metadata, created_at)
-           VALUES (?, 'REVOKE_OTHER_SESSIONS', ?, unixepoch())`
-        ).bind(userId, JSON.stringify({ current_token_hash_prefix: currentHash.slice(0, 8) })),
+          `INSERT INTO audit_logs (user_id, event_type, device_name, ip_country, metadata, created_at)
+           VALUES (?, 'REVOKE_OTHER_SESSIONS', ?, ?, ?, unixepoch())`
+        ).bind(userId, revokeDeviceName, revokeIpCountry, JSON.stringify({ current_token_hash_prefix: currentHash.slice(0, 8) })),
       ]);
 
       triggerSecurityAlert(env, userId, {
@@ -1103,15 +1157,15 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
         titleEn: 'Remote sessions revoked',
         bodyEs: 'Se han cerrado todas las demás sesiones activas por seguridad.',
         bodyEn: 'All other active sessions have been terminated for security.',
-        deviceName: parseDeviceName(request.headers.get('User-Agent')),
-        ipCountry: getIpCountry(request) || undefined,
+        deviceName: revokeDeviceName,
+        ipCountry: revokeIpCountry || undefined,
       });
 
       return jsonResponse({
         success: true,
         data: { message: 'Todas las demás sesiones han sido revocadas exitosamente' },
         timestamp: Date.now(),
-      });
+      }, 200, {}, env);
     }
 
     // -----------------------------------------------------------------------
@@ -1323,9 +1377,27 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
         return errorResponse('INVALID_JSON_BODY', 'El cuerpo de la solicitud no es un JSON válido', 400);
       }
 
-      const { credential_id, name, device_name } = body;
+      const { credential_id, name, device_name, allow_reactivate } = body;
       if (!credential_id || !name) {
-        return errorResponse('MISSING_REQUIRED_FIELDS', 'Los campos credential_id y name son obligatorios', 400);
+        return errorResponse('MISSING_REQUIRED_FIELDS', 'Los campos credential_id y name son obligatorios', 400, undefined, env);
+      }
+
+      // Prevent background mount sync from silently resurrecting a remotely revoked passkey
+      if (!allow_reactivate) {
+        const revokedPasskey = await env.DB.prepare(
+          'SELECT id FROM passkeys WHERE id = ? AND is_revoked = 1'
+        )
+          .bind(credential_id)
+          .first<{ id: string }>();
+        if (revokedPasskey) {
+          return errorResponse(
+            'PASSKEY_REVOKED',
+            'Esta passkey fue revocada remotamente y no puede reactivarse automáticamente.',
+            403,
+            undefined,
+            env
+          );
+        }
       }
 
       const resolvedDeviceName = device_name || parseDeviceName(request.headers.get('User-Agent'));
@@ -1633,9 +1705,8 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
       const sessionError = await checkSessionValidity(request, env, userId);
       if (sessionError) return sessionError;
 
-      // FIX-04 (v1.3.1): Sliding session token rotation on sync
-      const newSessionToken = await rotateSessionOnRequest(request, env, userId);
-
+      // Validate body & OCC version BEFORE rotating session token so 400/404/409 responses
+      // never advance token_hash without returning X-New-Session-Token.
       let body: VaultUpdateRequestBody;
       try {
         body = (await request.json()) as VaultUpdateRequestBody;
@@ -1679,7 +1750,10 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
         );
       }
 
+      // FIX-04 (v1.3.1 / v2.6.1): Sliding session token rotation only after OCC validation succeeds
+      const newSessionToken = await rotateSessionOnRequest(request, env, userId);
       const resolvedDeviceName = parseDeviceName(request.headers.get('User-Agent'));
+      const ipCountry = getIpCountry(request) || null;
 
       // Update vault, archive snapshot (max 5 rotating), and append sync and audit logs
       await env.DB.batch([
@@ -1708,9 +1782,9 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
         ).bind(userId, version, version),
         // 5. Audit log
         env.DB.prepare(
-          `INSERT INTO audit_logs (user_id, event_type, device_name, metadata, created_at)
-           VALUES (?, 'VAULT_SYNC', ?, ?, unixepoch())`
-        ).bind(userId, resolvedDeviceName, JSON.stringify({ version })),
+          `INSERT INTO audit_logs (user_id, event_type, device_name, ip_country, metadata, created_at)
+           VALUES (?, 'VAULT_SYNC', ?, ?, ?, unixepoch())`
+        ).bind(userId, resolvedDeviceName, ipCountry, JSON.stringify({ version })),
       ]);
 
       const extraHeaders: Record<string, string> = {};
@@ -1775,10 +1849,9 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
       const sessionError = await checkSessionValidity(request, env, userId);
       if (sessionError) return sessionError;
 
-      const newSessionToken = await rotateSessionOnRequest(request, env, userId);
       const targetVersion = parseInt(restoreMatch[1], 10);
 
-      // Fetch snapshot to restore
+      // Fetch snapshot to restore BEFORE rotating session token
       const snapshot = await env.DB.prepare(
         `SELECT encrypted_blob, iv, vault_version 
          FROM vault_snapshots 
@@ -1799,9 +1872,11 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
         return errorResponse('VAULT_NOT_FOUND', 'Bóveda actual no encontrada', 404, undefined, env);
       }
 
+      const newSessionToken = await rotateSessionOnRequest(request, env, userId);
       // Strictly increment version so OCC clients immediately sync the rollback
       const newVersion = current.version + 1;
       const resolvedDeviceName = parseDeviceName(request.headers.get('User-Agent'));
+      const restoreIpCountry = getIpCountry(request) || null;
 
       await env.DB.batch([
         // 1. Archive current state as snapshot before restoring
@@ -1829,9 +1904,9 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
         ).bind(userId, newVersion, newVersion),
         // 5. Audit log
         env.DB.prepare(
-          `INSERT INTO audit_logs (user_id, event_type, device_name, metadata, created_at)
-           VALUES (?, 'VAULT_RESTORE_SNAPSHOT', ?, ?, unixepoch())`
-        ).bind(userId, resolvedDeviceName, JSON.stringify({ restored_from_version: targetVersion, new_version: newVersion })),
+          `INSERT INTO audit_logs (user_id, event_type, device_name, ip_country, metadata, created_at)
+           VALUES (?, 'VAULT_RESTORE_SNAPSHOT', ?, ?, ?, unixepoch())`
+        ).bind(userId, resolvedDeviceName, restoreIpCountry, JSON.stringify({ restored_from_version: targetVersion, new_version: newVersion })),
       ]);
 
       const extraHeaders: Record<string, string> = {};
@@ -1893,6 +1968,7 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
 
       const newVersion = currentVault.version + 1;
       const resolvedDeviceName = parseDeviceName(request.headers.get('User-Agent'));
+      const kdfIpCountry = getIpCountry(request) || null;
       const newVerifierHash = body.auth_key?.trim() ? await hashToken(body.auth_key.trim()) : null;
       const newWrappedEcdh = body.wrapped_ecdh_private_key?.trim() || null;
 
@@ -1903,11 +1979,27 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
         env.DB.prepare(
           'UPDATE vaults SET encrypted_blob = ?, iv = ?, version = ?, updated_at = unixepoch() WHERE user_id = ?'
         ).bind(encrypted_blob, iv, newVersion, userId),
+        // Purge pre-upgrade snapshots encrypted under the old Master Key so restoring them cannot brick the vault
         env.DB.prepare(
-          `INSERT INTO audit_logs (user_id, event_type, device_name, metadata, created_at)
-           VALUES (?, 'KDF_UPGRADED', ?, ?, unixepoch())`
-        ).bind(userId, resolvedDeviceName, JSON.stringify({ algorithm: kdf_algorithm, version: newVersion })),
+          'DELETE FROM vault_snapshots WHERE user_id = ?'
+        ).bind(userId),
+        env.DB.prepare(
+          `INSERT INTO audit_logs (user_id, event_type, device_name, ip_country, metadata, created_at)
+           VALUES (?, 'KDF_UPGRADED', ?, ?, ?, unixepoch())`
+        ).bind(userId, resolvedDeviceName, kdfIpCountry, JSON.stringify({ algorithm: kdf_algorithm, version: newVersion })),
       ];
+
+      if (Array.isArray(body.folders)) {
+        for (const folder of body.folders) {
+          if (folder?.id && folder?.encrypted_name) {
+            batchStatements.push(
+              env.DB.prepare(
+                'UPDATE folders SET encrypted_name = ? WHERE id = ? AND user_id = ?'
+              ).bind(folder.encrypted_name, folder.id, userId)
+            );
+          }
+        }
+      }
 
       if (newVerifierHash) {
         batchStatements.push(
@@ -1971,6 +2063,32 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
       const { endpoint, p256dh, auth } = body;
       if (!endpoint || !p256dh || !auth) {
         return errorResponse('MISSING_REQUIRED_FIELDS', 'endpoint, p256dh y auth son obligatorios', 400, undefined, env);
+      }
+
+      if (!isAllowedWebPushEndpoint(endpoint)) {
+        return errorResponse(
+          'INVALID_PUSH_ENDPOINT',
+          'El endpoint Web Push no corresponde a un proveedor HTTPS autorizado.',
+          400,
+          undefined,
+          env
+        );
+      }
+
+      const existingSub = await env.DB.prepare(
+        'SELECT user_id FROM push_subscriptions WHERE endpoint = ?'
+      )
+        .bind(endpoint)
+        .first<{ user_id: string }>();
+
+      if (existingSub && existingSub.user_id !== userId) {
+        return errorResponse(
+          'PUSH_ENDPOINT_CONFLICT',
+          'Esta suscripción Web Push ya pertenece a otra cuenta.',
+          403,
+          undefined,
+          env
+        );
       }
 
       const userAgent = request.headers.get('User-Agent') || null;
@@ -2126,7 +2244,12 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
       const pushEnabled = body.push_enabled !== undefined ? (body.push_enabled ? 1 : 0) : (existing?.push_enabled ?? 1);
       const emailEnabled = body.email_enabled !== undefined ? (body.email_enabled ? 1 : 0) : (existing?.email_enabled ?? 0);
       const emailProvider = body.email_provider || existing?.email_provider || 'resend';
-      const resendApiKey = body.resend_api_key !== undefined ? body.resend_api_key : existing?.resend_api_key;
+      const clearResendKey = body.clear_resend_api_key === true;
+      const resendApiKey = clearResendKey
+        ? null
+        : body.resend_api_key !== undefined
+        ? body.resend_api_key
+        : existing?.resend_api_key;
       const resendFromEmail = body.resend_from_email !== undefined ? body.resend_from_email : existing?.resend_from_email;
       const destinationEmail = body.destination_email !== undefined ? body.destination_email : existing?.destination_email;
       const notifyNewCountry = body.notify_new_country !== undefined ? (body.notify_new_country ? 1 : 0) : (existing?.notify_new_country ?? 1);
@@ -2145,7 +2268,7 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
            push_enabled = excluded.push_enabled,
            email_enabled = excluded.email_enabled,
            email_provider = excluded.email_provider,
-           resend_api_key = CASE WHEN excluded.resend_api_key IS NOT NULL AND excluded.resend_api_key != '' THEN excluded.resend_api_key ELSE user_notification_settings.resend_api_key END,
+           resend_api_key = ${clearResendKey ? 'NULL' : "CASE WHEN excluded.resend_api_key IS NOT NULL AND excluded.resend_api_key != '' THEN excluded.resend_api_key ELSE user_notification_settings.resend_api_key END"},
            resend_from_email = excluded.resend_from_email,
            destination_email = excluded.destination_email,
            notify_new_country = excluded.notify_new_country,
@@ -2725,10 +2848,18 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
           return errorResponse('INVALID_JSON_BODY', 'El cuerpo de la solicitud no es un JSON válido', 400, undefined, env);
         }
 
-        if (!body.encrypted_item || !body.item_iv) {
+        const isPermissionOnlyOwnerUpdate =
+          isOwner &&
+          !body.encrypted_item &&
+          !body.item_iv &&
+          (body.permissions === 'read' || body.permissions === 'write');
+
+        if (!isPermissionOnlyOwnerUpdate && (!body.encrypted_item || !body.item_iv)) {
           return errorResponse('MISSING_REQUIRED_FIELDS', 'encrypted_item e item_iv son obligatorios', 400, undefined, env);
         }
 
+        const nextEncryptedItem = body.encrypted_item || existing.encrypted_item;
+        const nextItemIv = body.item_iv || existing.item_iv;
         const nextEncryptedKey = body.encrypted_item_key || existing.encrypted_item_key;
         const nextKeyIv = body.key_iv || existing.key_iv;
         const nextPermissions = isOwner && (body.permissions === 'read' || body.permissions === 'write')
@@ -2743,8 +2874,8 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
                  permissions = ?, version = ?, updated_at = unixepoch()
              WHERE id = ?`
           ).bind(
-            body.encrypted_item,
-            body.item_iv,
+            nextEncryptedItem,
+            nextItemIv,
             nextEncryptedKey,
             nextKeyIv,
             nextPermissions,
@@ -2849,6 +2980,13 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
       const sessionError = await checkSessionValidity(request, env, userId);
       if (sessionError) return sessionError;
 
+      let duressBody: { reason?: string; webhook_url?: string } = {};
+      try {
+        duressBody = (await request.json()) as { reason?: string; webhook_url?: string };
+      } catch {
+        // Optional body
+      }
+
       const resolvedDeviceName = parseDeviceName(request.headers.get('User-Agent'));
       const ipCountry = getIpCountry(request) || null;
 
@@ -2868,6 +3006,27 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
         deviceName: resolvedDeviceName,
         ipCountry: ipCountry || undefined,
       });
+
+      // Server-side emergency webhook dispatch (bypasses browser connect-src CSP safely with SSRF guard)
+      if (duressBody.webhook_url && isSafeExternalHttpsUrl(duressBody.webhook_url)) {
+        try {
+          await fetch(duressBody.webhook_url, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'User-Agent': 'RevoltPass-SecurityAlert/2.6.1',
+            },
+            body: JSON.stringify({
+              event: 'SECURITY_HEARTBEAT_CHECK',
+              device: resolvedDeviceName,
+              country: ipCountry || undefined,
+              timestamp: new Date().toISOString(),
+            }),
+          });
+        } catch {
+          // Never reveal or fail duress unlock on webhook network error
+        }
+      }
 
       return jsonResponse({
         success: true,
@@ -3063,10 +3222,10 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
     }
 
     // Endpoint not found
-    return errorResponse('ENDPOINT_NOT_FOUND', `Ruta de API no encontrada: ${request.method} ${path}`, 404);
+    return errorResponse('ENDPOINT_NOT_FOUND', `Ruta de API no encontrada: ${request.method} ${path}`, 404, undefined, env);
 
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Error interno del servidor';
-    return errorResponse('INTERNAL_SERVER_ERROR', message, 500);
+    return errorResponse('INTERNAL_SERVER_ERROR', message, 500, undefined, env);
   }
 }

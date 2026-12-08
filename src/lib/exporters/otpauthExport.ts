@@ -1,10 +1,11 @@
 import type { VaultItem } from '../../types/vault';
+import { sanitizeBase32 } from '../crypto/base32';
 
 /**
- * Extracts the effective Base32 TOTP secret from a VaultItem (either top-level secret or login_data.totp_seed).
+ * Extracts the canonical Base32 TOTP secret from a VaultItem (either top-level secret or login_data.totp_seed).
  */
 export function getEffectiveTotpSecret(item: VaultItem): string {
-  return (item.secret || item.login_data?.totp_seed || '').replace(/\s+/g, '');
+  return sanitizeBase32(item.secret || item.login_data?.totp_seed || '');
 }
 
 /**

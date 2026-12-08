@@ -10,13 +10,15 @@
  * Provides import with comprehensive schema validation and reconciliation (merge or replace).
  */
 
-import type { VaultItem } from '../../types/vault';
-import { encryptVault, decryptVault } from '../crypto/vault';
+import type { Folder, VaultItem } from '../../types/vault';
+import { base64ToBytes, encryptVault, decryptVault } from '../crypto/vault';
+import { deriveMasterKeyDirect, type KdfAlgorithm } from '../crypto/kdfCore';
 
 export interface EncryptedBackupPayload {
   format: 'revolt-pass-backup-encrypted';
   version: number;
   salt: string;
+  kdf_algorithm?: KdfAlgorithm;
   iv: string;
   encryptedBlob: string;
   exported_at: string;
@@ -28,6 +30,7 @@ export interface PlaintextBackupPayload {
   version: number;
   exported_at: string;
   items: VaultItem[];
+  folders?: Array<{ id: string; name: string; created_at: number }>;
 }
 
 /**
@@ -37,7 +40,8 @@ export async function exportEncryptedBackup(
   items: VaultItem[],
   masterKey: CryptoKey,
   salt: string,
-  version = 1
+  version = 1,
+  kdfAlgorithm: KdfAlgorithm = 'argon2id'
 ): Promise<string> {
   const encResult = await encryptVault(items, masterKey, version);
 
@@ -45,6 +49,7 @@ export async function exportEncryptedBackup(
     format: 'revolt-pass-backup-encrypted',
     version,
     salt,
+    kdf_algorithm: kdfAlgorithm,
     iv: encResult.iv,
     encryptedBlob: encResult.encryptedBlob,
     exported_at: new Date().toISOString(),
@@ -57,12 +62,25 @@ export async function exportEncryptedBackup(
 /**
  * Exports vault in plaintext JSON format.
  */
-export function exportPlaintextBackup(items: VaultItem[], version = 1): string {
+export function exportPlaintextBackup(
+  items: VaultItem[],
+  version = 1,
+  folders?: Folder[]
+): string {
   const payload: PlaintextBackupPayload = {
     format: 'revolt-pass-backup-plaintext',
     version,
     exported_at: new Date().toISOString(),
     items,
+    ...(folders && folders.length > 0
+      ? {
+          folders: folders.map((f) => ({
+            id: f.id,
+            name: f.name,
+            created_at: f.created_at,
+          })),
+        }
+      : {}),
   };
 
   return JSON.stringify(payload, null, 2);
@@ -98,17 +116,58 @@ export function detectBackupFormat(jsonString: string): 'encrypted' | 'plaintext
 
 /**
  * Decrypts and imports an encrypted backup file.
+ * First attempts decryption with the active session `masterKey`. If that fails (e.g. backup
+ * came from another account, instance, or prior KDF salt) and `backupPassword` is provided,
+ * derives the backup key from `backupPassword` + `parsed.salt` using `parsed.kdf_algorithm`
+ * (with automatic PBKDF2/Argon2id fallback for legacy backups).
  */
 export async function importEncryptedBackup(
   jsonString: string,
-  masterKey: CryptoKey
+  masterKey: CryptoKey | null,
+  backupPassword?: string
 ): Promise<VaultItem[]> {
   const parsed = JSON.parse(jsonString) as EncryptedBackupPayload;
   if (!parsed.encryptedBlob || !parsed.iv) {
     throw new Error('Invalid encrypted backup format: missing iv or encryptedBlob fields');
   }
 
-  const decryptedItems = await decryptVault(parsed.encryptedBlob, parsed.iv, masterKey);
+  let decryptedItems: VaultItem[];
+  try {
+    if (!masterKey) {
+      throw new Error('NO_ACTIVE_MASTER_KEY');
+    }
+    decryptedItems = await decryptVault(parsed.encryptedBlob, parsed.iv, masterKey);
+  } catch (primaryErr) {
+    if (!backupPassword || !parsed.salt) {
+      const err = new Error('BACKUP_PASSWORD_REQUIRED');
+      (err as Error & { cause?: unknown }).cause = primaryErr;
+      throw err;
+    }
+
+    const saltBytes = base64ToBytes(parsed.salt);
+    const candidates: KdfAlgorithm[] = parsed.kdf_algorithm
+      ? [parsed.kdf_algorithm, parsed.kdf_algorithm === 'argon2id' ? 'pbkdf2' : 'argon2id']
+      : ['argon2id', 'pbkdf2'];
+
+    let recovered: VaultItem[] | null = null;
+    for (const algo of candidates) {
+      try {
+        const derivedKey = await deriveMasterKeyDirect(backupPassword, saltBytes, {
+          algorithm: algo,
+        });
+        recovered = await decryptVault(parsed.encryptedBlob, parsed.iv, derivedKey);
+        break;
+      } catch {
+        // Try next candidate KDF
+      }
+    }
+
+    if (!recovered) {
+      throw new Error('Invalid backup password or corrupted encrypted backup');
+    }
+    decryptedItems = recovered;
+  }
+
   validateItemsSchema(decryptedItems);
   return decryptedItems;
 }
@@ -160,8 +219,24 @@ export function validateItemsSchema(items: unknown): asserts items is VaultItem[
     if (!VALID_VAULT_ITEM_TYPES.has(itemType)) {
       throw new Error(`Invalid item type "${itemType}" at #${i + 1}`);
     }
-    if (!acc.id || typeof acc.id !== 'string' || !acc.issuer || typeof acc.issuer !== 'string') {
+    if (!acc.id || typeof acc.id !== 'string') {
       throw new Error(`Incomplete account #${i + 1} (requires id, issuer, secret)`);
+    }
+    const noteTitle =
+      acc.note_data && typeof acc.note_data === 'object'
+        ? (acc.note_data as Record<string, unknown>).title
+        : undefined;
+    const resolvedIssuer =
+      (typeof acc.issuer === 'string' && acc.issuer.trim()) ||
+      (typeof acc.name === 'string' && acc.name.trim()) ||
+      (typeof noteTitle === 'string' && noteTitle.trim()) ||
+      (typeof acc.account === 'string' && acc.account.trim()) ||
+      '';
+    if (!resolvedIssuer) {
+      throw new Error(`Incomplete account #${i + 1} (requires id, issuer, secret)`);
+    }
+    if (typeof acc.issuer !== 'string' || !acc.issuer.trim()) {
+      acc.issuer = resolvedIssuer;
     }
     if (itemType === 'totp' && (!acc.secret || typeof acc.secret !== 'string')) {
       throw new Error(`Incomplete account #${i + 1} (requires id, issuer, secret)`);

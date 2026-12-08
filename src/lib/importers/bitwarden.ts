@@ -9,11 +9,30 @@ interface BitwardenJsonItem {
   name?: string;
   notes?: string | null;
   favorite?: boolean;
+  fields?: Array<{ name?: string | null; value?: string | null; type?: number }>;
   login?: {
     username?: string | null;
     password?: string | null;
     totp?: string | null;
     uris?: Array<{ uri?: string | null }>;
+  };
+  card?: {
+    cardholderName?: string | null;
+    number?: string | null;
+    brand?: string | null;
+    expMonth?: string | null;
+    expYear?: string | null;
+    code?: string | null;
+  };
+  identity?: {
+    firstName?: string | null;
+    lastName?: string | null;
+    email?: string | null;
+    phone?: string | null;
+    address1?: string | null;
+    passportNumber?: string | null;
+    licenseNumber?: string | null;
+    ssn?: string | null;
   };
 }
 
@@ -41,10 +60,20 @@ function attachLoginOriginalItem(
     urls?: string[];
     notes?: string;
     pinned?: boolean;
+    customFields?: Array<{ id: string; name: string; value: string; is_secret?: boolean }>;
   }
 ): ImportedAccount {
-  if (!opts.password) return acc;
+  const hasLoginMaterial = Boolean(
+    opts.password || (opts.urls && opts.urls.length > 0) || (opts.customFields && opts.customFields.length > 0)
+  );
+  if (!hasLoginMaterial) return acc;
   const now = Date.now();
+  const resolvedAlgorithm =
+    acc.algorithm === 'SHA256'
+      ? 'SHA256'
+      : acc.algorithm === 'SHA512'
+      ? 'SHA512'
+      : 'SHA1';
   return {
     ...acc,
     notes: opts.notes || acc.notes,
@@ -57,14 +86,15 @@ function attachLoginOriginalItem(
       secret: acc.secret,
       digits: acc.digits === 8 ? 8 : 6,
       period: acc.period || 30,
-      algorithm: acc.algorithm === 'SHA256' ? 'SHA256' : 'SHA1',
+      algorithm: resolvedAlgorithm,
       notes: opts.notes || acc.notes,
       pinned: opts.pinned ?? acc.pinned,
       login_data: {
         username: opts.username || acc.name,
-        password: opts.password,
+        password: opts.password || '',
         urls: opts.urls && opts.urls.length > 0 ? opts.urls : undefined,
         totp_seed: acc.secret || undefined,
+        custom_fields: opts.customFields && opts.customFields.length > 0 ? opts.customFields : undefined,
       },
       created_at: now,
       updated_at: now,
@@ -110,6 +140,108 @@ function parseBitwardenJson(jsonContent: string): ImportResult {
       .filter((u): u is string => Boolean(u));
     const notes = item?.notes || undefined;
     const pinned = Boolean(item?.favorite);
+    const customFields = (item?.fields || [])
+      .filter((f) => f?.name || f?.value)
+      .map((f) => ({
+        id: crypto.randomUUID(),
+        name: f.name || '',
+        value: f.value || '',
+        is_secret: f.type === 1,
+      }));
+
+    // Card (type === 3)
+    if (item?.type === 3 && item.card) {
+      const now = Date.now();
+      const brandRaw = (item.card.brand || '').toLowerCase();
+      const brand: 'visa' | 'mastercard' | 'amex' | 'discover' | 'other' =
+        brandRaw.includes('visa')
+          ? 'visa'
+          : brandRaw.includes('master')
+          ? 'mastercard'
+          : brandRaw.includes('amex') || brandRaw.includes('american')
+          ? 'amex'
+          : brandRaw.includes('discover')
+          ? 'discover'
+          : 'other';
+      accounts.push({
+        name: item.card.cardholderName || itemName,
+        issuer: itemName,
+        secret: '',
+        type: 'totp',
+        algorithm: 'SHA1',
+        digits: 6,
+        period: 30,
+        platform: 'bitwarden',
+        notes,
+        pinned,
+        originalVaultItem: {
+          id: crypto.randomUUID(),
+          type: 'card',
+          issuer: itemName,
+          account: item.card.cardholderName || itemName,
+          secret: '',
+          digits: 6,
+          period: 30,
+          algorithm: 'SHA1',
+          notes,
+          pinned,
+          card_data: {
+            cardholder_name: item.card.cardholderName || undefined,
+            card_number: item.card.number || undefined,
+            brand,
+            exp_month: item.card.expMonth || undefined,
+            exp_year: item.card.expYear || undefined,
+            cvv: item.card.code || undefined,
+          },
+          created_at: now,
+          updated_at: now,
+        },
+      });
+      continue;
+    }
+
+    // Identity (type === 4)
+    if (item?.type === 4 && item.identity) {
+      const now = Date.now();
+      const fullName = [item.identity.firstName, item.identity.lastName].filter(Boolean).join(' ');
+      accounts.push({
+        name: item.identity.email || fullName || itemName,
+        issuer: itemName,
+        secret: '',
+        type: 'totp',
+        algorithm: 'SHA1',
+        digits: 6,
+        period: 30,
+        platform: 'bitwarden',
+        notes,
+        pinned,
+        originalVaultItem: {
+          id: crypto.randomUUID(),
+          type: 'identity',
+          issuer: itemName,
+          account: item.identity.email || fullName || itemName,
+          secret: '',
+          digits: 6,
+          period: 30,
+          algorithm: 'SHA1',
+          notes,
+          pinned,
+          identity_data: {
+            first_name: item.identity.firstName || undefined,
+            last_name: item.identity.lastName || undefined,
+            id_number: item.identity.ssn || undefined,
+            passport_number: item.identity.passportNumber || undefined,
+            license_number: item.identity.licenseNumber || undefined,
+            email: item.identity.email || undefined,
+            phone: item.identity.phone || undefined,
+            address: item.identity.address1 || undefined,
+          },
+          created_at: now,
+          updated_at: now,
+        },
+      });
+      continue;
+    }
 
     // Secure Note (type === 2)
     if (item?.type === 2 && notes) {
@@ -149,8 +281,8 @@ function parseBitwardenJson(jsonContent: string): ImportResult {
 
     const totpField = item?.login?.totp;
     if (!totpField || typeof totpField !== 'string' || !totpField.trim()) {
-      // Import as Login if password is present
-      if (password) {
+      // Import as Login if password, username, or URLs are present
+      if (password || username || urls.length > 0) {
         const baseAcc: ImportedAccount = {
           name: username || itemName,
           issuer: itemName,
@@ -161,7 +293,16 @@ function parseBitwardenJson(jsonContent: string): ImportResult {
           period: 30,
           platform: 'bitwarden',
         };
-        accounts.push(attachLoginOriginalItem(baseAcc, { username, password, urls, notes, pinned }));
+        accounts.push(
+          attachLoginOriginalItem(baseAcc, {
+            username,
+            password,
+            urls,
+            notes,
+            pinned,
+            customFields,
+          })
+        );
       }
       continue;
     }

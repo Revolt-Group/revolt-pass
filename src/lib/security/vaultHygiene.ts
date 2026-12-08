@@ -158,7 +158,8 @@ export function evaluateVaultHygiene(
         descParams: { issuer: item.issuer || item.account, length: cleanSecret.length },
         actionType: 'open_item',
       });
-    } else if (
+    }
+    if (
       (item.type || 'totp') === 'login' &&
       item.login_data?.password &&
       item.login_data.password.length > 0 &&

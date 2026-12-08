@@ -5,6 +5,8 @@ interface AegisEntry {
   type: string;
   name?: string;
   issuer?: string;
+  note?: string;
+  favorite?: boolean;
   info?: {
     secret?: string;
     algo?: string;
@@ -89,6 +91,12 @@ export function parseAegisExport(jsonContent: string): ImportResult {
       algoRaw === 'SHA256' ? 'SHA256' : algoRaw === 'SHA512' ? 'SHA512' : 'SHA1';
 
     const type: 'totp' | 'hotp' = entry.type?.toLowerCase() === 'hotp' ? 'hotp' : 'totp';
+    if (type === 'hotp') {
+      warnings.push(
+        `Entrada #${i + 1} ("${entry.name || entry.issuer || 'Sin nombre'}"): HOTP basado en contador no soportado; omitida para evitar códigos inválidos.`
+      );
+      continue;
+    }
     const digits = entry.info?.digits === 8 ? 8 : 6;
     const period = entry.info?.period || 30;
 
@@ -101,6 +109,8 @@ export function parseAegisExport(jsonContent: string): ImportResult {
       digits,
       period,
       counter: entry.info?.counter,
+      notes: entry.note || undefined,
+      pinned: Boolean(entry.favorite) || undefined,
       platform: 'aegis',
     });
   }

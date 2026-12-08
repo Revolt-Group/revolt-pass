@@ -118,4 +118,21 @@ describe('RFC 6238 TOTP Engine', () => {
     expect(() => parseOtpAuthUri('https://example.com')).toThrowError(/Invalid URI format/);
     expect(() => parseOtpAuthUri('otpauth://totp/GitHub:user?digits=6')).toThrowError(/required "secret" parameter/);
   });
+
+  it('supports RFC 6238 SHA512 TOTP generation and otpauth:// parsing (v2.6.1)', async () => {
+    const uri =
+      'otpauth://totp/Enterprise:admin%40corp.test?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNA&issuer=Enterprise&digits=8&period=30&algorithm=SHA512';
+    const parsed = parseOtpAuthUri(uri);
+    expect(parsed.algorithm).toBe('SHA512');
+    expect(parsed.digits).toBe(8);
+
+    // RFC 6238 Appendix B test vector for SHA-512 at T = 59s -> 90693936
+    const code = await generateTotp(parsed.secret ?? '', {
+      algorithm: 'SHA512',
+      digits: 8,
+      period: 30,
+      timestampSeconds: 59,
+    });
+    expect(code).toBe('90693936');
+  });
 });

@@ -4,6 +4,7 @@
  * zero `console.log` calls and zero external runtime dependencies.
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import readline from 'node:readline';
 import {
@@ -83,6 +84,27 @@ function getPlatformLabel(platform: NodeJS.Platform): string {
   return 'Linux';
 }
 
+function generateCliPassword(length = 24): string {
+  const lower = 'abcdefghijkmnopqrstuvwxyz';
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const digits = '23456789';
+  const symbols = '!@#$%^&*()-_=+[]{}';
+  const all = lower + upper + digits + symbols;
+  const pick = (charset: string): string => charset[crypto.randomInt(charset.length)];
+
+  const chars = [pick(lower), pick(upper), pick(digits), pick(symbols)];
+  while (chars.length < length) {
+    chars.push(pick(all));
+  }
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(i + 1);
+    const tmp = chars[i];
+    chars[i] = chars[j];
+    chars[j] = tmp;
+  }
+  return chars.join('');
+}
+
 async function defaultReadPassword(promptLabel: string, fromStdin: boolean): Promise<string> {
   if (fromStdin || !process.stdin.isTTY) {
     const chunks: Buffer[] = [];
@@ -93,46 +115,75 @@ async function defaultReadPassword(promptLabel: string, fromStdin: boolean): Pro
   }
 
   return new Promise<string>((resolve) => {
-    process.stderr.write(promptLabel);
-    const rl = readline.createInterface({
-      input: process.stdin,
-      output: process.stderr,
-      terminal: true,
-    });
     const stdin = process.stdin;
     const prevRaw = stdin.isRaw;
+    process.stderr.write(promptLabel);
     if (typeof stdin.setRawMode === 'function') {
       stdin.setRawMode(true);
     }
+    stdin.resume();
 
     let password = '';
-    const onData = (buf: Buffer): void => {
-      const ch = buf.toString('utf8');
-      if (ch === '\r' || ch === '\n') {
-        cleanup();
-        process.stderr.write('\n');
-        resolve(password);
-      } else if (ch === '\u0003') {
-        cleanup();
-        process.stderr.write('\n');
-        process.exit(130);
-      } else if (ch === '\u007f' || ch === '\b') {
-        password = password.slice(0, -1);
-      } else {
-        password += ch;
-      }
-    };
-
     const cleanup = (): void => {
       stdin.off('data', onData);
       if (typeof stdin.setRawMode === 'function') {
         stdin.setRawMode(Boolean(prevRaw));
       }
-      rl.close();
+      stdin.pause();
+    };
+
+    const onData = (buf: Buffer): void => {
+      const text = buf.toString('utf8');
+      for (const ch of text) {
+        if (ch === '\r' || ch === '\n') {
+          cleanup();
+          process.stderr.write('\n');
+          resolve(password);
+          return;
+        }
+        if (ch === '\u0003') {
+          cleanup();
+          process.stderr.write('\n');
+          process.exit(130);
+        }
+        if (ch === '\u007f' || ch === '\b') {
+          password = Array.from(password).slice(0, -1).join('');
+        } else if (ch >= ' ') {
+          password += ch;
+        }
+      }
     };
 
     stdin.on('data', onData);
   });
+}
+
+let confirmPromptMutex: Promise<void> = Promise.resolve();
+
+async function defaultConfirmPrompt(question: string): Promise<boolean> {
+  let release!: () => void;
+  const prev = confirmPromptMutex;
+  confirmPromptMutex = new Promise<void>((res) => {
+    release = res;
+  });
+  await prev;
+  try {
+    if (!process.stdin.isTTY) return false;
+    return await new Promise<boolean>((resolve) => {
+      const rl = readline.createInterface({
+        input: process.stdin,
+        output: process.stderr,
+        terminal: true,
+      });
+      rl.question(question, (answer) => {
+        rl.close();
+        const normalized = answer.trim().toLowerCase();
+        resolve(normalized === 'y' || normalized === 'yes');
+      });
+    });
+  } finally {
+    release();
+  }
 }
 
 async function resolveActiveContext(params: {
@@ -266,6 +317,11 @@ export async function runCli(
         platformLabel: getPlatformLabel(platform),
         fetchImpl,
       });
+
+      // Purge previous user's keychain entry when switching accounts
+      if (existingCache && existingCache.user_id && existingCache.user_id !== auth.cache.user_id) {
+        await clearUnlockedSession(keychain, existingCache.user_id).catch(() => false);
+      }
 
       saveCliVaultCache(homeDir, auth.cache);
       const ttlMinutes = parsed.flags.ttl ?? DEFAULT_SESSION_TTL_MINUTES;
@@ -592,7 +648,28 @@ export async function runCli(
     }
 
     // -----------------------------------------------------------------------
-    // rpctl share <item> --to <@username> [--permissions read|write]
+    // rpctl gen [--length <8..128>] [--raw] [--clip-ttl <s>] [--json]
+    // -----------------------------------------------------------------------
+    if (parsed.command === 'gen') {
+      const length = parsed.flags.length ?? 24;
+      const generated = generateCliPassword(length);
+
+      if (parsed.flags.raw) {
+        io.stdout(`${generated}\n`);
+        return 0;
+      }
+      if (parsed.flags.json) {
+        io.stdout(`${JSON.stringify({ password: generated, length }, null, 2)}\n`);
+        return 0;
+      }
+      const clipTtl = parsed.flags.clipTtl ?? DEFAULT_CLI_CLIPBOARD_TTL_SECONDS;
+      await clipboard.copySecret(generated, clipTtl);
+      io.stdout(`Generated ${length}-character password and copied to clipboard. Auto-clearing in ${clipTtl}s.\n`);
+      return 0;
+    }
+
+    // -----------------------------------------------------------------------
+    // rpctl share <item> --to <@username> [--permissions read|write] [--fingerprint <fp>]
     // -----------------------------------------------------------------------
     if (parsed.command === 'share') {
       const query = parsed.positionals[0];
@@ -626,6 +703,7 @@ export async function runCli(
         item,
         recipientUsername: recipient,
         permissions: parsed.flags.permissions ?? 'read',
+        expectedFingerprint: parsed.flags.fingerprint,
         platformLabel: getPlatformLabel(platform),
         fetchImpl,
       });
@@ -795,14 +873,10 @@ export async function runCli(
         const confirmSign: ConfirmSignCallback | undefined =
           deps.confirmSign ??
           (parsed.flags.confirm
-            ? async (info) => {
-                if (!process.stdin.isTTY) return false;
-                const answer = await readPassword(
-                  `Allow SSH signature with "${info.comment}" (${info.fingerprint})? [y/N]: `,
-                  false
-                );
-                return answer.trim().toLowerCase() === 'y' || answer.trim().toLowerCase() === 'yes';
-              }
+            ? async (info) =>
+                defaultConfirmPrompt(
+                  `Allow SSH signature with "${info.comment}" (${info.fingerprint})? [y/N]: `
+                )
             : undefined);
 
         const agent = new SshAgentServer({
@@ -814,7 +888,12 @@ export async function runCli(
           },
         });
 
-        const { loaded, skipped } = await agent.loadFromVaultItems(items);
+        const { loaded, skipped, skippedReasons } = await agent.loadFromVaultItems(items);
+        if (skippedReasons.length > 0) {
+          for (const reason of skippedReasons) {
+            io.stderr(`Warning: skipped SSH key — ${reason}\n`);
+          }
+        }
         await agent.start();
 
         const exportHint = platform === 'win32'

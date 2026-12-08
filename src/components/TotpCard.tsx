@@ -32,6 +32,8 @@ const AccountQrModal = lazy(() =>
 interface TotpCardProps {
   item: VaultItem;
   viewMode?: 'grid' | 'list';
+  clipboardClearMs?: number;
+  folderName?: string;
   onTogglePin: (id: string) => void;
   onDelete: (id: string) => void;
   onToggleRecoveryCode: (id: string, codeIndex: number) => void;
@@ -42,13 +44,17 @@ interface TotpCardProps {
 export function TotpCard({
   item,
   viewMode = 'grid',
+  clipboardClearMs = 45000,
+  folderName,
   onTogglePin,
   onDelete,
   onToggleRecoveryCode,
   onEdit,
   onShare,
 }: TotpCardProps) {
-  const { t } = useTranslation();
+  const { t, lang } = useTranslation();
+  const isReadOnlyShared =
+    Boolean(item.shared_meta?.is_received) && item.shared_meta?.permissions === 'read';
   const [token, setToken] = useState<string>('------');
   const [remaining, setRemaining] = useState<number>(30);
   const [progress, setProgress] = useState<number>(1);
@@ -94,7 +100,7 @@ export function TotpCard({
   // Copy main TOTP code
   const handleCopyToken = async () => {
     if (token === '------' || token === 'ERROR') return;
-    await copyToClipboardSecurely(token, 45000);
+    await copyToClipboardSecurely(token, clipboardClearMs);
 
     if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
       try {
@@ -109,7 +115,7 @@ export function TotpCard({
 
   // Copy individual recovery code
   const handleCopyRecoveryCode = async (code: string, idx: number) => {
-    await copyToClipboardSecurely(code, 45000);
+    await copyToClipboardSecurely(code, clipboardClearMs);
     setCopiedCodeIdx(idx);
     toast.success(t('totpCard.copyRecoverySuccess'));
     setTimeout(() => setCopiedCodeIdx(null), 1500);
@@ -117,7 +123,7 @@ export function TotpCard({
 
   // Copy Base32 secret
   const handleCopyBase32 = async () => {
-    await copyToClipboardSecurely(item.secret, 45000);
+    await copyToClipboardSecurely(item.secret, clipboardClearMs);
     toast.success(t('totpCard.copySecretSuccess'));
   };
 
@@ -150,6 +156,7 @@ export function TotpCard({
       <DropdownMenu.Trigger asChild>
         <button
           type="button"
+          aria-label={lang === 'en' ? `Options for ${item.issuer}` : `Opciones de ${item.issuer}`}
           className="p-1.5 rounded-md text-zinc-500 hover:text-zinc-300 hover:bg-white/[0.06] transition-colors"
         >
           <MoreVertical className="w-3.5 h-3.5" />
@@ -162,20 +169,22 @@ export function TotpCard({
           sideOffset={4}
           className="w-48 rounded-lg bg-[#0f1013] border border-white/[0.1] p-1 shadow-2xl z-50 text-xs text-zinc-300 hairline-top"
         >
-          <DropdownMenu.Item
-            onClick={() => onEdit?.(item)}
-            className="flex items-center gap-2 px-2.5 py-1.5 rounded-md hover:bg-white/[0.06] hover:text-white cursor-pointer outline-none transition-colors"
-          >
-            <Edit3 className="w-3.5 h-3.5 text-zinc-400" />
-            {t('totpCard.editCodes')}
-          </DropdownMenu.Item>
+          {!isReadOnlyShared && (
+            <DropdownMenu.Item
+              onClick={() => onEdit?.(item)}
+              className="flex items-center gap-2 px-2.5 py-1.5 rounded-md hover:bg-white/[0.06] hover:text-white cursor-pointer outline-none transition-colors"
+            >
+              <Edit3 className="w-3.5 h-3.5 text-zinc-400" />
+              {t('totpCard.editCodes')}
+            </DropdownMenu.Item>
+          )}
 
           <DropdownMenu.Item
             onClick={() => setShowQrModal(true)}
             className="flex items-center gap-2 px-2.5 py-1.5 rounded-md hover:bg-white/[0.06] hover:text-white cursor-pointer outline-none transition-colors"
           >
             <QrCode className="w-3.5 h-3.5 text-blue-400" />
-            {t('accountQr.viewButton') || 'Ver Código QR'}
+            {t('accountQr.viewButton')}
           </DropdownMenu.Item>
 
           {onShare && !item.shared_meta?.is_received && (
@@ -184,7 +193,7 @@ export function TotpCard({
               className="flex items-center gap-2 px-2.5 py-1.5 rounded-md hover:bg-white/[0.06] hover:text-white cursor-pointer outline-none transition-colors"
             >
               <Share2 className="w-3.5 h-3.5 text-indigo-400" />
-              <span>Compartir con...</span>
+              <span>{lang === 'en' ? 'Share with...' : 'Compartir con...'}</span>
             </DropdownMenu.Item>
           )}
 
@@ -203,7 +212,11 @@ export function TotpCard({
             className="flex items-center gap-2 px-2.5 py-1.5 rounded-md hover:bg-rose-500/10 text-rose-400 hover:text-rose-300 cursor-pointer outline-none transition-colors"
           >
             <Trash2 className="w-3.5 h-3.5" />
-            {t('totpCard.deleteAccount')}
+            {item.shared_meta?.is_received
+              ? lang === 'en'
+                ? 'Remove shared item'
+                : 'Quitar compartido'
+              : t('totpCard.deleteAccount')}
           </DropdownMenu.Item>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
@@ -225,24 +238,30 @@ export function TotpCard({
           <div className="flex items-center gap-3 min-w-0 flex-1">
             <BrandIcon issuer={item.issuer} iconUrl={item.icon_url} size={32} className="shrink-0" />
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <span className="font-medium text-xs text-white truncate">
                   {item.issuer}
                 </span>
                 {item.pinned && (
-                  <span className="text-[10px] font-mono text-zinc-400 bg-white/[0.04] border border-white/[0.08] px-1 py-0.2 rounded">
+                  <span className="text-[10px] font-mono text-zinc-400 bg-white/[0.04] border border-white/[0.08] px-1 py-0.2 rounded shrink-0">
                     PIN
                   </span>
                 )}
+                {item.shared_meta?.is_received && (
+                  <span className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-medium bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 shrink-0">
+                    <Share2 className="w-2.5 h-2.5" />
+                    @{item.shared_meta.owner_username}
+                  </span>
+                )}
               </div>
-              <p className="text-[11px] text-zinc-400 truncate max-w-[200px]" title={item.account}>
+              <p className="text-[11px] text-zinc-400 truncate max-w-[140px] sm:max-w-[240px]" title={item.account}>
                 {item.account}
               </p>
             </div>
           </div>
 
           {/* Right: Code + Timer + Actions */}
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             {/* Token Box */}
             <button
               type="button"
@@ -286,6 +305,7 @@ export function TotpCard({
             <button
               type="button"
               onClick={() => onTogglePin(item.id)}
+              aria-label={item.pinned ? t('totpCard.unpinAccount') : t('totpCard.pinAccount')}
               className={`p-1 rounded-md transition-colors ${
                 item.pinned
                   ? 'text-white bg-white/[0.08]'
@@ -301,11 +321,15 @@ export function TotpCard({
           </div>
         </div>
 
-        <AccountQrModal
-          isOpen={showQrModal}
-          onClose={() => setShowQrModal(false)}
-          item={item}
-        />
+        {showQrModal && (
+          <Suspense fallback={null}>
+            <AccountQrModal
+              isOpen={showQrModal}
+              onClose={() => setShowQrModal(false)}
+              item={item}
+            />
+          </Suspense>
+        )}
       </>
     );
   }
@@ -367,13 +391,15 @@ export function TotpCard({
         </div>
 
         {/* TOTP Code Display and Timer */}
-        <div
+        <button
+          type="button"
           onClick={handleCopyToken}
-          className="group/code relative flex items-center justify-between p-3 rounded-lg bg-[#08090a] border border-white/[0.08] hover:border-white/20 cursor-pointer transition-colors active:scale-[0.99] select-none"
+          aria-label={t('totpCard.clickToCopy')}
+          className="group/code relative w-full text-left flex items-center justify-between p-3 rounded-lg bg-[#08090a] border border-white/[0.08] hover:border-white/20 cursor-pointer transition-colors active:scale-[0.99] select-none focus:outline-none focus-visible:ring-1 focus-visible:ring-white/40"
           title={t('totpCard.clickToCopy')}
         >
           <div className="flex flex-col min-w-0 mr-2">
-            <span className="font-mono text-xl sm:text-2xl font-bold tracking-wider text-white group-hover/code:text-zinc-200 transition-colors truncate">
+            <span className="font-mono text-xl sm:text-2xl font-bold tracking-wider text-white group-hover/code:text-zinc-200 transition-colors truncate tabular-nums">
               {formattedToken}
             </span>
             <span className="text-[10px] text-zinc-500 flex items-center gap-1 mt-0.5 font-mono">
@@ -420,12 +446,17 @@ export function TotpCard({
               {isCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
             </div>
           </div>
-        </div>
+        </button>
 
-        {/* Optional tags */}
-        {item.tags && item.tags.length > 0 && (
+        {/* Optional folder & tags */}
+        {(folderName || (item.tags && item.tags.length > 0)) && (
           <div className="flex flex-wrap gap-1.5 mt-2.5">
-            {item.tags.map((tag) => (
+            {folderName && (
+              <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-blue-500/10 text-blue-300 border border-blue-500/20">
+                {folderName}
+              </span>
+            )}
+            {item.tags?.map((tag) => (
               <span
                 key={tag}
                 className="px-2 py-0.5 rounded text-[10px] font-mono bg-white/[0.04] text-zinc-300 border border-white/[0.08]"
@@ -438,7 +469,7 @@ export function TotpCard({
       </div>
 
       {/* Quick button to add backup codes if none exist */}
-      {(!item.recovery_codes || item.recovery_codes.length === 0) && (
+      {!isReadOnlyShared && (!item.recovery_codes || item.recovery_codes.length === 0) && (
         <div className="mt-3 pt-2.5 border-t border-white/[0.06] flex items-center justify-between">
           <button
             type="button"

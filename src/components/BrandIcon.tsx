@@ -56,17 +56,17 @@ const COMMON_BRAND_SLUGS: Record<string, string> = {
  * Extracts provider initials (1-2 characters).
  */
 function getInitials(name: string): string {
-  const words = name.trim().split(/\s+/);
+  const words = name.trim().split(/\s+/).filter(Boolean);
   if (words.length >= 2) {
     return (words[0][0] + words[1][0]).toUpperCase();
   }
-  return name.slice(0, 2).toUpperCase() || 'RP';
+  return name.trim().slice(0, 2).toUpperCase() || 'RP';
 }
 
 export function BrandIcon({ issuer, iconUrl, size = 36, className = '' }: BrandIconProps) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
 
-  const cleanName = (issuer || 'Vault').trim();
+  const cleanName = (issuer || 'Vault').trim() || 'Vault';
   const normalizedKey = cleanName.toLowerCase();
   const slug = COMMON_BRAND_SLUGS[normalizedKey] || normalizedKey.replace(/[^a-z0-9]/g, '');
 
@@ -85,7 +85,7 @@ export function BrandIcon({ issuer, iconUrl, size = 36, className = '' }: BrandI
           fontSize: `${Math.max(10, Math.floor(size * 0.36))}px`,
         }}
         title={cleanName}
-        aria-label={cleanName}
+        aria-hidden="true"
       >
         {initials}
       </div>
@@ -99,10 +99,12 @@ export function BrandIcon({ issuer, iconUrl, size = 36, className = '' }: BrandI
         width: `${size}px`,
         height: `${size}px`,
       }}
+      aria-hidden="true"
     >
       <img
         src={effectiveIconUrl}
-        alt={cleanName}
+        alt=""
+        referrerPolicy="no-referrer"
         loading="lazy"
         className="w-full h-full object-contain rounded filter contrast-125"
         onError={() => setFailedUrl(effectiveIconUrl)}

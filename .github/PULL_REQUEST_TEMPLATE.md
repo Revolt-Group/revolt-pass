@@ -1,4 +1,4 @@
-﻿## Descripción
+## Descripción
 
 <!-- Explicá brevemente qué cambia este PR y por qué -->
 

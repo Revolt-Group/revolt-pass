@@ -10,7 +10,7 @@ import {
   deriveAuthKey,
   deriveMasterKeyDirect,
   type KdfAlgorithm,
-} from '../crypto/kdf.ts';
+} from '../crypto/kdfCore.ts';
 import {
   base64ToBytes,
   decryptVault,
@@ -631,6 +631,7 @@ export interface ShareCliItemOptions {
   item: VaultItem;
   recipientUsername: string;
   permissions: SharedItemPermission;
+  expectedFingerprint?: string;
   platformLabel?: string;
   fetchImpl?: CliFetchFn;
 }
@@ -749,6 +750,16 @@ export async function shareCliVaultItem(
 
   const recipientPublicKey = await importECDHPublicKey(recipientPubSpki);
   const recipientFingerprint = await computeECDHPublicKeyFingerprint(recipientPubSpki);
+
+  if (options.expectedFingerprint) {
+    const normExpected = options.expectedFingerprint.replace(/[^0-9a-fA-F]/g, '').toLowerCase();
+    const normActual = recipientFingerprint.replace(/[^0-9a-fA-F]/g, '').toLowerCase();
+    if (!normExpected || normExpected !== normActual) {
+      throw new Error(
+        `Recipient ECDH fingerprint mismatch! Expected "${options.expectedFingerprint}", got "${recipientFingerprint}". Aborting share.`
+      );
+    }
+  }
 
   const sharedPkg = await encryptSharedItem(
     options.item,

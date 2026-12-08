@@ -4,7 +4,7 @@
 | Metadata | Detail |
 | :--- | :--- |
 | **Identificador de Documento / Document Identifier** | `RP-SEC-003` |
-| **Version** | `2.6.0-PROD` |
+| **Version** | `2.6.1-PROD` |
 | **Status** | Approved / Cryptographic Grade Security Specification |
 | **Frameworks & Standards** | OWASP ASVS v4.0, NIST SP 800-63B, RFC 6238, RFC 5869, RFC 9106 (Argon2), RFC 8291, RFC 8292, W3C WebAuthn Level 3 |
 | **Production Domain** | `https://<your-domain-or-subdomain>.workers.dev` |
@@ -288,7 +288,7 @@ In garbage-collected browser environments, guaranteed memory wiping poses unique
 The Worker and response headers emitted by Cloudflare for the subdomain `https://<your-domain-or-subdomain>.workers.dev` apply the following canonical directive:
 
 ```http
-Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://cdn.simpleicons.org; connect-src 'self'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self';
+Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://cdn.simpleicons.org; connect-src 'self'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self';
 Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
 X-Content-Type-Options: nosniff
 X-Frame-Options: DENY
@@ -371,8 +371,8 @@ Milestones v2.5 and v2.5.1 introduce asymmetric cross-account secret sharing, mu
 
 ### 3.8 Supply-Chain Security & Continuous Dependency Auditing (`v2.5.2`)
 To prevent supply-chain compromises across build tooling and transitive packages:
-* **Zero Known Vulnerabilities (`pnpm audit`):** As of `v2.5.2`, the entire dependency graph maintains **0 known vulnerabilities** (remediating all 48 prior findings via upgraded `devDependencies` — `vite ^8.4.0`, `vitest ^5.1.2`, `happy-dom ^21.0.4`, `wrangler ^4.169.1`, `sharp ^0.35.6` — and transitive security `pnpm.overrides`).
-* **Mandatory CI Audit Gate (`.github/workflows/ci.yml`):** Every push and pull request targeting `main` enforces `pnpm audit --audit-level=moderate` alongside `pnpm lint` (`oxlint`, 0 errors/warnings), `pnpm typecheck`, `pnpm test:coverage`, `pnpm build`, `pnpm build:extension`, and `pnpm build:cli` (0 warnings).
+* **Zero Known Vulnerabilities (`pnpm audit`):** As of `v2.5.2` (further hardened in `v2.6.1` with `ws >= 8.23.0` and `terser >= 5.51.3` overrides), the entire dependency graph maintains **0 known vulnerabilities**.
+* **Mandatory CI Audit Gate (`.github/workflows/ci.yml`):** Every push and pull request targeting `main` enforces `pnpm audit --audit-level=moderate` alongside `pnpm lint` (`oxlint`, 132 files, 0 errors/warnings), `pnpm typecheck` (including `tsconfig.test.json`), `pnpm test:coverage` (233/233 passing tests across 31 files), `pnpm build`, `pnpm build:extension`, `pnpm build:cli`, and `pnpm release:dry-run`.
 
 ---
 
@@ -382,5 +382,6 @@ Extending Revolt Pass to terminal and OS IPC surfaces strictly preserves Zero-Kn
 2. **Ephemeral OS Keychain Custody Without `argv` Exposure (`keychain.ts`):** All interactions with **Windows Credential Manager** (`Advapi32.dll` via PowerShell), **macOS Keychain** (`/usr/bin/security -i`), and **Linux Secret Service** (`secret-tool`) transmit secrets strictly over `stdin` (never via `argv` visible in process listings), enforce strict TTLs (30 min default), auto-purge expired entries, and zeroize buffers (`fill(0)`).
 3. **Hardened Subprocess Execution (`rpctl run`, `processRunner.ts`):** Spawns child commands with `shell: false` to prevent shell injection, injects `rp://<item>/<field>` values solely into child process memory (zero `.env` files on disk), strips internal `REVOLT_PASS_*` variables before `spawn`, supports live `[REDACTED:rpctl]` scrubbing on `stdout`/`stderr` (`--mask`), and clears references in `finally`.
 4. **SHA-256 Guarded Clipboard (`clipboard.ts`):** Spawns a detached wipe worker (`45s` default) that clears the clipboard only when the current SHA-256 hash matches the copied secret.
-5. **SSH Agent IPC Isolation & Hardening (`sshWire.ts`, `sshKeyCrypto.ts`, `sshAgentServer.ts`):** Binds strictly to a user-scoped IPC channel (`0o600` Unix socket on Linux/macOS, `\\.\pipe\revolt-pass-ssh-agent-<user>` Named Pipe on Windows), enforces a `256 KiB` anti-DoS frame cap (`MAX_SSH_AGENT_FRAME_BYTES`), protects `SSH_AGENTC_LOCK`/`UNLOCK` with `scrypt` + `timingSafeEqual`, supports interactive `--confirm`, configurable `--ttl` auto-lock (15 min default), and RAM zeroization of private key buffers.
+5. **SSH Agent IPC Isolation & Hardening (`sshWire.ts`, `sshKeyCrypto.ts`, `sshAgentServer.ts`):** Binds strictly to a user-scoped IPC channel (`0o600` Unix socket on Linux/macOS, `\\.\pipe\revolt-pass-ssh-agent-<user>` Named Pipe on Windows), processes frames via a sequential IPC queue under a `256 KiB` anti-DoS cap (`MAX_SSH_AGENT_FRAME_BYTES`), supports pure-TS `bcrypt_pbkdf` + AES-CTR/CBC/GCM decryption for passphrase-protected OpenSSH keys (`v2.6.1`), protects `SSH_AGENTC_LOCK`/`UNLOCK` with `scrypt` + `timingSafeEqual` while preserving `--ttl`, supports interactive `--confirm`, configurable auto-lock, and RAM zeroization of private key buffers.
+6. **Edge Anti-SSRF, Session Isolation & Resilience Hardening (`v2.6.1`):** Enforces strict anti-SSRF HTTPS validation in `POST /api/notifications/push-subscribe` (with per-user ownership check) and server-side proxying of `webhook_url` in `POST /api/security/duress-alert`; full HTML escaping in `src/worker/email.ts`; `device_name` session isolation between PWA and MV3 extension; `403 PASSKEY_REVOKED` blocking resurrection of revoked passkeys; deferred session token rotation after `400`/`404`/`409` checks in `PUT /api/vault` and `restore`; 5-attempt PIN lockout (`PIN_LOCKED_OUT`) and multi-tenant PaaS public suffix isolation in the MV3 extension.
 

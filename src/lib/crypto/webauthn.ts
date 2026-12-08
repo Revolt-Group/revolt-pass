@@ -149,7 +149,7 @@ export async function verifyPlatformPasskey(credentialId: string): Promise<boole
         transports: ['internal', 'usb', 'nfc', 'ble'],
       },
     ],
-    userVerification: 'preferred',
+    userVerification: 'required',
     timeout: 60000,
   };
 

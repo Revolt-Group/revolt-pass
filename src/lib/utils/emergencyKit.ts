@@ -16,6 +16,7 @@ export interface EmergencyKitParams {
   kdfAlgorithm?: string;
   lastBackupAt?: number | null;
   createdAt?: number;
+  lang?: 'es' | 'en';
 }
 
 function escapeHtml(str: string): string {
@@ -28,11 +29,13 @@ function escapeHtml(str: string): string {
 }
 
 export function generateEmergencyKitHtml(params: EmergencyKitParams): string {
+  const isEn = params.lang === 'en';
+  const locale = isEn ? 'en-US' : 'es-ES';
   const instanceUrl =
     params.instanceUrl ||
     (typeof window !== 'undefined' ? window.location.origin : 'https://localhost');
   const qrSvg = generateQrSvgString(instanceUrl, { size: 140, margin: 2 });
-  const formattedDate = new Date(params.createdAt || Date.now()).toLocaleDateString('es-ES', {
+  const formattedDate = new Date(params.createdAt || Date.now()).toLocaleDateString(locale, {
     year: 'numeric',
     month: 'long',
     day: 'numeric',
@@ -46,22 +49,76 @@ export function generateEmergencyKitHtml(params: EmergencyKitParams): string {
       ? Number(localStorage.getItem('revolt_last_backup'))
       : null);
   const formattedLastBackup = rawBackupTs
-    ? new Date(rawBackupTs).toLocaleDateString('es-ES', {
+    ? new Date(rawBackupTs).toLocaleDateString(locale, {
         year: 'numeric',
         month: 'short',
         day: 'numeric',
       })
+    : isEn
+    ? 'No backups recorded'
     : 'Sin respaldos registrados';
 
   const safeInstanceUrl = escapeHtml(instanceUrl);
   const safeUsername = escapeHtml(params.username);
   const safeUserId = escapeHtml(params.userId);
 
+  const copy = isEn
+    ? {
+        docTitle: 'Revolt Pass — Emergency Kit',
+        badge: 'Zero-Knowledge Emergency & Recovery Kit',
+        issued: 'Issued:',
+        lastBackup: 'Last Backup:',
+        vaultVersion: 'Vault Version:',
+        encryption: 'Encryption:',
+        alertTitle: 'CRITICAL ZERO-KNOWLEDGE SECURITY NOTICE:',
+        alertBody:
+          'Revolt Pass operates under a strict Zero-Knowledge model: <strong>your Master Password is never transmitted to or stored on the server</strong>. If you forget your password and lose all authenticated devices, your data is cryptographically unrecoverable. Store this printed document in a physical safe or secure vault.',
+        instanceLabel: 'Instance Domain / URL',
+        usernameLabel: 'Username',
+        userIdLabel: 'User Identifier (User ID)',
+        qrLabel: 'Direct Access',
+        mpTitle: 'MASTER PASSWORD',
+        mpWarning: 'HANDWRITE ONLY — NEVER STORE DIGITALLY',
+        mpHint:
+          'For cryptographic safety, this field is intentionally blank. Write your Master Password by hand using permanent ink below:',
+        stepsTitle: 'Emergency Restoration Protocol',
+        step1: 'Scan the QR code on this sheet or open a modern browser and navigate to your instance URL.',
+        step2: 'On the sign-in screen, enter your <strong>Username</strong> and the <strong>Master Password</strong> written above.',
+        step3: 'Your browser will download the encrypted vault blob from Cloudflare D1 and re-derive your keys locally via WebCrypto / WebAssembly.',
+        step4: 'Once unlocked, open <em>Security &amp; Sessions</em> to enroll new biometric passkeys (Windows Hello / Touch ID / FIDO2) and revoke lost devices.',
+        footerRight: 'PRIVATE & CONFIDENTIAL PHYSICAL DOCUMENT · DESTROY AFTER REVOCATION',
+      }
+    : {
+        docTitle: 'Revolt Pass — Kit de Emergencia',
+        badge: 'Kit de Emergencia & Recuperación Zero-Knowledge',
+        issued: 'Emisión:',
+        lastBackup: 'Último Respaldo:',
+        vaultVersion: 'Versión Bóveda:',
+        encryption: 'Cifrado:',
+        alertTitle: 'INSTRUCCIÓN CRÍTICA DE SEGURIDAD ZERO-KNOWLEDGE:',
+        alertBody:
+          'Revolt Pass opera bajo estricto modelo Zero-Knowledge: <strong>tu Contraseña Maestra jamás viaja ni se almacena en el servidor</strong>. Si olvidas tu clave y pierdes tus dispositivos autenticados, tus datos serán criptográficamente irrecuperables. Este documento físico es tu único salvavidas. Guárdalo en una caja fuerte o custodia física segura.',
+        instanceLabel: 'Dominio / URL de la Instancia',
+        usernameLabel: 'Nombre de Usuario',
+        userIdLabel: 'Identificador de Usuario (User ID)',
+        qrLabel: 'Acceso Directo',
+        mpTitle: 'CONTRASEÑA MAESTRA',
+        mpWarning: 'ANOTAR EXCLUSIVAMENTE A MANO',
+        mpHint:
+          'Por seguridad criptográfica, este campo no ha sido rellenado automáticamente. Escribe tu contraseña maestra con tinta indeleble a continuación:',
+        stepsTitle: 'Protocolo de Restauración de Emergencia',
+        step1: 'Escanea el código QR de este documento o abre un navegador moderno e ingresa a la URL de tu instancia.',
+        step2: 'En la pantalla de inicio de sesión, introduce tu <strong>Nombre de Usuario</strong> y la <strong>Contraseña Maestra</strong> anotada en este papel.',
+        step3: 'El navegador descargará el contenedor cifrado desde Cloudflare D1 y re-derivará tus claves criptográficas localmente mediante WebCrypto / WebAssembly.',
+        step4: 'Una vez desbloqueada la bóveda, dirígete a <em>Seguridad &amp; Sesiones</em> para vincular nuevas llaves biométricas (Windows Hello / Touch ID / FIDO2) y revocar sesiones de dispositivos perdidos.',
+        footerRight: 'DOCUMENTO FÍSICO PRIVADO Y CONFIDENCIAL · DESTRUIR TRAS REVOCACIÓN',
+      };
+
   return `<!DOCTYPE html>
-<html lang="es">
+<html lang="${isEn ? 'en' : 'es'}">
 <head>
   <meta charset="UTF-8">
-  <title>Revolt Pass — Kit de Emergencia</title>
+  <title>${copy.docTitle}</title>
   <style>
     @page {
       size: A4 portrait;
@@ -258,81 +315,74 @@ export function generateEmergencyKitHtml(params: EmergencyKitParams): string {
   <div class="header">
     <div>
       <div class="brand-title">🛡️ REVOLT PASS</div>
-      <div class="badge-zk">Kit de Emergencia & Recuperación Zero-Knowledge</div>
+      <div class="badge-zk">${copy.badge}</div>
     </div>
     <div class="doc-meta">
-      <div><strong>Emisión:</strong> ${formattedDate}</div>
-      <div><strong>Último Respaldo:</strong> ${escapeHtml(formattedLastBackup)}</div>
-      <div><strong>Versión Bóveda:</strong> v${params.vaultVersion || 1}</div>
-      <div><strong>Cifrado:</strong> AES-256-GCM · ${params.kdfAlgorithm === 'argon2id' ? 'Argon2id 64MB' : 'PBKDF2 600K'}</div>
+      <div><strong>${copy.issued}</strong> ${escapeHtml(formattedDate)}</div>
+      <div><strong>${copy.lastBackup}</strong> ${escapeHtml(formattedLastBackup)}</div>
+      <div><strong>${copy.vaultVersion}</strong> v${params.vaultVersion || 1}</div>
+      <div><strong>${copy.encryption}</strong> AES-256-GCM · ${params.kdfAlgorithm === 'argon2id' ? 'Argon2id 64MB' : 'PBKDF2 600K'}</div>
     </div>
   </div>
 
   <div class="alert-banner">
-    <strong>INSTRUCCIÓN CRÍTICA DE SEGURIDAD ZERO-KNOWLEDGE:</strong><br/>
-    Revolt Pass opera bajo estricto modelo Zero-Knowledge: <strong>tu Contraseña Maestra jamás viaja ni se almacena en el servidor</strong>. Si olvidas tu clave y pierdes tus dispositivos autenticados, tus datos serán criptográficamente irrecuperables. Este documento físico es tu único salvavidas. Guárdalo en una caja fuerte o custodia física segura.
+    <strong>${copy.alertTitle}</strong><br/>
+    ${copy.alertBody}
   </div>
 
   <div class="grid-info">
     <div>
       <div class="field-group">
-        <div class="field-label">Dominio / URL de la Instancia</div>
+        <div class="field-label">${copy.instanceLabel}</div>
         <div class="field-value">${safeInstanceUrl}</div>
       </div>
       <div class="field-group">
-        <div class="field-label">Nombre de Usuario</div>
+        <div class="field-label">${copy.usernameLabel}</div>
         <div class="field-value">${safeUsername}</div>
       </div>
       <div class="field-group">
-        <div class="field-label">Identificador de Usuario (User ID)</div>
+        <div class="field-label">${copy.userIdLabel}</div>
         <div class="field-value" style="font-size: 11px;">${safeUserId}</div>
       </div>
     </div>
     <div class="qr-container">
       ${qrSvg}
-      <div class="qr-label">Acceso Directo</div>
+      <div class="qr-label">${copy.qrLabel}</div>
     </div>
   </div>
 
   <div class="master-password-box">
     <div class="master-password-title">
-      <span>CONTRASEÑA MAESTRA</span>
-      <span style="font-size: 10px; color: #dc2626; font-weight: 700;">ANOTAR EXCLUSIVAMENTE A MANO</span>
+      <span>${copy.mpTitle}</span>
+      <span style="font-size: 10px; color: #dc2626; font-weight: 700;">${copy.mpWarning}</span>
     </div>
     <div class="master-password-hint">
-      Por seguridad criptográfica, este campo no ha sido rellenado automáticamente. Escribe tu contraseña maestra con tinta indeleble a continuación:
+      ${copy.mpHint}
     </div>
     <div class="writing-lines"></div>
   </div>
 
   <div class="steps-section">
-    <div class="steps-title">Protocolo de Restauración de Emergencia</div>
+    <div class="steps-title">${copy.stepsTitle}</div>
     <ol class="steps-list">
-      <li>Escanea el código QR de este documento o abre un navegador moderno e ingresa a la URL de tu instancia.</li>
-      <li>En la pantalla de inicio de sesión, introduce tu <strong>Nombre de Usuario</strong> y la <strong>Contraseña Maestra</strong> anotada en este papel.</li>
-      <li>El navegador descargará el contenedor cifrado desde Cloudflare D1 y re-derivará tus claves criptográficas localmente mediante WebCrypto / WebAssembly.</li>
-      <li>Una vez desbloqueada la bóveda, dirígete a <em>Seguridad & Sesiones</em> para vincular nuevas llaves biométricas (Windows Hello / Touch ID / FIDO2) y revocar sesiones de dispositivos perdidos.</li>
+      <li>${copy.step1}</li>
+      <li>${copy.step2}</li>
+      <li>${copy.step3}</li>
+      <li>${copy.step4}</li>
     </ol>
   </div>
 
   <div class="footer">
     <span>Revolt Group · Revolt Pass Open Source (AGPLv3)</span>
-    <span>DOCUMENTO FÍSICO PRIVADO Y CONFIDENCIAL · DESTRUIR TRAS REVOCACIÓN</span>
+    <span>${copy.footerRight}</span>
   </div>
-
-  <script>
-    window.addEventListener('DOMContentLoaded', () => {
-      setTimeout(() => {
-        window.print();
-      }, 400);
-    });
-  </script>
 </body>
 </html>`;
 }
 
 /**
  * Triggers printing of the Emergency Kit in an isolated popup window or iframe.
+ * Calls print() directly from the parent context so no inline <script> is needed (CSP-safe).
  */
 export function printEmergencyKit(params: EmergencyKitParams): void {
   const html = generateEmergencyKitHtml(params);
@@ -341,6 +391,14 @@ export function printEmergencyKit(params: EmergencyKitParams): void {
     printWindow.document.open();
     printWindow.document.write(html);
     printWindow.document.close();
+    setTimeout(() => {
+      try {
+        printWindow.focus();
+        printWindow.print();
+      } catch {
+        // Ignore cross-window print interruption
+      }
+    }, 350);
   } else {
     // Fallback if popup blocker is active: use an invisible iframe
     const iframe = document.createElement('iframe');
@@ -360,8 +418,10 @@ export function printEmergencyKit(params: EmergencyKitParams): void {
       setTimeout(() => {
         iframe.contentWindow?.focus();
         iframe.contentWindow?.print();
-        setTimeout(() => document.body.removeChild(iframe), 2000);
-      }, 500);
+        setTimeout(() => {
+          if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+        }, 2000);
+      }, 450);
     }
   }
 }

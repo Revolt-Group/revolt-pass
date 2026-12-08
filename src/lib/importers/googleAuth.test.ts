@@ -1,4 +1,4 @@
-﻿import { describe, it, expect } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { parseGoogleAuthMigration } from './googleAuth';
 import { encodeMigrationPayload } from '../exporters/protobufEncoder';
 import type { VaultItem } from '../../types/vault';

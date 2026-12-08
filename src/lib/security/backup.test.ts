@@ -314,4 +314,26 @@ describe('backup module', () => {
     expect(idItem?.type).toBe('identity');
     expect(idItem?.identity_data?.passport_number).toBe('AAG999888');
   });
+
+  it('supports cross-salt encrypted backup restoration with backupPassword fallback (v2.6.1)', async () => {
+    const oldSalt = generateSalt();
+    const oldSaltBase64 = btoa(String.fromCharCode(...oldSalt));
+    const newSalt = generateSalt();
+    const password = 'CrossSaltMasterPassword!2026';
+
+    const oldKey = await deriveMasterKey(password, oldSalt, { algorithm: 'argon2id', iterations: 3, memorySize: 65536 });
+    const differentSessionKey = await deriveMasterKey('DifferentSessionPass!99', newSalt, 1000);
+
+    const backupJson = await exportEncryptedBackup(mockItems, oldKey, oldSaltBase64, 1, 'argon2id');
+
+    // Without backupPassword, decryption with a different session key signals BACKUP_PASSWORD_REQUIRED
+    await expect(importEncryptedBackup(backupJson, differentSessionKey)).rejects.toThrow(
+      'BACKUP_PASSWORD_REQUIRED'
+    );
+
+    // Providing the backup's original master password succeeds via embedded salt + kdf_algorithm
+    const recovered = await importEncryptedBackup(backupJson, differentSessionKey, password);
+    expect(recovered).toHaveLength(mockItems.length);
+    expect(recovered[0].issuer).toBe('GitHub');
+  });
 });

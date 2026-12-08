@@ -16,7 +16,7 @@
 import type { VaultItem } from '../../types/vault.ts';
 import { generateTotp, getTotpRemainingSeconds } from '../crypto/totp.ts';
 import { base64ToBytes, bytesToBase64, decryptVault, generateIv } from '../crypto/vault.ts';
-import { deriveAuthKey, deriveMasterKeyDirect, type KdfAlgorithm } from '../crypto/kdf.ts';
+import { deriveAuthKey, deriveMasterKeyDirect, type KdfAlgorithm } from '../crypto/kdfCore.ts';
 import {
   isSafeAutofillOrigin,
   matchVaultItemsForTabUrl,
@@ -49,6 +49,8 @@ export interface EncryptedVaultSnapshot {
   kdf_salt: string;
   kdf_iterations?: number;
   kdf_algorithm?: KdfAlgorithm;
+  version?: number;
+  time_drift_offset_ms?: number;
 }
 
 export interface PinWrappedKeyRecord {
@@ -79,6 +81,8 @@ export interface RemoteVaultSyncResult {
   instanceUrl: string;
   userId: string;
   username: string;
+  sessionToken: string;
+  timeDriftOffsetMs: number;
   snapshot: EncryptedVaultSnapshot;
   items: VaultItem[];
   masterKey: CryptoKey;
@@ -90,6 +94,7 @@ export type ExtensionFetchFn = (
 ) => Promise<Response>;
 
 const EXTENSION_PIN_PBKDF2_ITERATIONS = 600_000;
+export const MAX_PIN_FAILED_ATTEMPTS = 5;
 
 export type ExtensionResponse<T = unknown> =
   | {
@@ -109,15 +114,19 @@ export type ExtensionResponse<T = unknown> =
         | 'ITEM_NOT_FOUND_OR_UNAUTHORIZED'
         | 'NETWORK_ERROR'
         | 'AUTH_ERROR'
-        | 'PIN_NOT_CONFIGURED';
+        | 'PIN_NOT_CONFIGURED'
+        | 'PIN_LOCKED_OUT'
+        | 'UNAUTHORIZED_SENDER';
       message: string;
     };
 
 const SESSION_MARKER_KEY = 'revolt_mv3_was_unlocked';
+const PIN_FAIL_COUNT_KEY = 'revolt_mv3_pin_fail_count';
 
 export class Mv3SessionManager {
   private masterKey: CryptoKey | null = null;
   private unlockedItems: VaultItem[] = [];
+  private timeDriftOffsetMs = 0;
   private lastActivityAt = 0;
   private readonly alarms: ExtensionAlarmsAdapter;
   private readonly sessionStorage: ExtensionSessionStorageAdapter;
@@ -175,9 +184,12 @@ export class Mv3SessionManager {
   ): Promise<ExtensionResponse<{ itemCount: number }>> {
     try {
       const saltBytes = base64ToBytes(snapshot.kdf_salt);
+      const resolvedAlgo: KdfAlgorithm = snapshot.kdf_algorithm ?? 'pbkdf2';
+      const resolvedIterations =
+        snapshot.kdf_iterations ?? (resolvedAlgo === 'argon2id' ? 3 : 600_000);
       const masterKey = await deriveMasterKeyDirect(masterPassword, saltBytes, {
-        algorithm: snapshot.kdf_algorithm ?? 'pbkdf2',
-        iterations: snapshot.kdf_iterations ?? 600000,
+        algorithm: resolvedAlgo,
+        iterations: resolvedIterations,
       });
       const items = await decryptVault(
         snapshot.encrypted_blob,
@@ -185,6 +197,8 @@ export class Mv3SessionManager {
         masterKey
       );
 
+      this.timeDriftOffsetMs = snapshot.time_drift_offset_ms ?? 0;
+      await this.sessionStorage.remove([PIN_FAIL_COUNT_KEY]);
       await this.setUnlockedSession(masterKey, items);
       return {
         ok: true,
@@ -207,7 +221,7 @@ export class Mv3SessionManager {
    */
   async unlockWithCryptoKey(
     masterKey: CryptoKey,
-    snapshot: Pick<EncryptedVaultSnapshot, 'encrypted_blob' | 'iv'>
+    snapshot: Pick<EncryptedVaultSnapshot, 'encrypted_blob' | 'iv' | 'time_drift_offset_ms'>
   ): Promise<ExtensionResponse<{ itemCount: number }>> {
     try {
       const items = await decryptVault(
@@ -215,6 +229,7 @@ export class Mv3SessionManager {
         snapshot.iv,
         masterKey
       );
+      this.timeDriftOffsetMs = snapshot.time_drift_offset_ms ?? 0;
       await this.setUnlockedSession(masterKey, items);
       return {
         ok: true,
@@ -440,8 +455,9 @@ export class Mv3SessionManager {
       period,
       digits,
       algorithm,
+      timeDriftOffsetMs: this.timeDriftOffsetMs,
     });
-    const remainingSeconds = getTotpRemainingSeconds(period);
+    const remainingSeconds = getTotpRemainingSeconds(period, this.timeDriftOffsetMs);
 
     return {
       ok: true,
@@ -452,6 +468,291 @@ export class Mv3SessionManager {
         remainingSeconds,
       },
     };
+  }
+
+  /**
+   * Generates a live TOTP code for any unlocked vault item by ID (popup UI only).
+   */
+  async generateTotpForItemById(
+    itemId: string
+  ): Promise<ExtensionResponse<{ code: string; period: number; remainingSeconds: number }>> {
+    const statusInfo = await this.getStatus();
+    if (statusInfo.status === 'LOCKED_REAUTH_REQUIRED') {
+      return {
+        ok: false,
+        status: 'LOCKED_REAUTH_REQUIRED',
+        errorCode: 'SW_TERMINATED_REAUTH_REQUIRED',
+        message: 'El Service Worker fue suspendido por el navegador. Volvé a desbloquear Revolt Pass.',
+      };
+    }
+    if (statusInfo.status !== 'UNLOCKED') {
+      return {
+        ok: false,
+        status: 'LOCKED',
+        errorCode: 'LOCKED',
+        message: 'La bóveda está bloqueada.',
+      };
+    }
+
+    const item = this.unlockedItems.find((i) => i.id === itemId);
+    const secret = item?.login_data?.totp_seed?.trim() || item?.secret?.trim() || '';
+    if (!item || !secret) {
+      return {
+        ok: false,
+        status: 'UNLOCKED',
+        errorCode: 'ITEM_NOT_FOUND_OR_UNAUTHORIZED',
+        message: 'Ítem no encontrado o sin semilla TOTP.',
+      };
+    }
+
+    await this.touchActivity();
+    const period = item.period || 30;
+    const digits = item.digits || 6;
+    const algorithm = item.algorithm || 'SHA1';
+    const code = await generateTotp(secret, {
+      period,
+      digits,
+      algorithm,
+      timeDriftOffsetMs: this.timeDriftOffsetMs,
+    });
+    const remainingSeconds = getTotpRemainingSeconds(period, this.timeDriftOffsetMs);
+
+    return {
+      ok: true,
+      status: 'UNLOCKED',
+      data: { code, period, remainingSeconds },
+    };
+  }
+
+  /**
+   * Searches active login/TOTP credentials in volatile RAM (popup UI only).
+   */
+  async searchUnlockedItems(
+    query: string
+  ): Promise<ExtensionResponse<MatchedCredentialDTO[]>> {
+    const statusInfo = await this.getStatus();
+    if (statusInfo.status === 'LOCKED_REAUTH_REQUIRED') {
+      return {
+        ok: false,
+        status: 'LOCKED_REAUTH_REQUIRED',
+        errorCode: 'SW_TERMINATED_REAUTH_REQUIRED',
+        message: 'El Service Worker fue suspendido. Volvé a desbloquear Revolt Pass.',
+      };
+    }
+    if (statusInfo.status !== 'UNLOCKED') {
+      return {
+        ok: false,
+        status: 'LOCKED',
+        errorCode: 'LOCKED',
+        message: 'La bóveda está bloqueada.',
+      };
+    }
+
+    await this.touchActivity();
+    const q = query.trim().toLowerCase();
+    const filtered = this.unlockedItems
+      .filter((item) => !item.deleted_at && (item.type === 'login' || item.type === 'totp'))
+      .filter((item) => {
+        if (!q) return true;
+        const haystack = [
+          item.issuer,
+          item.name,
+          item.account,
+          item.login_data?.username,
+          ...(item.login_data?.urls || []),
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        return haystack.includes(q);
+      })
+      .slice(0, 30);
+
+    const dtos: MatchedCredentialDTO[] = filtered.map((item) => {
+      const itemType = item.type === 'login' ? 'login' : 'totp';
+      const hasTotp = Boolean(
+        (item.secret && item.secret.trim()) ||
+          (item.login_data?.totp_seed && item.login_data.totp_seed.trim())
+      );
+      return {
+        id: item.id,
+        issuer: item.issuer || item.name || 'Cuenta',
+        account: item.account || item.login_data?.username || '',
+        type: itemType,
+        username: item.login_data?.username || item.account,
+        password: item.login_data?.password,
+        hasTotp,
+        confidence: 'issuer_exact',
+        registrableDomain: '',
+      };
+    });
+
+    return {
+      ok: true,
+      status: 'UNLOCKED',
+      data: dtos,
+    };
+  }
+
+  /**
+   * Refreshes the encrypted vault snapshot from the server using the active MasterKey in RAM
+   * (1-click sync without re-entering Master Password).
+   */
+  async refreshRemoteVaultWithActiveKey(
+    params: {
+      instanceUrl: string;
+      userId: string;
+      sessionToken?: string;
+      currentSnapshot: EncryptedVaultSnapshot;
+    },
+    fetchImpl: ExtensionFetchFn = globalThis.fetch.bind(globalThis)
+  ): Promise<
+    ExtensionResponse<{
+      snapshot: EncryptedVaultSnapshot;
+      sessionToken: string;
+      itemCount: number;
+      updated: boolean;
+    }>
+  > {
+    if (!this.masterKey) {
+      return {
+        ok: false,
+        status: 'LOCKED',
+        errorCode: 'LOCKED',
+        message: 'La bóveda debe estar desbloqueada para sincronizar.',
+      };
+    }
+
+    const normalizedUrl = params.instanceUrl.trim().replace(/\/+$/, '');
+    if (!isSafeAutofillOrigin(normalizedUrl)) {
+      return {
+        ok: false,
+        status: 'UNLOCKED',
+        errorCode: 'INSECURE_ORIGIN',
+        message: 'URL de instancia inválida.',
+      };
+    }
+
+    try {
+      let activeToken = params.sessionToken || '';
+      const timeDriftOffsetMs = await fetchServerTimeDriftMs(normalizedUrl, fetchImpl);
+      this.timeDriftOffsetMs = timeDriftOffsetMs;
+
+      const doFetchVault = async (token: string): Promise<Response> => {
+        const headers: Record<string, string> = {
+          'X-User-Id': params.userId,
+          'X-Session-Token': token,
+        };
+        if (params.currentSnapshot.version) {
+          headers['If-None-Match'] = `"v${params.currentSnapshot.version}"`;
+        }
+        return fetchImpl(`${normalizedUrl}/api/vault`, { method: 'GET', headers });
+      };
+
+      let vaultRes = activeToken ? await doFetchVault(activeToken) : new Response(null, { status: 401 });
+      if (vaultRes.status === 401) {
+        const authKey = await deriveAuthKey(this.masterKey);
+        const sesRes = await fetchImpl(`${normalizedUrl}/api/auth/session`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            user_id: params.userId,
+            auth_key: authKey,
+            device_name: 'Revolt Pass MV3 Extension',
+          }),
+        });
+        if (!sesRes.ok) {
+          return {
+            ok: false,
+            status: 'UNLOCKED',
+            errorCode: 'AUTH_ERROR',
+            message: `No se pudo renovar la sesión (HTTP ${sesRes.status}).`,
+          };
+        }
+        const sesJson = (await sesRes.json()) as { data?: { session_token?: string } };
+        activeToken = sesJson.data?.session_token || '';
+        if (!activeToken) {
+          return {
+            ok: false,
+            status: 'UNLOCKED',
+            errorCode: 'AUTH_ERROR',
+            message: 'Token de sesión ausente.',
+          };
+        }
+        vaultRes = await doFetchVault(activeToken);
+      }
+
+      const rotated = vaultRes.headers?.get?.('X-New-Session-Token');
+      if (rotated) activeToken = rotated;
+
+      if (vaultRes.status === 304) {
+        await this.touchActivity();
+        const updatedSnap: EncryptedVaultSnapshot = {
+          ...params.currentSnapshot,
+          time_drift_offset_ms: timeDriftOffsetMs,
+        };
+        return {
+          ok: true,
+          status: 'UNLOCKED',
+          data: {
+            snapshot: updatedSnap,
+            sessionToken: activeToken,
+            itemCount: this.unlockedItems.length,
+            updated: false,
+          },
+        };
+      }
+
+      if (!vaultRes.ok) {
+        return {
+          ok: false,
+          status: 'UNLOCKED',
+          errorCode: 'NETWORK_ERROR',
+          message: `Error al sincronizar bóveda (HTTP ${vaultRes.status}).`,
+        };
+      }
+
+      const vaultJson = (await vaultRes.json()) as {
+        data?: { encrypted_blob?: string; iv?: string; version?: number };
+      };
+      const encryptedBlob = vaultJson.data?.encrypted_blob;
+      const iv = vaultJson.data?.iv;
+      if (!encryptedBlob || !iv) {
+        return {
+          ok: false,
+          status: 'UNLOCKED',
+          errorCode: 'NETWORK_ERROR',
+          message: 'Respuesta de bóveda incompleta.',
+        };
+      }
+
+      const items = await decryptVault(encryptedBlob, iv, this.masterKey);
+      await this.setUnlockedSession(this.masterKey, items);
+      const nextSnap: EncryptedVaultSnapshot = {
+        ...params.currentSnapshot,
+        encrypted_blob: encryptedBlob,
+        iv,
+        version: vaultJson.data?.version ?? params.currentSnapshot.version,
+        time_drift_offset_ms: timeDriftOffsetMs,
+      };
+      return {
+        ok: true,
+        status: 'UNLOCKED',
+        data: {
+          snapshot: nextSnap,
+          sessionToken: activeToken,
+          itemCount: this.unlockedItems.length,
+          updated: true,
+        },
+      };
+    } catch {
+      return {
+        ok: false,
+        status: 'UNLOCKED',
+        errorCode: 'NETWORK_ERROR',
+        message: 'No se pudo conectar con la instancia para sincronizar.',
+      };
+    }
   }
 
   /**
@@ -525,7 +826,7 @@ export class Mv3SessionManager {
   async unlockWithPin(
     pin: string,
     pinRecord: PinWrappedKeyRecord,
-    snapshot: Pick<EncryptedVaultSnapshot, 'encrypted_blob' | 'iv'>
+    snapshot: Pick<EncryptedVaultSnapshot, 'encrypted_blob' | 'iv' | 'time_drift_offset_ms'>
   ): Promise<ExtensionResponse<{ itemCount: number }>> {
     try {
       const pinSalt = base64ToBytes(pinRecord.pinSaltBase64);
@@ -562,13 +863,27 @@ export class Mv3SessionManager {
         ['encrypt', 'decrypt', 'wrapKey', 'unwrapKey']
       );
 
+      await this.sessionStorage.remove([PIN_FAIL_COUNT_KEY]);
       return this.unlockWithCryptoKey(unwrappedMasterKey, snapshot);
     } catch {
+      const stored = await this.sessionStorage.get([PIN_FAIL_COUNT_KEY]);
+      const attempts = (typeof stored[PIN_FAIL_COUNT_KEY] === 'number' ? stored[PIN_FAIL_COUNT_KEY] : 0) + 1;
+      if (attempts >= MAX_PIN_FAILED_ATTEMPTS) {
+        await this.sessionStorage.remove([PIN_FAIL_COUNT_KEY]);
+        return {
+          ok: false,
+          status: 'LOCKED',
+          errorCode: 'PIN_LOCKED_OUT',
+          message:
+            'Demasiados intentos de PIN fallidos (5/5). El PIN local fue eliminado por seguridad; desbloqueá con tu Contraseña Maestra.',
+        };
+      }
+      await this.sessionStorage.set({ [PIN_FAIL_COUNT_KEY]: attempts });
       return {
         ok: false,
         status: 'LOCKED',
         errorCode: 'INVALID_CREDENTIALS',
-        message: 'PIN inválido o clave envuelta corrupta.',
+        message: `PIN inválido (${attempts}/${MAX_PIN_FAILED_ATTEMPTS}).`,
       };
     }
   }
@@ -585,12 +900,16 @@ export class Mv3SessionManager {
       instanceUrl: string;
       userId: string;
       username: string;
+      sessionToken: string;
+      timeDriftOffsetMs: number;
       snapshot: EncryptedVaultSnapshot;
       itemCount: number;
     }>
   > {
     try {
       const synced = await syncRemoteVaultSnapshot(config, fetchImpl);
+      this.timeDriftOffsetMs = synced.timeDriftOffsetMs;
+      await this.sessionStorage.remove([PIN_FAIL_COUNT_KEY]);
       await this.setUnlockedSession(synced.masterKey, synced.items);
       return {
         ok: true,
@@ -599,6 +918,8 @@ export class Mv3SessionManager {
           instanceUrl: synced.instanceUrl,
           userId: synced.userId,
           username: synced.username,
+          sessionToken: synced.sessionToken,
+          timeDriftOffsetMs: synced.timeDriftOffsetMs,
           snapshot: synced.snapshot,
           itemCount: synced.items.length,
         },
@@ -622,6 +943,24 @@ export class Mv3SessionManager {
   }
 }
 
+async function fetchServerTimeDriftMs(
+  normalizedUrl: string,
+  fetchImpl: ExtensionFetchFn
+): Promise<number> {
+  try {
+    const t0 = Date.now();
+    const res = await fetchImpl(`${normalizedUrl}/api/time`, { method: 'GET' });
+    if (!res.ok) return 0;
+    const t1 = Date.now();
+    const json = (await res.json()) as { data?: { server_time_utc?: number } };
+    const serverTime = json.data?.server_time_utc;
+    if (typeof serverTime !== 'number') return 0;
+    return Math.round(serverTime - (t0 + t1) / 2);
+  } catch {
+    return 0;
+  }
+}
+
 /**
  * Fetches KDF parameters, authenticates via ADR-020 `auth_key`, downloads the
  * remote encrypted vault blob, and verifies decryption locally.
@@ -637,6 +976,7 @@ export async function syncRemoteVaultSnapshot(
     );
   }
 
+  const timeDriftOffsetMs = await fetchServerTimeDriftMs(normalizedUrl, fetchImpl);
   const cleanUsername = config.username.trim();
   const saltRes = await fetchImpl(
     `${normalizedUrl}/api/auth/salt?username=${encodeURIComponent(cleanUsername)}`
@@ -681,7 +1021,7 @@ export async function syncRemoteVaultSnapshot(
     body: JSON.stringify({
       user_id: userId,
       auth_key: authKey,
-      device_label: 'Revolt Pass MV3 Extension',
+      device_name: 'Revolt Pass MV3 Extension',
     }),
   });
   if (!sessionRes.ok) {
@@ -697,7 +1037,7 @@ export async function syncRemoteVaultSnapshot(
       verifier_enrolled?: boolean;
     };
   };
-  const sessionToken = sessionJson.data?.session_token;
+  let sessionToken = sessionJson.data?.session_token;
   if (!sessionToken) {
     throw new Error('AUTH_ERROR: El servidor no devolvió token de sesión.');
   }
@@ -715,11 +1055,17 @@ export async function syncRemoteVaultSnapshot(
     );
   }
 
+  const rotatedToken = vaultRes.headers?.get?.('X-New-Session-Token');
+  if (rotatedToken) {
+    sessionToken = rotatedToken;
+  }
+
   const vaultJson = (await vaultRes.json()) as {
     success?: boolean;
     data?: {
       encrypted_blob?: string;
       iv?: string;
+      version?: number;
     };
   };
   const encryptedBlob = vaultJson.data?.encrypted_blob;
@@ -748,12 +1094,16 @@ export async function syncRemoteVaultSnapshot(
     instanceUrl: normalizedUrl,
     userId,
     username: cleanUsername,
+    sessionToken,
+    timeDriftOffsetMs,
     snapshot: {
       encrypted_blob: encryptedBlob,
       iv,
       kdf_salt: kdfSalt,
       kdf_algorithm: kdfAlgorithm,
       kdf_iterations: kdfIterations,
+      version: vaultJson.data?.version ?? 1,
+      time_drift_offset_ms: timeDriftOffsetMs,
     },
     items,
     masterKey,

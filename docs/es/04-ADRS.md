@@ -4,7 +4,7 @@
 | Metadato | Detalle |
 | :--- | :--- |
 | **Identificador de Documento** | `RP-ADR-004` |
-| **Versión** | `2.6.0-PROD` |
+| **Versión** | `2.6.1-PROD` |
 | **Estado** | Aprobado / Registro Vivo de Decisiones de Arquitectura |
 | **Estándar de Formato** | Nygard / MADR (Markdown Architectural Decision Records) |
 | **Licencia** | GNU AGPLv3 + Política de Marca Registrada (Revolt Group) |
@@ -16,7 +16,7 @@
 - [ADR-001: Adopción de Progressive Web App (PWA) con `vite-plugin-pwa` frente a Aplicación Nativa (Electron / Tauri / Móvil)](#adr-001-adopción-de-progressive-web-app-pwa-con-vite-plugin-pwa-frente-a-aplicación-nativa-electron--tauri--móvil)
 - [ADR-002: Infraestructura Serverless Edge con Cloudflare Workers + Cloudflare D1 frente a Supabase o Backend Tradicional](#adr-002-infraestructura-serverless-edge-con-cloudflare-workers--cloudflare-d1-frente-a-supabase-o-backend-tradicional)
 - [ADR-003: Web Crypto API Nativa (`crypto.subtle`) frente a Librerías Criptográficas de Terceros (CryptoJS / Node Crypto)](#adr-003-web-crypto-api-nativa-cryptosubtle-frente-a-librerías-criptográficas-de-terceros-cryptojs--node-crypto)
-- [ADR-004: Arquitectura Criptográfica Zero-Knowledge en Cliente con AES-256-GCM y PBKDF2](#adr-004-arquitectura-criptográfica-zero-knowledge-en-cliente-con-aes-256-gcm-y-pbkdf2)
+- [ADR-004: Modelo Zero-Knowledge con AES-256-GCM en Cliente](#adr-004-modelo-zero-knowledge-con-aes-256-gcm-en-cliente)
 - [ADR-005: Desbloqueo Rápido Local mediante WebAuthn / Platform Authenticator (Windows Hello con PIN / Biometría Móvil)](#adr-005-desbloqueo-rápido-local-mediante-webauthn--platform-authenticator-windows-hello-con-pin--biometría-móvil)
 - [ADR-006: Persistencia Local Estructurada con IndexedDB (`idb`) frente a `localStorage` / `sessionStorage`](#adr-006-persistencia-local-estructurada-con-indexeddb-idb-frente-a-localstorage--sessionstorage)
 - [ADR-007: Internacionalización Bilingüe (i18n ES/EN) Zero-Knowledge con Tipado Estricto](#adr-007-internacionalización-bilingüe-i18n-esen-zero-knowledge-con-tipado-estricto)
@@ -457,7 +457,7 @@ Por otra parte, la solución debía ajustarse rígidamente a dos restricciones d
    - Extremadamente peligroso: archivos `.json` sin cifrar en carpetas de descargas exponen todos los secretos a malware local. **Descartada.**
 3. **Snapshots Rotativos en D1 (Máx 5 versiones) con Rollback OCC + Emergency Kit Físico Offline (Opción Seleccionada):**
    - **Snapshots en D1:** Cada llamada a `PUT /api/vault` archiva el estado previo en `vault_snapshots` y purga automáticamente registros que superen el límite de 5 versiones por usuario. La reversión atómica (`POST /api/vault/restore/:vault_version`) asigna `version = current.version + 1`, garantizando monotonicidad de control de concurrencia optimista.
-   - **Emergency Kit Físico Imprimible:** Generador offline en memoria de cliente que renderiza un documento HTML optimizado para `window.print()`, con código QR vectorial SVG (actualizado en `v2.5.1` para codificar exclusivamente `instanceUrl`, sin exponer blobs cifrados en soporte impreso) e instrucciones de recuperación, reservando un recuadro físico para que el usuario anote su Contraseña Maestra a mano con bolígrafo (*air-gapped storage*).
+   - **Emergency Kit Físico Imprimible:** Generador offline en memoria de cliente que renderiza un documento HTML optimizado para `window.print()` (actualizado en `v2.6.1` sin etiquetas `<script>` inline para compatibilidad CSP estricta y soporte bilingüe ES/EN), con código QR vectorial SVG (actualizado en `v2.5.1` para codificar exclusivamente `instanceUrl`, sin exponer blobs cifrados en soporte impreso) e instrucciones de recuperación, reservando un recuadro físico para que el usuario anote su Contraseña Maestra a mano con bolígrafo (*air-gapped storage*).
 
 ### Decisión
 1. Crear la tabla `vault_snapshots` en Cloudflare D1 y desplegar los endpoints `GET /api/vault/snapshots` y `POST /api/vault/restore/:vault_version` con control de concurrencia optimista (`version = current.version + 1`).
@@ -475,8 +475,8 @@ Por otra parte, la solución debía ajustarse rígidamente a dos restricciones d
 En Manifest V3 (MV3), los navegadores suspenden y terminan el Service Worker en segundo plano tras ~5 minutos de inactividad, destruyendo cualquier variable en memoria RAM. Además, los gestores de contraseñas en navegador enfrentan vectores críticos de extracción de credenciales mediante iframes de origen cruzado (*cross-origin iframes*), dominios de phishing homógrafos o subdominios engañosos (`github.com.attacker.org`).
 
 ### Decisión
-1. **Aislamiento Estricto por Dominio Registrable (`eTLD+1`):** El módulo `src/lib/extension/domainMatcher.ts` valida que el origen sea seguro (`https:` o `localhost` explícito), extrae el `eTLD+1` contemplando ccSLDs compuestos (`.gob.ar`, `.co.uk`, etc.), y bloquea toda solicitud proveniente de iframes cuyo `sender.url` no coincida exactamente con el `origin` de la pestaña principal (`all_frames: false`).
-2. **Auto-Lock Determinístico a los 2 Minutos (`chrome.alarms`):** `Mv3SessionManager` programa una alarma `revolt_pass_mv3_autolock` con `delayInMinutes: 2`, garantizando la purga controlada de la `MasterKey` antes de la ventana de suspensión del navegador.
+1. **Aislamiento Estricto por Dominio Registrable (`eTLD+1`) y Sufijos PaaS Multi-Tenant:** El módulo `src/lib/extension/domainMatcher.ts` valida que el origen sea seguro (`https:` o `localhost` explícito), extrae el `eTLD+1` contemplando ccSLDs compuestos (`.gob.ar`, `.co.uk`, etc.) y aislando sufijos PaaS multi-tenant (`workers.dev`, `pages.dev`, `github.io`, `vercel.app`, `netlify.app` desde `v2.6.1`), y bloquea toda solicitud proveniente de iframes cuyo `sender.url` no coincida exactamente con el `origin` de la pestaña principal (`all_frames: false`), reconociendo la UI legítima del popup vía `isExtensionUiSender(sender)`.
+2. **Auto-Lock Determinístico a los 2 Minutos (`chrome.alarms`) y Bloqueo PIN:** `Mv3SessionManager` programa una alarma `revolt_pass_mv3_autolock` con `delayInMinutes: 2`, garantizando la purga controlada de la `MasterKey` antes de la ventana de suspensión del navegador, y bloquea el desbloqueo por PIN tras 5 intentos fallidos (`PIN_LOCKED_OUT`, `v2.6.1`). En `v2.6.1`, el módulo `src/lib/crypto/kdfCore.ts` ejecuta Argon2id (3 iteraciones) sin Web Worker en MV3.
 3. **Recuperación No Silenciosa ante Terminación del SW:** Al desbloquear la sesión en RAM, se registra un marcador booleano no sensible en `chrome.storage.session`. Si el navegador termina el Service Worker mientras la bóveda estaba abierta, la siguiente petición detecta `masterKey === null` junto con el marcador activo y devuelve explícitamente `LOCKED_REAUTH_REQUIRED` (`SW_TERMINATED_REAUTH_REQUIRED`), solicitando reautenticación limpia al usuario sin fallar silenciosamente.
 4. **Desbloqueo Independiente en Popup:** La extensión incluye su propio flujo de derivación y descifrado local desacoplado de las pestañas de la PWA, e inyecta/copia automáticamente el código 2FA TOTP tras el envío del formulario (`autofillEngine.ts`).
 
@@ -540,7 +540,7 @@ Desarrolladores, equipos DevOps y administradores de sistemas necesitan consumir
    - Resuelve referencias `rp://<item>/<campo>` y plantillas `.env` exclusivamente en memoria del proceso hijo invocado con `shell: false`, purga variables `REVOLT_PASS_*`, ofrece redacción en vivo `[REDACTED:rpctl]` en `stdout`/`stderr` (`--mask`) y limpia referencias en `finally`.
 4. **Agente SSH Zero-Knowledge (`rpctl ssh-agent`, `sshWire.ts`, `sshKeyCrypto.ts`, `sshAgentServer.ts`):**
    - Implementa el protocolo OpenSSH Agent (`draft-miller-ssh-agent`) sobre Unix socket `0o600` (Linux/macOS) o Named Pipe de usuario `\\.\pipe\revolt-pass-ssh-agent-<usuario>` (Windows) con límite anti-DoS de `256 KiB` por trama (`MAX_SSH_AGENT_FRAME_BYTES`).
-   - Sirve ítems `server_key` en formato OpenSSH (`BEGIN OPENSSH PRIVATE KEY`) y PKCS#8/PEM (con passphrase) para `ssh-ed25519`, `ecdsa-sha2-nistp256`/`384`/`521` y `ssh-rsa` (`rsa-sha2-256`/`512`), con `SSH_AGENTC_LOCK`/`UNLOCK` (`scrypt` + `timingSafeEqual`), confirmación interactiva `--confirm`, auto-lock configurable (`--ttl`, default 15 min) y zeroización de buffers de clave en RAM.
+   - Sirve ítems `server_key` en formato OpenSSH (`BEGIN OPENSSH PRIVATE KEY`, con soporte puro TS `bcrypt_pbkdf` + AES-CTR/CBC/GCM para claves cifradas con passphrase desde `v2.6.1`) y PKCS#8/PEM para `ssh-ed25519`, `ecdsa-sha2-nistp256`/`384`/`521` y `ssh-rsa` (`rsa-sha2-256`/`512`), con cola secuencial IPC, `SSH_AGENTC_LOCK`/`UNLOCK` preservando `--ttl` (`scrypt` + `timingSafeEqual`), confirmación interactiva `--confirm`, auto-lock configurable (`--ttl`, default 15 min) y zeroización de buffers de clave en RAM.
 
 ### Consecuencias
 * **Positivas:**

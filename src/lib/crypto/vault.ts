@@ -156,6 +156,36 @@ export async function ensureVaultItemKeys(
 }
 
 /**
+ * Re-wraps every item's per-item symmetric key from oldMasterKey to newMasterKey
+ * (used during KDF upgrades or master key rotation so encrypted_key stays decryptable).
+ */
+export async function rewrapVaultItemKeys(
+  items: VaultItem[],
+  oldMasterKey: CryptoKey,
+  newMasterKey: CryptoKey
+): Promise<VaultItem[]> {
+  return Promise.all(
+    items.map(async (item) => {
+      let itemKey: CryptoKey;
+      if (item.encrypted_key) {
+        try {
+          itemKey = await unwrapItemKey(item.encrypted_key, oldMasterKey);
+        } catch {
+          itemKey = await generateItemKey();
+        }
+      } else {
+        itemKey = await generateItemKey();
+      }
+      const encryptedKey = await wrapItemKey(itemKey, newMasterKey);
+      return {
+        ...item,
+        encrypted_key: encryptedKey,
+      };
+    })
+  );
+}
+
+/**
  * Evaluates whether a deleted item has exceeded the trash retention window (default: 30 days).
  */
 export function isTrashExpired(
@@ -246,7 +276,12 @@ export function normalizeVaultItem(rawItem: Partial<VaultItem>): VaultItem {
     secret: rawItem.secret || '',
     digits: rawItem.digits === 8 ? 8 : 6,
     period: typeof rawItem.period === 'number' && rawItem.period > 0 ? rawItem.period : 30,
-    algorithm: rawItem.algorithm === 'SHA256' ? 'SHA256' : 'SHA1',
+    algorithm:
+      rawItem.algorithm === 'SHA256'
+        ? 'SHA256'
+        : rawItem.algorithm === 'SHA512'
+        ? 'SHA512'
+        : 'SHA1',
     recovery_codes: rawItem.recovery_codes,
     login_data: rawItem.login_data,
     card_data: rawItem.card_data,

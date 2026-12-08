@@ -1,11 +1,27 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import sharp from 'sharp';
 import { build } from 'vite';
 
 const rootDir = process.cwd();
 const outDir = path.resolve(rootDir, 'dist-extension');
 
+function assertVersionParity() {
+  const pkg = JSON.parse(fs.readFileSync(path.resolve(rootDir, 'package.json'), 'utf8'));
+  const manifest = JSON.parse(fs.readFileSync(path.resolve(rootDir, 'extension/manifest.json'), 'utf8'));
+  const versionTs = fs.readFileSync(path.resolve(rootDir, 'src/constants/version.ts'), 'utf8');
+  const tsMatch = versionTs.match(/APP_VERSION\s*=\s*['"]([^'"]+)['"]/);
+  const tsVersion = tsMatch ? tsMatch[1] : '';
+
+  if (pkg.version !== manifest.version || pkg.version !== tsVersion) {
+    throw new Error(
+      `Version mismatch detected: package.json=${pkg.version}, extension/manifest.json=${manifest.version}, version.ts=${tsVersion}`
+    );
+  }
+}
+
 async function buildExtension() {
+  assertVersionParity();
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(path.join(outDir, 'icons'), { recursive: true });
 
@@ -53,14 +69,13 @@ async function buildExtension() {
     path.join(outDir, 'popup.html')
   );
 
-  const iconMappings = [
-    ['public/pwa-192x192.png', 'icons/icon-192.png'],
-    ['public/pwa-512x512.png', 'icons/icon-512.png'],
-  ];
-  for (const [srcRel, destRel] of iconMappings) {
-    const srcPath = path.resolve(rootDir, srcRel);
-    if (fs.existsSync(srcPath)) {
-      fs.copyFileSync(srcPath, path.join(outDir, destRel));
+  const sourceIcon = path.resolve(rootDir, 'public/pwa-512x512.png');
+  if (fs.existsSync(sourceIcon)) {
+    for (const size of [16, 32, 48, 128]) {
+      await sharp(sourceIcon)
+        .resize(size, size, { fit: 'contain', background: { r: 8, g: 9, b: 10, alpha: 0 } })
+        .png({ compressionLevel: 9 })
+        .toFile(path.join(outDir, `icons/icon-${size}.png`));
     }
   }
 

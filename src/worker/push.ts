@@ -288,7 +288,7 @@ export async function sendWebPushNotification(
     const vapidKeys = await getOrCreateVapidKeys(env);
     const endpointUrl = new URL(subscription.endpoint);
     const audience = `${endpointUrl.protocol}//${endpointUrl.host}`;
-    const subject = env.VAPID_SUBJECT || 'mailto:security@revoltgroup.com.ar';
+    const subject = env.VAPID_SUBJECT || 'mailto:dev@revoltgroup.com.ar';
 
     const jwt = await generateVapidJwt(audience, subject, vapidKeys.privateKey);
     const bodyEncrypted = await encryptPushPayload(

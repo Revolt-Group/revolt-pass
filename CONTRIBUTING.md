@@ -64,7 +64,7 @@ Before writing code, please review our core architectural rules:
 ## 🧪 Testing Guidelines
 
 We enforce high test coverage for all cryptographic primitives, synchronization logic, and the CLI core:
-* Unit and integration tests are run via **Vitest** (currently `227/227` passing tests across `31` test files).
+* Unit and integration tests are run via **Vitest 5** with split `node`/`dom` environments and `tsconfig.test.json` (currently `233/233` passing tests across `31` test files).
 * Tests live alongside the code (e.g. `*.test.ts`).
 * Before submitting a pull request, ensure all CI quality gates pass with `0` vulnerabilities, `0` errors, and `0` warnings:
   ```bash

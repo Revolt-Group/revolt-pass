@@ -197,21 +197,19 @@ export async function pullRemoteVault(
 
     // Only update locally if remote version is newer
     if (remote.version > localVersion) {
+      let decryptedItems: VaultItem[] | undefined;
+      if (masterKey) {
+        // Verify decryptability BEFORE overwriting IndexedDB so an incompatible/corrupted
+        // remote blob (e.g. from an out-of-band KDF change) never bricks the local vault cache.
+        decryptedItems = await decryptVault(remote.encrypted_blob, remote.iv, masterKey);
+      }
+
       await saveLocalVault({
         ...remote,
         sync_status: 'synced',
         last_sync_attempt: Date.now(),
       });
       updateSyncState('synced');
-
-      let decryptedItems: VaultItem[] | undefined;
-      if (masterKey) {
-        try {
-          decryptedItems = await decryptVault(remote.encrypted_blob, remote.iv, masterKey);
-        } catch (e) {
-          console.error('Failed to decrypt remote vault with current masterKey:', e);
-        }
-      }
 
       if (typeof window !== 'undefined' && decryptedItems) {
         window.dispatchEvent(
@@ -318,6 +316,10 @@ export async function pushLocalVault(
 
     // 409 Conflict: Server version changed while we were offline
     if (response.status === 409) {
+      const conflictRotatedToken = response.headers?.get?.('X-New-Session-Token');
+      if (conflictRotatedToken) {
+        await updateSessionToken(conflictRotatedToken);
+      }
       updateSyncState('conflict');
 
       if (masterKey) {
@@ -388,6 +390,12 @@ export async function resolveConflict(
       updateSyncState('error');
       return false;
     }
+  }
+
+  // Capture sliding session token rotation from GET /api/vault before issuing retry PUT
+  const rotatedToken = getRes.headers?.get?.('X-New-Session-Token');
+  if (rotatedToken) {
+    await updateSessionToken(rotatedToken);
   }
 
   if (!getRes.ok) {

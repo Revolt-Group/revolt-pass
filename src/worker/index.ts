@@ -15,9 +15,10 @@ const STATIC_SECURITY_HEADERS: Record<string, string> = {
   // If migrated to static CSS in the future, remove 'unsafe-inline'.
   'Content-Security-Policy': [
     "default-src 'self'",
-    "script-src 'self'",
+    "script-src 'self' 'wasm-unsafe-eval'",
+    "worker-src 'self'",
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: https://cdn.simpleicons.org",
+    "img-src 'self' data: blob: https://cdn.simpleicons.org",
     "connect-src 'self' https://cdn.simpleicons.org",
     "font-src 'self'",
     "object-src 'none'",
@@ -44,6 +45,22 @@ export default {
 
       for (const [key, value] of Object.entries(STATIC_SECURITY_HEADERS)) {
         headers.set(key, value);
+      }
+
+      const contentType = headers.get('Content-Type') || '';
+      if (contentType.includes('text/html') && response.status === 200) {
+        const origin = (env.APP_DOMAIN || url.origin).trim().replace(/\/+$/, '');
+        let html = await response.text();
+        html = html
+          .replace(/(<meta\s+property="og:url"\s+content=")(?:")/gi, `$1${origin}"`)
+          .replace(/(<meta\s+property="og:image"\s+content=")\/og-image\.png(")/gi, `$1${origin}/og-image.png$2`)
+          .replace(/(<meta\s+name="twitter:image"\s+content=")\/og-image\.png(")/gi, `$1${origin}/og-image.png$2`);
+        headers.delete('Content-Length');
+        return new Response(html, {
+          status: response.status,
+          statusText: response.statusText,
+          headers,
+        });
       }
 
       return new Response(response.body, {

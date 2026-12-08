@@ -14,7 +14,7 @@ export default defineConfig({
       transformIndexHtml: {
         order: 'pre',
         handler(html) {
-          const domain = process.env.VITE_APP_DOMAIN || '';
+          const domain = (process.env.VITE_APP_DOMAIN || '').trim().replace(/\/+$/, '');
           return html.replace(/%VITE_APP_DOMAIN%/g, domain);
         },
       },
@@ -33,8 +33,8 @@ export default defineConfig({
         name: 'Revolt Pass',
         short_name: 'RevoltPass',
         description: 'Zero-Knowledge Password, 2FA & Secrets Manager. Self-hosted, $0/mes.',
-        theme_color: '#090a0f',
-        background_color: '#090a0f',
+        theme_color: '#08090a',
+        background_color: '#08090a',
         display: 'standalone',
         orientation: 'any',
         start_url: '/',
@@ -116,7 +116,35 @@ export default defineConfig({
     },
   },
   test: {
-    environment: 'happy-dom',
+    projects: [
+      {
+        test: {
+          name: 'node',
+          environment: 'node',
+          include: ['src/**/*.test.ts', 'cli/**/*.test.ts'],
+          exclude: [
+            'src/lib/security/autoLock.test.ts',
+            'src/lib/security/clipboardGuard.test.ts',
+            'src/lib/storage/idb.test.ts',
+            'src/lib/sync/sync.test.ts',
+            'src/lib/sync/syncEngine.test.ts',
+          ],
+        },
+      },
+      {
+        test: {
+          name: 'dom',
+          environment: 'happy-dom',
+          include: [
+            'src/lib/security/autoLock.test.ts',
+            'src/lib/security/clipboardGuard.test.ts',
+            'src/lib/storage/idb.test.ts',
+            'src/lib/sync/sync.test.ts',
+            'src/lib/sync/syncEngine.test.ts',
+          ],
+        },
+      },
+    ],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'lcov', 'html'],
@@ -129,7 +157,6 @@ export default defineConfig({
         'src/constants/**',
         '**/*.test.ts',
         'scripts/**',
-        'functions/**',
         'public/**',
       ],
       thresholds: {

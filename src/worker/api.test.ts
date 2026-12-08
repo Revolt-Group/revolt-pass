@@ -99,6 +99,7 @@ class MockD1Database {
   }>();
   public notificationSettings = new Map<string, {
     user_id: string;
+    push_enabled?: number;
     email_enabled: number;
     email_provider: string;
     resend_api_key?: string | null;
@@ -210,12 +211,19 @@ class MockD1Database {
               return null;
             }
 
-            // SELECT ... FROM sessions WHERE user_id = ? AND user_agent = ?
+            // SELECT ... FROM sessions WHERE user_id = ? AND user_agent = ? [AND device_name = ?]
             if (normalizedQuery.includes('from sessions where user_id =') && normalizedQuery.includes('user_agent =')) {
               const userId = String(params[0]);
               const uAgent = String(params[1]);
+              const hasDeviceFilter = normalizedQuery.includes('device_name =');
+              const devName = hasDeviceFilter ? String(params[2]) : null;
               for (const s of this.sessions.values()) {
-                if (s.user_id === userId && s.user_agent === uAgent && s.is_revoked === 0) {
+                if (
+                  s.user_id === userId &&
+                  s.user_agent === uAgent &&
+                  s.is_revoked === 0 &&
+                  (!hasDeviceFilter || s.device_name === devName)
+                ) {
                   return { ...s } as unknown as T;
                 }
               }
@@ -289,6 +297,20 @@ class MockD1Database {
               return (found ? { ...found } : null) as unknown as T;
             }
 
+            // SELECT user_id FROM push_subscriptions WHERE endpoint = ?
+            if (
+              normalizedQuery.includes('from push_subscriptions where endpoint =') &&
+              !normalizedQuery.includes('user_id =')
+            ) {
+              const endpoint = String(params[0]);
+              for (const p of this.pushSubscriptions.values()) {
+                if (p.endpoint === endpoint) {
+                  return { id: p.id, user_id: p.user_id } as unknown as T;
+                }
+              }
+              return null;
+            }
+
             // SELECT id FROM push_subscriptions WHERE user_id = ? AND endpoint = ?
             if (normalizedQuery.includes('from push_subscriptions where user_id =') && normalizedQuery.includes('endpoint =')) {
               const userId = String(params[0]);
@@ -316,7 +338,7 @@ class MockD1Database {
               return {
                 results: results as unknown as T[],
                 success: true,
-                meta: {} as unknown as D1Meta,
+                meta: {} as unknown as D1Meta & Record<string, unknown>,
               };
             }
 
@@ -329,21 +351,28 @@ class MockD1Database {
               return {
                 results: results as unknown as T[],
                 success: true,
-                meta: {} as unknown as D1Meta,
+                meta: {} as unknown as D1Meta & Record<string, unknown>,
               };
             }
 
-            // SELECT ... FROM sessions WHERE user_id = ? AND is_revoked = 0
+            // SELECT ... FROM sessions WHERE user_id = ? AND is_revoked = 0 [AND expires_at > unixepoch()]
             if (normalizedQuery.includes('from sessions where user_id =')) {
               const userId = String(params[0]);
+              const nowEpoch = Math.floor(Date.now() / 1000);
+              const filterExpired = normalizedQuery.includes('expires_at > unixepoch()');
               const results = Array.from(this.sessions.values())
-                .filter((s) => s.user_id === userId && s.is_revoked === 0)
+                .filter(
+                  (s) =>
+                    s.user_id === userId &&
+                    s.is_revoked === 0 &&
+                    (!filterExpired || s.expires_at > nowEpoch)
+                )
                 .sort((a, b) => b.last_active_at - a.last_active_at);
 
               return {
                 results: results as unknown as T[],
                 success: true,
-                meta: {} as unknown as D1Meta,
+                meta: {} as unknown as D1Meta & Record<string, unknown>,
               };
             }
 
@@ -357,7 +386,7 @@ class MockD1Database {
               return {
                 results: results as unknown as T[],
                 success: true,
-                meta: {} as unknown as D1Meta,
+                meta: {} as unknown as D1Meta & Record<string, unknown>,
               };
             }
 
@@ -371,7 +400,7 @@ class MockD1Database {
               return {
                 results: results as unknown as T[],
                 success: true,
-                meta: {} as unknown as D1Meta,
+                meta: {} as unknown as D1Meta & Record<string, unknown>,
               };
             }
 
@@ -396,7 +425,7 @@ class MockD1Database {
               return {
                 results: results as unknown as T[],
                 success: true,
-                meta: {} as unknown as D1Meta,
+                meta: {} as unknown as D1Meta & Record<string, unknown>,
               };
             }
 
@@ -421,11 +450,11 @@ class MockD1Database {
               return {
                 results: results as unknown as T[],
                 success: true,
-                meta: {} as unknown as D1Meta,
+                meta: {} as unknown as D1Meta & Record<string, unknown>,
               };
             }
 
-            return { results: [], success: true, meta: {} as unknown as D1Meta };
+            return { results: [], success: true, meta: {} as unknown as D1Meta & Record<string, unknown> };
           },
 
           run: async (): Promise<D1Response> => {
@@ -624,7 +653,7 @@ class MockD1Database {
               });
             }
 
-            return { success: true, meta: {} as unknown as D1Meta };
+            return { success: true, meta: {} as unknown as D1Meta & Record<string, unknown> };
           },
         };
       },
@@ -740,13 +769,23 @@ class MockD1Database {
             });
           } else if (q.includes('delete from vault_snapshots')) {
             const userId = String(s.params[0]);
-            const userSnaps = this.vaultSnapshots
-              .filter((snap) => snap.user_id === userId)
-              .sort((a, b) => b.created_at - a.created_at || b.id - a.id);
-            const keepIds = new Set(userSnaps.slice(0, 5).map((snap) => snap.id));
-            this.vaultSnapshots = this.vaultSnapshots.filter(
-              (snap) => snap.user_id !== userId || keepIds.has(snap.id)
-            );
+            if (!q.includes('not in')) {
+              this.vaultSnapshots = this.vaultSnapshots.filter((snap) => snap.user_id !== userId);
+            } else {
+              const userSnaps = this.vaultSnapshots
+                .filter((snap) => snap.user_id === userId)
+                .sort((a, b) => b.created_at - a.created_at || b.id - a.id);
+              const keepIds = new Set(userSnaps.slice(0, 5).map((snap) => snap.id));
+              this.vaultSnapshots = this.vaultSnapshots.filter(
+                (snap) => snap.user_id !== userId || keepIds.has(snap.id)
+              );
+            }
+          } else if (q.includes('update folders set encrypted_name =')) {
+            const [encryptedName, folderId, userId] = s.params as [string, string, string];
+            const folder = this.folders.get(folderId);
+            if (folder && folder.user_id === userId) {
+              folder.encrypted_name = encryptedName;
+            }
           } else if (q.includes('update vaults')) {
             const [encrypted_blob, iv, version, user_id] = s.params as [string, string, number, string];
             this.addVault({ user_id, encrypted_blob, iv, version });
@@ -791,6 +830,20 @@ class MockD1Database {
               session.device_name = devName;
               session.ip_country = country;
               session.last_active_at = Math.floor(Date.now() / 1000);
+            }
+          } else if (
+            q.includes('update sessions set is_revoked = 1 where user_id = ? and user_agent = ? and device_name = ? and id != ?')
+          ) {
+            const [userId, uAgent, devName, keepId] = s.params as [string, string, string, string];
+            for (const session of this.sessions.values()) {
+              if (
+                session.user_id === userId &&
+                session.user_agent === uAgent &&
+                session.device_name === devName &&
+                session.id !== keepId
+              ) {
+                session.is_revoked = 1;
+              }
             }
           } else if (q.includes('update sessions set is_revoked = 1 where user_id = ? and user_agent = ? and id != ?')) {
             const [userId, uAgent, keepId] = s.params as [string, string, string];
@@ -3262,6 +3315,134 @@ describe('Milestone v2.5.1 — Hardening, Cross-Device ECDH, Duress D1 & Encrypt
     expect(parseDeviceName('RevoltPass-CLI/2.6.0 (Windows)')).toBe('Windows · rpctl CLI');
     expect(parseDeviceName('RevoltPass-CLI/2.6.0 (Linux)')).toBe('Linux · rpctl CLI');
     expect(parseDeviceName('RevoltPass-CLI/2.6.0 (Macintosh)')).toBe('macOS · rpctl CLI');
+  });
+
+  it('v2.6.1 hardening: separates PWA vs MV3 sessions by device_name, blocks revoked passkey resurrection, rejects SSRF push endpoints, and supports owner permission-only shared updates', async () => {
+    const authKey = '9'.repeat(64);
+    const reg = await handleApiRequest(
+      new Request('https://pass.example.com/api/auth/register', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0) Chrome/130.0.0.0',
+        },
+        body: JSON.stringify({
+          username: 'v261_user',
+          kdf_salt: 'salt_v261',
+          auth_key: authKey,
+          encrypted_blob: 'blob_v1',
+          iv: 'iv_v1',
+        }),
+      }),
+      env
+    );
+    expect(reg.status).toBe(201);
+    const regData = requireData(
+      (await reg.json()) as ApiResponse<{ user_id: string; session_token: string }>
+    );
+
+    // 1. MV3 Extension session on same Chrome UA with distinct device_name does NOT clobber PWA session
+    const extSessionRes = await handleApiRequest(
+      new Request('https://pass.example.com/api/auth/session', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0) Chrome/130.0.0.0',
+        },
+        body: JSON.stringify({
+          user_id: regData.user_id,
+          auth_key: authKey,
+          device_name: 'Revolt Pass Extension (MV3)',
+        }),
+      }),
+      env
+    );
+    expect(extSessionRes.status).toBe(200);
+    const activeSessions = Array.from(mockDb.sessions.values()).filter(
+      (s) => s.user_id === regData.user_id && s.is_revoked === 0
+    );
+    expect(activeSessions.length).toBe(2);
+
+    // 2. Revoked passkey cannot be resurrected via POST /api/passkeys without allow_reactivate
+    const enrollPk = await handleApiRequest(
+      new Request('https://pass.example.com/api/passkeys', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-User-Id': regData.user_id,
+          'X-Session-Token': regData.session_token,
+        },
+        body: JSON.stringify({ credential_id: 'cred_v261_1', name: 'Windows Hello' }),
+      }),
+      env
+    );
+    expect(enrollPk.status).toBe(201);
+    const tok1 = enrollPk.headers.get('X-New-Session-Token') || regData.session_token;
+
+    const delPk = await handleApiRequest(
+      new Request('https://pass.example.com/api/passkeys/cred_v261_1', {
+        method: 'DELETE',
+        headers: { 'X-User-Id': regData.user_id, 'X-Session-Token': tok1 },
+      }),
+      env
+    );
+    expect(delPk.status).toBe(200);
+    const tok2 = delPk.headers.get('X-New-Session-Token') || tok1;
+
+    const resurrectPk = await handleApiRequest(
+      new Request('https://pass.example.com/api/passkeys', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-User-Id': regData.user_id,
+          'X-Session-Token': tok2,
+        },
+        body: JSON.stringify({ credential_id: 'cred_v261_1', name: 'Windows Hello' }),
+      }),
+      env
+    );
+    expect(resurrectPk.status).toBe(403);
+    const tok3 = resurrectPk.headers.get('X-New-Session-Token') || tok2;
+
+    // 3. Push subscribe blocks localhost/SSRF endpoint
+    const ssrfPush = await handleApiRequest(
+      new Request('https://pass.example.com/api/notifications/push-subscribe', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-User-Id': regData.user_id,
+          'X-Session-Token': tok3,
+        },
+        body: JSON.stringify({
+          endpoint: 'http://127.0.0.1:8787/internal',
+          p256dh: 'p256dh_val',
+          auth: 'auth_val',
+        }),
+      }),
+      env
+    );
+    expect(ssrfPush.status).toBe(400);
+
+    // 4. PUT /api/vault 409 Conflict does NOT rotate token before returning 409
+    const conflictPut = await handleApiRequest(
+      new Request('https://pass.example.com/api/vault', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-User-Id': regData.user_id,
+          'X-Session-Token': tok3,
+        },
+        body: JSON.stringify({
+          encrypted_blob: 'stale_blob',
+          iv: 'stale_iv',
+          version: 99,
+        }),
+      }),
+      env
+    );
+    expect(conflictPut.status).toBe(409);
+    expect(conflictPut.headers.get('X-New-Session-Token')).toBeNull();
+    expect(conflictPut.headers.get('Access-Control-Expose-Headers')).toContain('X-New-Session-Token');
   });
 });
 

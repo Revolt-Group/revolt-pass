@@ -1,4 +1,4 @@
-﻿import { describe, it, expect } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { itemToOtpAuthUri, exportVaultToOtpAuthList } from './otpauthExport';
 import type { VaultItem } from '../../types/vault';
 

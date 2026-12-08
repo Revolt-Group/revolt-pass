@@ -445,7 +445,7 @@ describe('Trash Bin Lifecycle & Auto-Purge (Milestone v2.0)', () => {
 
 describe('Password History Management (Milestone v2.0)', () => {
   it('records previous passwords up to maximum 5 entries and avoids duplicate immediate repeats', () => {
-    let loginData = {
+    let loginData: NonNullable<VaultItem['login_data']> = {
       username: 'developer',
       password: 'CurrentPassword2026!',
     };

@@ -4,7 +4,7 @@
 | Metadata | Detail |
 | :--- | :--- |
 | **Identificador de Documento / Document Identifier** | `RP-RDM-005` |
-| **Current Version** | `2.6.0-PROD` (Live & Production Ready) |
+| **Current Version** | `2.6.1-PROD` (Live & Production Ready) |
 | **Status** | Approved / Quality-Driven Milestone Evolution Plan |
 | **Remote Repository** | `https://github.com/Revolt-Group/revolt-pass.git` |
 | **Primary Branch** | `main` |
@@ -21,7 +21,7 @@ Every milestone or product release is structured around a rigorous **Definition 
 
 ```mermaid
 flowchart TD
-    subgraph COMPLETADAS ["✅ Production Foundation & Live Capabilities (v1.0 — v2.6.0)"]
+    subgraph COMPLETADAS ["✅ Production Foundation & Live Capabilities (v1.0 — v2.6.1)"]
         v10["Phases 1 to 8: Cryptographic Core & PWA (v1.0.0)\nAES-256-GCM, PBKDF2 600k in Web Worker, Cloudflare D1 Edge, WebAuthn, AutoLock"]
         v11["Phase 9: Multi-Device & Auditing (v1.1.0)\nD1 Sessions, Granular Remote Revocation, FIDO2 Passkeys, Audit Logs"]
         v12["Phases 10 & 11: i18n, Backups & Open Source Release (v1.2.1)\nBilingual i18n ES/EN, Encrypted Backups, Private Instance Mode, AGPLv3"]
@@ -38,13 +38,14 @@ flowchart TD
         v251["Milestone v2.5.1: ZK Auth Hardening (ADR-020), ECDH/Duress Sync, MV3 Build & E2EE Folders\nauth_verifier_hash, Mandatory X-Session-Token, MV3 Remote Sync+PIN, E2EE Folders (212/212 tests)"]
         v252["Milestone v2.5.2: Dependency Security (0 Vulns) & Build Hygiene (0 Warnings)\npnpm audit CI gate, Vite 8.4 / Vitest 5.1, lazy AccountQrModal, MV3 codeSplitting: false"]
         v26["Milestone v2.6.0: CLI (rpctl), SSH Agent (ADR-021) & Automated GitHub Releases\n0 runtime deps, OS Keychain, in-memory rpctl run, OpenSSH Agent, 15 releases (227/227 tests)"]
-        v10 --> v11 --> v12 --> v13 --> v131 --> v14 --> v141 --> v142 --> v143 --> v144 --> v15 --> v20 --> v25 --> v251 --> v252 --> v26
+        v261["Milestone v2.6.1: Comprehensive UX, Security, MV3 Extension & CLI Hardening\nAnti-SSRF/XSS, PaaS MV3 + PIN lockout, bcrypt_pbkdf + rpctl gen, WCAG 1.4.4 (233/233 tests)"]
+        v10 --> v11 --> v12 --> v13 --> v131 --> v14 --> v141 --> v142 --> v143 --> v144 --> v15 --> v20 --> v25 --> v251 --> v252 --> v26 --> v261
     end
 
     subgraph PROXIMAS ["🔵 Technical Evolution Horizons (Strictly Increasing SemVer)"]
         v27["Milestone v2.7.0: Native Desktop Application (Tauri v2 + Rust)\nLightweight Binary <10MB, System Tray, OS Windows Hello / Touch ID, Signed Auto-updater"]
         v30["Milestone v3.0.0: Decoupled Self-Hosted Backend (Docker Compose / VPS)\nMAJOR release outside Cloudflare Workers/D1, SQLite/PostgreSQL"]
-        v26 -.-> v27 --> v30
+        v261 -.-> v27 --> v30
     end
 
     style COMPLETADAS fill:#0f172a,stroke:#22c55e,stroke-width:2px,color:#f8fafc
@@ -65,6 +66,7 @@ flowchart TD
     style v251 fill:#166534,stroke:#22c55e,color:#fff
     style v252 fill:#166534,stroke:#22c55e,color:#fff
     style v26 fill:#166534,stroke:#22c55e,color:#fff
+    style v261 fill:#166534,stroke:#22c55e,color:#fff
     style v27 fill:#1e1b4b,stroke:#818cf8,color:#fff
     style v30 fill:#1e1b4b,stroke:#818cf8,color:#fff
 ```
@@ -234,7 +236,7 @@ The following foundational phases represent the architectural baseline that is *
 
 ---
 
-## 3. Block II: Deployed v2.x Production Evolution (`v2.0.0` — `v2.6.0`)
+## 3. Block II: Deployed v2.x Production Evolution (`v2.0.0` — `v2.6.1`)
 
 The following milestones completed Revolt Pass's evolution into a comprehensive Zero-Knowledge secrets suite and are **100% implemented, audited, and live in production**:
 
@@ -350,9 +352,19 @@ The following milestones completed Revolt Pass's evolution into a comprehensive 
 
 ---
 
+### 📍 Milestone v2.6.1: Comprehensive UX, Security, MV3 Extension & CLI Hardening — [COMPLETED / LIVE]
+* **Objective:** Consolidate edge security, accessibility, MV3 extension polish, CLI cryptography, and CI/test hygiene across the entire ecosystem prior to building the native desktop client (`v2.7.0`).
+* **Key Deliverables & Definition of Done (DoD) - v2.6.1:**
+  - [x] **Backend & Sync Hardening:** CSP `'wasm-unsafe-eval'` + `worker-src 'self'`, dynamic Open Graph (`APP_DOMAIN || url.origin`), `Access-Control-Expose-Headers: X-New-Session-Token, ETag`, deferred token rotation after `400`/`404`/`409` checks, `device_name` session isolation, `403 PASSKEY_REVOKED` guard, anti-SSRF in `push-subscribe` and server-side `webhook_url` proxy in `duress-alert`, HTML escaping in `email.ts`, `rewrapVaultItemKeys` + atomic folder re-encryption in `upgrade-kdf`, RFC 6238 `SHA512`, cross-salt backup restore (`BACKUP_PASSWORD_REQUIRED`), CSP-safe bilingual Emergency Kit, and `ws >= 8.23.0` / `terser >= 5.51.3` overrides.
+  - [x] **Hardened & Redesigned MV3 Extension:** Fixed `CROSS_ORIGIN_MISMATCH` via `isExtensionUiSender`, Worker-free Argon2id (`kdfCore.ts`, `3` iterations), multi-tenant PaaS isolation (`workers.dev`, `pages.dev`, `github.io`, `vercel.app`, `netlify.app`), 5-attempt PIN lockout (`PIN_LOCKED_OUT`), 2-step login + SPA 2FA `MutationObserver`, monochrome ES/EN popup redesign, and exact `16/32/48/128` PNG icons + `gecko.id`.
+  - [x] **CLI `rpctl` & OpenSSH Agent:** Windows Credential Manager (`-EncodedCommand` UTF-16LE), hidden raw TTY prompts, pure-TS `bcrypt_pbkdf` for passphrase-protected OpenSSH keys, `--ttl` preserved across `SSH_AGENTC_LOCK`, sequential IPC frame queuing, new `rpctl gen` command, `--fingerprint` verification in `rpctl share`, `.cmd`/`.bat` Windows resolution, and sliding-buffer `--mask`.
+  - [x] **UX, Accessibility, Hygiene & Tests:** Remediated `App.tsx`, all 9 modals, and cards (zero `window.confirm`, WCAG 1.4.4 zoom, fixed Snapshots Unix timestamps, full 6 polymorphic item types), `tsconfig.test.json` + split Vitest 5 (`node`/`dom`, zero `ECONNREFUSED` noise), anti-overwrite asset guard in `sync-github-releases.mjs`, `0` vulnerabilities (`pnpm audit`), `0` warnings/errors (`oxlint` 132 files, `tsc -b --noEmit`), and **233/233 passing tests across 31 test files** (`67.03%` Stmts / `56.50%` Branch / `75.47%` Funcs / `68.81%` Lines).
+
+---
+
 ## 4. Block III: Upcoming Milestones in Logical, Strictly Increasing SemVer Order (`v2.7.0` → `v3.0.0`)
 
-The following milestones progress in strictly increasing SemVer and logical engineering order, maximizing reuse of the cryptographic core consolidated in `v2.6.0`:
+The following milestones progress in strictly increasing SemVer and logical engineering order, maximizing reuse of the cryptographic core consolidated in `v2.6.1`:
 
 ---
 

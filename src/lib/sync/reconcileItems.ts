@@ -17,7 +17,24 @@ export function mergeTwoVaultItems(a: VaultItem, b: VaultItem): VaultItem {
   const primary = aTime >= bTime ? a : b;
   const secondary = aTime >= bTime ? b : a;
 
-  // Merge recovery codes: prioritize whichever has codes, or union them if both have codes
+  // When merging two versions of the exact same item ID with strictly different timestamps,
+  // treat the newer revision (`primary`) as authoritative for mutable scalar/list fields
+  // so unpinning, clearing notes/folder, removing tags, or deleting recovery codes sticks.
+  const isSameEntityNewerEdit = a.id === b.id && aTime !== bTime;
+
+  if (isSameEntityNewerEdit) {
+    return {
+      ...primary,
+      recovery_codes:
+        primary.recovery_codes !== undefined ? primary.recovery_codes : secondary.recovery_codes,
+      encrypted_key: primary.encrypted_key ?? secondary.encrypted_key,
+      created_at: Math.min(primary.created_at || Date.now(), secondary.created_at || Date.now()),
+      updated_at: Math.max(aTime, bTime),
+    };
+  }
+
+  // Cross-ID duplicate merge (e.g. import or independent creation across devices):
+  // Union recovery codes & tags and preserve non-empty metadata from either side.
   let mergedCodes = primary.recovery_codes;
   if (!mergedCodes || mergedCodes.length === 0) {
     mergedCodes = secondary.recovery_codes;

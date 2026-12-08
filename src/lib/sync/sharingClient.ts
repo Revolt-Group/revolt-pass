@@ -606,3 +606,34 @@ export async function updateSharedVaultItem(params: {
 
   return { version: json.data.version };
 }
+
+/**
+ * Updates only the permission ('read' | 'write') of an active shared item as its owner.
+ */
+export async function updateSharedItemPermissions(
+  userConfig: LocalUserConfig,
+  sharedItemId: string,
+  permissions: SharedItemPermission,
+  apiBaseUrl = ''
+): Promise<{ version: number; permissions: SharedItemPermission }> {
+  const res = await fetch(
+    `${apiBaseUrl}/api/shared-items/${encodeURIComponent(sharedItemId)}`,
+    {
+      method: 'PUT',
+      headers: buildAuthHeaders(userConfig),
+      body: JSON.stringify({ permissions }),
+    }
+  );
+
+  const json = (await res.json().catch(() => null)) as ApiResponse<{
+    shared_item_id: string;
+    version: number;
+    permissions: SharedItemPermission;
+  }> | null;
+
+  if (!res.ok || !json?.success || !json.data) {
+    throw new Error(json?.error?.message || 'No se pudieron actualizar los permisos del ítem compartido');
+  }
+
+  return { version: json.data.version, permissions: json.data.permissions };
+}

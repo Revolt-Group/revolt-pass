@@ -53,12 +53,25 @@ export function parseCsv(csvText: string): Array<Record<string, string>> {
   const headers = rows[0].map((h) => h.trim().toLowerCase());
   const results: Array<Record<string, string>> = [];
 
+  const PRESERVE_WHITESPACE_HEADERS = new Set([
+    'password',
+    'login_password',
+    'notes',
+    'note',
+    'extra',
+  ]);
+
   for (let r = 1; r < rows.length; r++) {
     const row = rows[r];
     const record: Record<string, string> = {};
     for (let c = 0; c < headers.length; c++) {
       const header = headers[c];
-      record[header] = row[c] !== undefined ? row[c].trim() : '';
+      const cell = row[c];
+      if (cell === undefined) {
+        record[header] = '';
+      } else {
+        record[header] = PRESERVE_WHITESPACE_HEADERS.has(header) ? cell : cell.trim();
+      }
     }
     results.push(record);
   }

@@ -42,7 +42,7 @@ function attachProtonLogin(
       secret: acc.secret,
       digits: acc.digits === 8 ? 8 : 6,
       period: acc.period || 30,
-      algorithm: acc.algorithm === 'SHA256' ? 'SHA256' : 'SHA1',
+      algorithm: acc.algorithm === 'SHA256' ? 'SHA256' : acc.algorithm === 'SHA512' ? 'SHA512' : 'SHA1',
       notes: opts.notes || acc.notes,
       login_data: {
         username: opts.username || acc.name,

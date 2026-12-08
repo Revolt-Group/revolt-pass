@@ -100,8 +100,37 @@ async function handlePostSubmitTotpIfPresent(): Promise<void> {
   }
 }
 
+let totpObserver: MutationObserver | null = null;
+
+function watchSpaForPostSubmitTotp(): void {
+  if (totpObserver || typeof MutationObserver === 'undefined' || !document.body) return;
+  const continuation = loadPendingContinuation();
+  if (!continuation || !isContinuationValidForUrl(continuation, window.location.href)) return;
+
+  totpObserver = new MutationObserver(() => {
+    const active = loadPendingContinuation();
+    if (!active || !isContinuationValidForUrl(active, window.location.href)) {
+      totpObserver?.disconnect();
+      totpObserver = null;
+      return;
+    }
+    const detected = detectAuthFieldsInRoot(document);
+    if (detected.totpInput) {
+      totpObserver?.disconnect();
+      totpObserver = null;
+      void handlePostSubmitTotpIfPresent();
+    }
+  });
+  totpObserver.observe(document.body, { childList: true, subtree: true });
+  setTimeout(() => {
+    totpObserver?.disconnect();
+    totpObserver = null;
+  }, 60_000);
+}
+
 if (typeof document !== 'undefined' && isSafeAutofillOrigin(window.location.href)) {
   void handlePostSubmitTotpIfPresent();
+  watchSpaForPostSubmitTotp();
 
   chromeApi?.runtime?.onMessage.addListener((message, _sender, sendResponse) => {
     if (message.type === 'REVOLT_AUTOFILL_LOGIN') {
@@ -117,6 +146,7 @@ if (typeof document !== 'undefined' && isSafeAutofillOrigin(window.location.href
           message.itemId
         );
         savePendingContinuation(cont);
+        watchSpaForPostSubmitTotp();
 
         if (detected.formElement) {
           detected.formElement.addEventListener(

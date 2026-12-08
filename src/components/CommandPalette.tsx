@@ -9,6 +9,9 @@ import {
   Lock,
   Copy,
   Globe,
+  ShieldCheck,
+  Download,
+  QrCode,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { toast } from 'sonner';
@@ -23,8 +26,12 @@ interface CommandPaletteProps {
   isOpen: boolean;
   onClose: () => void;
   items: VaultItem[];
+  clipboardClearMs?: number;
   onOpenAddAccount: () => void;
+  onOpenQrScanner?: () => void;
   onOpenGenerator: () => void;
+  onOpenSecurity?: () => void;
+  onOpenBackup?: () => void;
   onTriggerSync: () => void;
   onLockVault: () => void;
 }
@@ -33,13 +40,30 @@ export function CommandPalette({
   isOpen,
   onClose,
   items,
+  clipboardClearMs = 45000,
   onOpenAddAccount,
+  onOpenQrScanner,
   onOpenGenerator,
+  onOpenSecurity,
+  onOpenBackup,
   onTriggerSync,
   onLockVault,
 }: CommandPaletteProps) {
   const { t, lang, toggleLang } = useTranslation();
   const [tokens, setTokens] = useState<Record<string, string>>({});
+
+  // Close Command Palette reliably with Escape key
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
 
   const activeItems = items.filter((i) => !i.deleted_at);
 
@@ -153,7 +177,7 @@ export function CommandPalette({
     const valueToCopy = getPrimaryCopyValue(item);
     if (!valueToCopy) return;
 
-    await copyToClipboardSecurely(valueToCopy, 45000);
+    await copyToClipboardSecurely(valueToCopy, clipboardClearMs);
     if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
       try {
         navigator.vibrate(40);
@@ -182,6 +206,9 @@ export function CommandPalette({
 
           {/* cmdk Floating Box */}
           <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('commandPalette.placeholder')}
             initial={{ opacity: 0, scale: 0.96, y: -10 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: -10 }}
@@ -255,10 +282,61 @@ export function CommandPalette({
                     <span className="text-[10px] text-zinc-500 font-mono">{t('commandPalette.syncSubtitle')}</span>
                   </Command.Item>
 
+                  {onOpenQrScanner && (
+                    <Command.Item
+                      onSelect={() => {
+                        onClose();
+                        onOpenQrScanner();
+                      }}
+                      className="flex items-center justify-between px-2.5 py-2 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.06] aria-selected:bg-white/[0.06] aria-selected:text-white cursor-pointer transition-colors"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <QrCode className="w-4 h-4 text-blue-400" />
+                        <span className="font-medium text-xs">{lang === 'en' ? 'Scan QR Code' : 'Escanear Código QR'}</span>
+                      </div>
+                      <span className="text-[10px] text-zinc-500 font-mono">2FA / Migration</span>
+                    </Command.Item>
+                  )}
+
+                  {onOpenSecurity && (
+                    <Command.Item
+                      onSelect={() => {
+                        onClose();
+                        onOpenSecurity();
+                      }}
+                      className="flex items-center justify-between px-2.5 py-2 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.06] aria-selected:bg-white/[0.06] aria-selected:text-white cursor-pointer transition-colors"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                        <span className="font-medium text-xs">{t('nav.security')}</span>
+                      </div>
+                      <span className="text-[10px] text-zinc-500 font-mono">Sessions &amp; Passkeys</span>
+                    </Command.Item>
+                  )}
+
+                  {onOpenBackup && (
+                    <Command.Item
+                      onSelect={() => {
+                        onClose();
+                        onOpenBackup();
+                      }}
+                      className="flex items-center justify-between px-2.5 py-2 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.06] aria-selected:bg-white/[0.06] aria-selected:text-white cursor-pointer transition-colors"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <Download className="w-4 h-4 text-zinc-300" />
+                        <span className="font-medium text-xs">{t('nav.backups')}</span>
+                      </div>
+                      <span className="text-[10px] text-zinc-500 font-mono">Import / Export</span>
+                    </Command.Item>
+                  )}
+
                   <Command.Item
                     onSelect={() => {
+                      const nextLang = lang === 'es' ? 'en' : 'es';
                       toggleLang();
-                      toast.success(t('toasts.langChanged'));
+                      toast.success(
+                        nextLang === 'en' ? 'Language switched to English' : 'Idioma cambiado a Español'
+                      );
                     }}
                     className="flex items-center justify-between px-2.5 py-2 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.06] aria-selected:bg-white/[0.06] aria-selected:text-white cursor-pointer transition-colors"
                   >
@@ -292,7 +370,7 @@ export function CommandPalette({
                       return (
                         <Command.Item
                           key={item.id}
-                          value={`${item.issuer} ${item.account} ${item.type || 'totp'} ${item.tags?.join(' ') || ''}`}
+                          value={`${item.issuer} ${item.name || ''} ${item.account} ${item.login_data?.username || ''} ${(item.login_data?.urls || []).join(' ')} ${item.server_key_data?.host || ''} ${item.type || 'totp'} ${item.tags?.join(' ') || ''} ${item.id}`}
                           onSelect={() => handleCopyAndClose(item)}
                           className="flex items-center justify-between px-2.5 py-2 rounded-lg text-zinc-200 hover:text-white hover:bg-white/[0.06] aria-selected:bg-white/[0.06] aria-selected:text-white cursor-pointer transition-colors"
                         >
@@ -326,7 +404,7 @@ export function CommandPalette({
                     return (
                       <Command.Item
                         key={item.id}
-                        value={`${item.issuer} ${item.account} ${item.type || 'totp'} ${item.tags?.join(' ') || ''}`}
+                        value={`${item.issuer} ${item.name || ''} ${item.account} ${item.login_data?.username || ''} ${(item.login_data?.urls || []).join(' ')} ${item.server_key_data?.host || ''} ${item.type || 'totp'} ${item.tags?.join(' ') || ''} ${item.id}`}
                         onSelect={() => handleCopyAndClose(item)}
                         className="flex items-center justify-between px-2.5 py-2 rounded-lg text-zinc-200 hover:text-white hover:bg-white/[0.06] aria-selected:bg-white/[0.06] aria-selected:text-white cursor-pointer transition-colors"
                       >

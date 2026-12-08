@@ -1,4 +1,4 @@
-﻿# Código de Conducta — Contributor Covenant
+# Código de Conducta — Contributor Covenant
 
 ## Nuestro Compromiso
 

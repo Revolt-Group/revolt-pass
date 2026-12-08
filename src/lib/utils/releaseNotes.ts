@@ -27,6 +27,7 @@ export const CURATED_RELEASE_TITLES: Readonly<Record<string, string>> = {
   '2.5.1': 'v2.5.1 — ADR-020 ZK Auth Verifier, Cross-Device Sync, MV3 Build & E2EE Folders',
   '2.5.2': 'v2.5.2 — Supply-Chain Dependency Hardening (0 Vulns) & Zero-Warning Builds',
   '2.6.0': 'v2.6.0 — Zero-Knowledge CLI (rpctl), Ephemeral Env Injection & OpenSSH Agent',
+  '2.6.1': 'v2.6.1 — Comprehensive UX, Security, MV3 Extension & CLI Hardening',
 };
 
 const VERSION_HEADING_RE = /^##\s+\[(\d+\.\d+\.\d+)\]\s*-\s*(\d{4}-\d{2}-\d{2})\s*$/;

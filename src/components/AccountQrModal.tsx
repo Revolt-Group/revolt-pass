@@ -13,10 +13,17 @@ interface AccountQrModalProps {
   item: VaultItem | null;
   isOpen: boolean;
   onClose: () => void;
+  clipboardClearMs?: number;
 }
 
-export function AccountQrModal({ item, isOpen, onClose }: AccountQrModalProps) {
-  const { t } = useTranslation();
+export function AccountQrModal({
+  item,
+  isOpen,
+  onClose,
+  clipboardClearMs = 45000,
+}: AccountQrModalProps) {
+  const { t, lang } = useTranslation();
+  const isEn = lang === 'en';
   const [copiedUri, setCopiedUri] = useState(false);
   const [copiedSecret, setCopiedSecret] = useState(false);
   const [revealSecret, setRevealSecret] = useState(false);
@@ -32,19 +39,26 @@ export function AccountQrModal({ item, isOpen, onClose }: AccountQrModalProps) {
 
   if (!item) return null;
 
-  const uri = buildOtpAuthUri(item);
+  const effectiveSecret = item.secret || item.login_data?.totp_seed || '';
+  const uri = buildOtpAuthUri({ ...item, secret: effectiveSecret });
+  const clearSeconds = Math.round(clipboardClearMs / 1000);
 
   const handleCopyUri = async () => {
-    await copyToClipboardSecurely(uri);
+    await copyToClipboardSecurely(uri, clipboardClearMs);
     setCopiedUri(true);
-    toast.success(t('common.copied') || 'Enlace copiado');
+    toast.success(t('common.copied') || (isEn ? 'Link copied' : 'Enlace copiado'));
     setTimeout(() => setCopiedUri(false), 2000);
   };
 
   const handleCopySecret = async () => {
-    await copyToClipboardSecurely(item.secret);
+    if (!effectiveSecret) return;
+    await copyToClipboardSecurely(effectiveSecret, clipboardClearMs);
     setCopiedSecret(true);
-    toast.success('Clave secreta copiada (se limpiará en 45s)');
+    toast.success(
+      isEn
+        ? `Secret key copied (clears in ${clearSeconds}s)`
+        : `Clave secreta copiada (se limpiará en ${clearSeconds}s)`
+    );
     setTimeout(() => setCopiedSecret(false), 2000);
   };
 
@@ -71,6 +85,7 @@ export function AccountQrModal({ item, isOpen, onClose }: AccountQrModalProps) {
             <Dialog.Close asChild>
               <button
                 type="button"
+                aria-label={isEn ? 'Close' : 'Cerrar'}
                 className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60 transition-colors"
               >
                 <X className="w-5 h-5" />
@@ -110,7 +125,7 @@ export function AccountQrModal({ item, isOpen, onClose }: AccountQrModalProps) {
               value={uri}
               size={250}
               margin={3}
-              alt={`Código QR ${item.issuer} ${item.account}`}
+              alt={`${isEn ? 'QR Code' : 'Código QR'} ${item.issuer} ${item.account}`}
             />
             <p className="mt-3 text-[11px] text-zinc-400 text-center flex items-center gap-1.5">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
@@ -132,12 +147,12 @@ export function AccountQrModal({ item, isOpen, onClose }: AccountQrModalProps) {
                 {revealSecret ? (
                   <>
                     <EyeOff className="w-3 h-3" />
-                    <span>Ocultar</span>
+                    <span>{isEn ? 'Hide' : 'Ocultar'}</span>
                   </>
                 ) : (
                   <>
                     <Eye className="w-3 h-3" />
-                    <span>Revelar</span>
+                    <span>{isEn ? 'Reveal' : 'Revelar'}</span>
                   </>
                 )}
               </button>
@@ -145,13 +160,15 @@ export function AccountQrModal({ item, isOpen, onClose }: AccountQrModalProps) {
 
             <div className="flex items-center gap-2 p-2 rounded-xl bg-zinc-900/90 border border-zinc-800 font-mono text-xs text-zinc-300 justify-between">
               <span className="truncate px-1 tracking-wider select-all">
-                {revealSecret ? item.secret : '••••••••••••••••••••••••'}
+                {revealSecret ? effectiveSecret : '••••••••••••••••••••••••'}
               </span>
               <button
                 type="button"
                 onClick={handleCopySecret}
-                className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white transition-colors shrink-0"
-                title="Copiar secreto"
+                disabled={!effectiveSecret}
+                className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-zinc-300 hover:text-white transition-colors shrink-0"
+                title={isEn ? 'Copy secret' : 'Copiar secreto'}
+                aria-label={isEn ? 'Copy secret' : 'Copiar secreto'}
               >
                 {copiedSecret ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
               </button>

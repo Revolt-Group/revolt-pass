@@ -10,6 +10,7 @@
  */
 
 import crypto, { type KeyObject, type JsonWebKey } from 'node:crypto';
+import { bcryptPbkdf } from './bcryptPbkdf.ts';
 import {
   SSH_AGENT_RSA_SHA2_256,
   SSH_AGENT_RSA_SHA2_512,
@@ -134,11 +135,37 @@ function extractPemBase64Bytes(pem: string): Uint8Array {
   return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
 }
 
+function getOpenSshCipherSpec(cipherName: string): {
+  nodeCipher: string;
+  keyLen: number;
+  ivLen: number;
+  tagLen: number;
+} {
+  switch (cipherName) {
+    case 'aes256-ctr':
+      return { nodeCipher: 'aes-256-ctr', keyLen: 32, ivLen: 16, tagLen: 0 };
+    case 'aes192-ctr':
+      return { nodeCipher: 'aes-192-ctr', keyLen: 24, ivLen: 16, tagLen: 0 };
+    case 'aes128-ctr':
+      return { nodeCipher: 'aes-128-ctr', keyLen: 16, ivLen: 16, tagLen: 0 };
+    case 'aes256-cbc':
+      return { nodeCipher: 'aes-256-cbc', keyLen: 32, ivLen: 16, tagLen: 0 };
+    case 'aes128-cbc':
+      return { nodeCipher: 'aes-128-cbc', keyLen: 16, ivLen: 16, tagLen: 0 };
+    case 'aes256-gcm@openssh.com':
+      return { nodeCipher: 'aes-256-gcm', keyLen: 32, ivLen: 12, tagLen: 16 };
+    case 'aes128-gcm@openssh.com':
+      return { nodeCipher: 'aes-128-gcm', keyLen: 16, ivLen: 12, tagLen: 16 };
+    default:
+      throw new Error(`Unsupported OpenSSH private key cipher "${cipherName}".`);
+  }
+}
+
 /**
- * Parses an unencrypted `-----BEGIN OPENSSH PRIVATE KEY-----` (`openssh-key-v1`) into
- * a Node.js `KeyObject`, canonical SSH wire `publicKeyBlob`, and embedded comment.
+ * Parses an `-----BEGIN OPENSSH PRIVATE KEY-----` (`openssh-key-v1`), supporting
+ * both unencrypted keys and passphrase-encrypted `bcrypt` + AES-CTR/CBC/GCM keys.
  */
-function parseOpenSshPrivateKey(pem: string): {
+function parseOpenSshPrivateKey(pem: string, passphrase?: string): {
   keyObject: KeyObject;
   keyType: SupportedSshKeyType;
   publicKeyBlob: Uint8Array;
@@ -160,21 +187,53 @@ function parseOpenSshPrivateKey(pem: string): {
   const reader = new SshWireReader(rawBytes.subarray(magicBytes.byteLength));
   const cipherName = reader.readUtf8String();
   const kdfName = reader.readUtf8String();
-  reader.readBytes(); // kdfOptions
+  const kdfOptions = reader.readBytes();
   const numKeys = reader.readUint32();
 
-  if (cipherName !== 'none' || kdfName !== 'none') {
-    throw new Error(
-      `Encrypted OpenSSH private keys (cipher="${cipherName}", kdf="${kdfName}") require PKCS#8 PEM format when stored with an inner passphrase.`
-    );
-  }
   if (numKeys < 1) {
     throw new Error('OpenSSH private key contains zero keys.');
   }
 
   const publicKeyBlob = reader.readBytes();
-  const privateSection = reader.readBytes();
+  let privateSection = reader.readBytes();
   const sensitiveBuffers: Uint8Array[] = [rawBytes, privateSection];
+
+  if (cipherName !== 'none' || kdfName !== 'none') {
+    if (!passphrase) {
+      throw new Error(
+        `Encrypted OpenSSH private key (cipher="${cipherName}", kdf="${kdfName}") requires a passphrase in server_key_data.passphrase.`
+      );
+    }
+    if (kdfName !== 'bcrypt') {
+      throw new Error(`Unsupported OpenSSH KDF "${kdfName}" (only "bcrypt" is supported).`);
+    }
+
+    const kdfReader = new SshWireReader(kdfOptions);
+    const salt = kdfReader.readBytes();
+    const rounds = kdfReader.readUint32();
+    const spec = getOpenSshCipherSpec(cipherName);
+    const derived = bcryptPbkdf(passphrase, salt, spec.keyLen + spec.ivLen, rounds);
+    const key = derived.subarray(0, spec.keyLen);
+    const iv = derived.subarray(spec.keyLen, spec.keyLen + spec.ivLen);
+
+    try {
+      if (spec.tagLen > 0) {
+        const tag = reader.readRaw(spec.tagLen);
+        const decipher = crypto.createDecipheriv(spec.nodeCipher, key, iv) as crypto.DecipherGCM;
+        decipher.setAuthTag(tag);
+        const decrypted = Buffer.concat([decipher.update(privateSection), decipher.final()]);
+        privateSection = new Uint8Array(decrypted.buffer, decrypted.byteOffset, decrypted.byteLength);
+      } else {
+        const decipher = crypto.createDecipheriv(spec.nodeCipher, key, iv);
+        decipher.setAutoPadding(false);
+        const decrypted = Buffer.concat([decipher.update(privateSection), decipher.final()]);
+        privateSection = new Uint8Array(decrypted.buffer, decrypted.byteOffset, decrypted.byteLength);
+      }
+      sensitiveBuffers.push(privateSection);
+    } finally {
+      derived.fill(0);
+    }
+  }
 
   const privReader = new SshWireReader(privateSection);
   const check1 = privReader.readUint32();
@@ -360,8 +419,10 @@ export async function loadSshIdentityFromVaultItem(
     .filter(Boolean)
     .join(' · ');
 
+  const passphrase = item.server_key_data?.passphrase || undefined;
+
   if (rawPrivateKey.includes('BEGIN OPENSSH PRIVATE KEY')) {
-    const parsed = parseOpenSshPrivateKey(rawPrivateKey);
+    const parsed = parseOpenSshPrivateKey(rawPrivateKey, passphrase);
     const fingerprint = await computeSshKeyFingerprintSha256(parsed.publicKeyBlob);
     return {
       itemId: item.id,
@@ -374,7 +435,6 @@ export async function loadSshIdentityFromVaultItem(
     };
   }
 
-  const passphrase = item.server_key_data?.passphrase || undefined;
   const keyObject = crypto.createPrivateKey({
     key: rawPrivateKey,
     format: 'pem',

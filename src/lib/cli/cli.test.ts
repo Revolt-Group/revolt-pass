@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it, expect, afterEach } from 'vitest';
+import { APP_VERSION } from '../../constants/version.ts';
 import {
   formatCliHelp,
   formatCliVersion,
@@ -407,8 +408,20 @@ describe('Milestone v2.6.0 — Pure CLI Argument Parser & Secret Resolver', () =
 
     expect(parseCliArgs(['--version']).command).toBe('version');
     expect(parseCliArgs(['--help']).command).toBe('help');
-    expect(formatCliVersion()).toContain('2.6.0');
+    expect(formatCliVersion()).toContain(APP_VERSION);
     expect(formatCliHelp()).toContain('rpctl ssh-agent');
+    expect(formatCliHelp()).toContain('rpctl gen');
+
+    // v2.6.1: --url alias, gen command & --fingerprint flag
+    const genParsed = parseCliArgs(['gen', '-l', '32']);
+    expect(genParsed.command).toBe('gen');
+    expect(genParsed.flags.length).toBe(32);
+
+    const urlAlias = parseCliArgs(['unlock', '--url', 'https://vault.example.com', '-u', 'alice']);
+    expect(urlAlias.flags.instance).toBe('https://vault.example.com');
+
+    const shareFp = parseCliArgs(['share', 'github', '--to', 'bob', '--fingerprint', 'AA:BB:CC']);
+    expect(shareFp.flags.fingerprint).toBe('AA:BB:CC');
   });
 
   it('rejects unknown commands, invalid flags, and invalid --permissions / --ttl values', () => {

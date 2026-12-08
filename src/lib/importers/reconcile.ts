@@ -171,7 +171,12 @@ export function applyReconciliation(
     overrideId?: string,
     nameSuffix?: string
   ): VaultItem {
-    const algorithm: TotpAlgorithm = acc.algorithm === 'SHA256' ? 'SHA256' : 'SHA1';
+    const algorithm: TotpAlgorithm =
+      acc.algorithm === 'SHA256'
+        ? 'SHA256'
+        : acc.algorithm === 'SHA512'
+        ? 'SHA512'
+        : 'SHA1';
     const digits: 6 | 8 = acc.digits === 8 ? 8 : 6;
     const orig = acc.originalVaultItem;
     const targetId = overrideId || orig?.id || crypto.randomUUID();

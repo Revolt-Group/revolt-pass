@@ -39,11 +39,14 @@ import { BrandIcon } from './BrandIcon.tsx';
 import { copyToClipboardSecurely } from '../lib/security/clipboardGuard.ts';
 import { resizeImageFile } from '../lib/utils/image.ts';
 import { recordPasswordHistory } from '../lib/crypto/vault.ts';
+import { sanitizeBase32, isValidBase32 } from '../lib/crypto/base32.ts';
+import { parseOtpAuthUri } from '../lib/crypto/totp.ts';
 import { useTranslation } from '../i18n/index.ts';
 import type {
   VaultItem,
   VaultItemType,
   LoginItemData,
+  CustomField,
   RecoveryCode,
   TotpAlgorithm,
   CardBrand,
@@ -65,6 +68,7 @@ interface EditAccountModalProps {
   onShare?: (item: VaultItem) => void;
   folders?: Folder[];
   onCreateFolder?: (name: string) => Promise<Folder | null>;
+  clipboardClearMs?: number;
 }
 
 function generateQuickPassword(length = 20): string {
@@ -93,6 +97,7 @@ export function EditAccountModal({
   onShare,
   folders = [],
   onCreateFolder,
+  clipboardClearMs = 45000,
 }: EditAccountModalProps) {
   return (
     <Dialog.Root open={isOpen} onOpenChange={(open) => !open && onClose()}>
@@ -108,6 +113,7 @@ export function EditAccountModal({
             onShare={onShare}
             folders={folders}
             onCreateFolder={onCreateFolder}
+            clipboardClearMs={clipboardClearMs}
           />
         )}
       </AnimatePresence>
@@ -124,6 +130,7 @@ interface EditAccountModalInnerProps {
   onShare?: (item: VaultItem) => void;
   folders: Folder[];
   onCreateFolder?: (name: string) => Promise<Folder | null>;
+  clipboardClearMs: number;
 }
 
 function EditAccountModalInner({
@@ -135,9 +142,13 @@ function EditAccountModalInner({
   onShare,
   folders,
   onCreateFolder,
+  clipboardClearMs,
 }: EditAccountModalInnerProps) {
-  const { t } = useTranslation();
+  const { t, lang } = useTranslation();
+  const isEn = lang === 'en';
   const isEditing = Boolean(item);
+  const isReceivedShared = Boolean(item?.shared_meta?.is_received);
+  const isReadOnlyShared = isReceivedShared && item?.shared_meta?.permissions !== 'write';
 
   // Core Type & Common Fields
   const [itemType, setItemType] = useState<VaultItemType>(() => item?.type || initialType);
@@ -160,6 +171,12 @@ function EditAccountModalInner({
   const [showPassword, setShowPassword] = useState(false);
   const [websiteUrl, setWebsiteUrl] = useState(() => item?.login_data?.urls?.[0] || '');
   const [totpSeed, setTotpSeed] = useState(() => item?.login_data?.totp_seed || '');
+  const [customFields, setCustomFields] = useState<CustomField[]>(() =>
+    item?.login_data?.custom_fields ? [...item.login_data.custom_fields] : []
+  );
+  const [newCustomLabel, setNewCustomLabel] = useState('');
+  const [newCustomValue, setNewCustomValue] = useState('');
+  const [newCustomHidden, setNewCustomHidden] = useState(false);
   const [showPasswordHistory, setShowPasswordHistory] = useState(false);
   const [passwordHistory] = useState<PasswordHistoryEntry[]>(() =>
     item?.login_data?.password_history ? [...item.login_data.password_history] : []
@@ -175,6 +192,7 @@ function EditAccountModalInner({
   const [showCvv, setShowCvv] = useState(false);
   const [pin, setPin] = useState(() => item?.card_data?.pin || '');
   const [showPin, setShowPin] = useState(false);
+  const [zipCode, setZipCode] = useState(() => item?.card_data?.zip_code || '');
 
   // Note Secret State
   const [contentMarkdown, setContentMarkdown] = useState(() => item?.note_data?.content_markdown || '');
@@ -188,7 +206,8 @@ function EditAccountModalInner({
   const [showPrivateKey, setShowPrivateKey] = useState(false);
   const [passphrase, setPassphrase] = useState(() => item?.server_key_data?.passphrase || '');
   const [showPassphrase, setShowPassphrase] = useState(false);
-  const [apiToken] = useState(() => item?.server_key_data?.api_token || '');
+  const [apiToken, setApiToken] = useState(() => item?.server_key_data?.api_token || '');
+  const [showApiToken, setShowApiToken] = useState(false);
 
   // Identity State
   const [firstName, setFirstName] = useState(() => item?.identity_data?.first_name || '');
@@ -196,6 +215,9 @@ function EditAccountModalInner({
   const [email, setEmail] = useState(() => item?.identity_data?.email || '');
   const [phone, setPhone] = useState(() => item?.identity_data?.phone || '');
   const [idNumber, setIdNumber] = useState(() => item?.identity_data?.id_number || '');
+  const [passportNumber, setPassportNumber] = useState(() => item?.identity_data?.passport_number || '');
+  const [licenseNumber, setLicenseNumber] = useState(() => item?.identity_data?.license_number || '');
+  const [birthdate, setBirthdate] = useState(() => item?.identity_data?.birthdate || '');
   const [address, setAddress] = useState(() => item?.identity_data?.address || '');
 
   // TOTP State
@@ -235,11 +257,61 @@ function EditAccountModalInner({
     }
   };
 
+  const handleSecretInputChange = (val: string, target: 'totp' | 'login') => {
+    const trimmed = val.trim();
+    if (trimmed.toLowerCase().startsWith('otpauth://')) {
+      try {
+        const parsed = parseOtpAuthUri(trimmed);
+        const clean = sanitizeBase32(parsed.secret || '');
+        if (target === 'totp') setSecret(clean);
+        else setTotpSeed(clean);
+        if (parsed.digits) setDigits(parsed.digits);
+        if (parsed.period) setPeriod(parsed.period);
+        if (parsed.algorithm) setAlgorithm(parsed.algorithm);
+        if (!issuer.trim() && parsed.issuer) setIssuer(parsed.issuer);
+        if (!account.trim() && parsed.account) setAccount(parsed.account);
+        toast.success(isEn ? 'otpauth:// URI parsed automatically' : 'Enlace otpauth:// parseado automáticamente');
+        return;
+      } catch {
+        // Fall through and let user edit raw value
+      }
+    }
+    if (target === 'totp') setSecret(val);
+    else setTotpSeed(val);
+  };
+
+  const handleAddCustomField = () => {
+    if (!newCustomLabel.trim() || !newCustomValue.trim()) return;
+    setCustomFields((prev) => [
+      ...prev,
+      {
+        id:
+          typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `cf_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        name: newCustomLabel.trim(),
+        value: newCustomValue.trim(),
+        is_secret: newCustomHidden,
+      },
+    ]);
+    setNewCustomLabel('');
+    setNewCustomValue('');
+    setNewCustomHidden(false);
+  };
+
+  const handleRemoveCustomField = (idx: number) => {
+    setCustomFields((prev) => prev.filter((_, i) => i !== idx));
+  };
+
   const handleGeneratePassword = () => {
     const newPass = generateQuickPassword(20);
     setPassword(newPass);
     setShowPassword(true);
-    toast.success('Contraseña generada con 20 caracteres (CSPRNG)');
+    toast.success(
+      isEn
+        ? '20-character password generated (CSPRNG)'
+        : 'Contraseña generada con 20 caracteres (CSPRNG)'
+    );
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -250,9 +322,18 @@ function EditAccountModalInner({
     try {
       const dataUrl = await resizeImageFile(file, 96);
       setIconUrl(dataUrl);
-      toast.success('Foto / Logo cargado y optimizado para la bóveda');
+      toast.success(
+        isEn
+          ? 'Logo / photo loaded and optimized for the vault'
+          : 'Foto / Logo cargado y optimizado para la bóveda'
+      );
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Error al procesar la imagen';
+      const msg =
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? 'Error processing image'
+            : 'Error al procesar la imagen';
       toast.error(msg);
     } finally {
       setIsUploadingImage(false);
@@ -260,27 +341,31 @@ function EditAccountModalInner({
     }
   };
 
-  const handleAddCodes = () => {
-    if (!codeInput.trim()) return;
-    const parsed = codeInput
-      .split(/[\n,;]+/)
+  const parseCodeEntries = (raw: string): RecoveryCode[] =>
+    raw
+      .split(/[\r\n,;]+/)
       .map((c) => c.trim())
-      .filter((c) => c.length > 0);
+      .filter((c) => c.length > 0)
+      .map((code) => ({
+        code,
+        used: false,
+        created_at: Date.now(),
+      }));
 
-    if (parsed.length === 0) return;
-
-    const newEntries: RecoveryCode[] = parsed.map((code) => ({
-      code,
-      used: false,
-      created_at: Date.now(),
-    }));
+  const handleAddCodes = () => {
+    const newEntries = parseCodeEntries(codeInput);
+    if (newEntries.length === 0) return;
 
     setRecoveryCodes((prev) => [...prev, ...newEntries]);
     setCodeInput('');
     toast.success(
       newEntries.length === 1
-        ? 'Código de respaldo agregado'
-        : `${newEntries.length} códigos de respaldo agregados`
+        ? isEn
+          ? 'Recovery code added'
+          : 'Código de respaldo agregado'
+        : isEn
+          ? `${newEntries.length} recovery codes added`
+          : `${newEntries.length} códigos de respaldo agregados`
     );
   };
 
@@ -295,60 +380,127 @@ function EditAccountModalInner({
   };
 
   const handleCopyCode = async (code: string, idx: number) => {
-    await copyToClipboardSecurely(code, 45000);
+    await copyToClipboardSecurely(code, clipboardClearMs);
     setCopiedIndex(idx);
-    toast.success('Código copiado al portapapeles');
+    toast.success(isEn ? 'Code copied to clipboard' : 'Código copiado al portapapeles');
     setTimeout(() => setCopiedIndex(null), 1500);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!issuer.trim()) {
-      toast.error('El nombre del servicio o título es obligatorio');
+    if (isReadOnlyShared) {
+      toast.error(isEn ? 'This shared item is read-only' : 'Este ítem compartido es de solo lectura');
       return;
     }
 
-    if (itemType === 'totp' && !secret.trim()) {
-      toast.error('El secreto Base32 es obligatorio para tokens 2FA');
+    if (!issuer.trim()) {
+      toast.error(
+        isEn
+          ? 'Service name or title is required'
+          : 'El nombre del servicio o título es obligatorio'
+      );
       return;
+    }
+
+    let cleanTotpSecret = '';
+    if (itemType === 'totp') {
+      if (!secret.trim()) {
+        toast.error(
+          isEn
+            ? 'Base32 secret is required for 2FA tokens'
+            : 'El secreto Base32 es obligatorio para tokens 2FA'
+        );
+        return;
+      }
+      cleanTotpSecret = sanitizeBase32(secret);
+      if (!isValidBase32(cleanTotpSecret)) {
+        toast.error(
+          isEn
+            ? 'Secret contains invalid Base32 characters (A-Z, 2-7)'
+            : 'El secreto contiene caracteres no válidos para Base32 (A-Z, 2-7)'
+        );
+        return;
+      }
+    } else if (itemType === 'login' && totpSeed.trim()) {
+      cleanTotpSecret = sanitizeBase32(totpSeed);
+      if (!isValidBase32(cleanTotpSecret)) {
+        toast.error(
+          isEn
+            ? 'Integrated 2FA seed is not valid Base32 (A-Z, 2-7)'
+            : 'La semilla 2FA integrada no es un secreto Base32 válido (A-Z, 2-7)'
+        );
+        return;
+      }
     }
 
     const tags = tagsInput
       .split(',')
-      .map((t) => t.trim().replace(/^#/, ''))
-      .filter((t) => t.length > 0);
+      .map((tag) => tag.trim().replace(/^#/, ''))
+      .filter((tag) => tag.length > 0);
+
+    const pendingCodes = parseCodeEntries(codeInput);
+    const finalRecoveryCodes = [...recoveryCodes, ...pendingCodes];
+
+    const finalCustomFields: CustomField[] =
+      newCustomLabel.trim() && newCustomValue.trim()
+        ? [
+            ...customFields,
+            {
+              id:
+                typeof crypto.randomUUID === 'function'
+                  ? crypto.randomUUID()
+                  : `cf_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+              name: newCustomLabel.trim(),
+              value: newCustomValue.trim(),
+              is_secret: newCustomHidden,
+            },
+          ]
+        : customFields;
 
     const now = Date.now();
-    const itemId = item ? item.id : (typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `item_${now}_${Math.random().toString(36).slice(2, 9)}`);
+    const itemId = item
+      ? item.id
+      : typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `item_${now}_${Math.random().toString(36).slice(2, 9)}`;
 
     const finalItem: VaultItem = {
       id: itemId,
       type: itemType,
+      name: item?.name,
       issuer: issuer.trim(),
       account: account.trim(),
-      secret: itemType === 'totp' ? secret.trim() : (totpSeed.trim() || ''),
+      secret: cleanTotpSecret,
       digits: digits === 8 ? 8 : 6,
       period: period > 0 ? period : 30,
-      algorithm: algorithm === 'SHA256' ? 'SHA256' : 'SHA1',
+      algorithm: algorithm === 'SHA512' ? 'SHA512' : algorithm === 'SHA256' ? 'SHA256' : 'SHA1',
       icon_url: iconUrl.trim() || undefined,
       notes: notes.trim() || undefined,
       tags: tags.length > 0 ? tags : undefined,
       pinned: item?.pinned || false,
-      folder_id: folderId || undefined,
+      folder_id: isReceivedShared ? undefined : folderId || undefined,
       deleted_at: item?.deleted_at ?? null,
       encrypted_key: item?.encrypted_key,
+      recovery_codes: finalRecoveryCodes.length > 0 ? finalRecoveryCodes : undefined,
       created_at: item?.created_at || now,
       updated_at: now,
     };
 
     // Populate type-specific payloads
     if (itemType === 'login') {
+      const extraUrls = (item?.login_data?.urls || []).slice(1).filter(Boolean);
+      const mergedUrls = websiteUrl.trim()
+        ? [websiteUrl.trim(), ...extraUrls]
+        : extraUrls.length > 0
+          ? extraUrls
+          : undefined;
       let updatedLoginData: LoginItemData = {
         username: account.trim() || undefined,
         password: password || undefined,
-        urls: websiteUrl.trim() ? [websiteUrl.trim()] : undefined,
-        totp_seed: totpSeed.trim() || undefined,
+        urls: mergedUrls,
+        totp_seed: cleanTotpSecret || undefined,
+        custom_fields: finalCustomFields.length > 0 ? finalCustomFields : undefined,
         password_history: passwordHistory,
       };
 
@@ -367,6 +519,7 @@ function EditAccountModalInner({
         exp_year: expYear.trim() || undefined,
         cvv: cvv.trim() || undefined,
         pin: pin.trim() || undefined,
+        zip_code: zipCode.trim() || undefined,
       };
       if (!finalItem.account) {
         const cleanDigits = cardNumber.replace(/\D/g, '');
@@ -378,7 +531,7 @@ function EditAccountModalInner({
         content_markdown: contentMarkdown,
       };
       if (!finalItem.account) {
-        finalItem.account = 'Nota Segura';
+        finalItem.account = isEn ? 'Secure Note' : 'Nota Segura';
       }
     } else if (itemType === 'server_key') {
       finalItem.server_key_data = {
@@ -400,13 +553,15 @@ function EditAccountModalInner({
         email: email.trim() || undefined,
         phone: phone.trim() || undefined,
         id_number: idNumber.trim() || undefined,
+        passport_number: passportNumber.trim() || undefined,
+        license_number: licenseNumber.trim() || undefined,
+        birthdate: birthdate.trim() || undefined,
         address: address.trim() || undefined,
       };
       if (!finalItem.account) {
-        finalItem.account = email.trim() || phone.trim() || `${firstName} ${lastName}`.trim() || 'Identidad';
+        finalItem.account =
+          email.trim() || phone.trim() || `${firstName} ${lastName}`.trim() || (isEn ? 'Identity' : 'Identidad');
       }
-    } else if (itemType === 'totp') {
-      finalItem.recovery_codes = recoveryCodes.length > 0 ? recoveryCodes : undefined;
     }
 
     setIsSaving(true);
@@ -414,7 +569,7 @@ function EditAccountModalInner({
       await onSave(finalItem);
       onClose();
     } catch {
-      toast.error('Error al guardar en la bóveda');
+      toast.error(isEn ? 'Failed to save to vault' : 'Error al guardar en la bóveda');
     } finally {
       setIsSaving(false);
     }
@@ -441,35 +596,50 @@ function EditAccountModalInner({
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.96, y: 12 }}
                 transition={{ type: 'spring', stiffness: 450, damping: 32 }}
-                className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[calc(100vw-1.5rem)] sm:w-full max-w-xl bg-[#0f1013] border border-white/[0.08] hairline-top shadow-[0_24px_68px_rgba(0,0,0,0.8)] rounded-xl p-4 sm:p-6 z-50 text-zinc-100 max-h-[92vh] overflow-y-auto focus:outline-none custom-scrollbar"
+                className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[calc(100vw-1.5rem)] sm:w-full max-w-xl bg-[#0f1013] border border-white/[0.08] hairline-top shadow-[0_24px_68px_rgba(0,0,0,0.8)] rounded-xl z-50 text-zinc-100 max-h-[90dvh] flex flex-col overflow-hidden focus:outline-none"
               >
-                {/* Modal Header */}
-                <div className="flex items-center justify-between pb-3 border-b border-white/[0.08]">
-                  <div className="flex items-center gap-3">
+                {/* Sticky Modal Header */}
+                <div className="flex items-center justify-between px-4 sm:px-6 pt-4 sm:pt-5 pb-3 border-b border-white/[0.08] shrink-0">
+                  <div className="flex items-center gap-3 min-w-0">
                     <BrandIcon issuer={issuer || item?.issuer || 'Revolt'} iconUrl={iconUrl} size={36} className="shrink-0" />
-                    <div>
-                      <Dialog.Title className="text-sm sm:text-base font-semibold tracking-tight text-white flex items-center gap-2">
-                        <span>{isEditing ? t('itemModal.editTitle') : 'Nuevo Secreto'}</span>
+                    <div className="min-w-0">
+                      <Dialog.Title className="text-sm sm:text-base font-semibold tracking-tight text-white flex items-center gap-2 truncate">
+                        <span>
+                          {isReadOnlyShared
+                            ? isEn
+                              ? 'Shared Secret (Read Only)'
+                              : 'Secreto Compartido (Solo lectura)'
+                            : isEditing
+                              ? t('itemModal.editTitle')
+                              : isEn
+                                ? 'New Secret'
+                                : 'Nuevo Secreto'}
+                        </span>
                       </Dialog.Title>
-                      <Dialog.Description className="text-xs text-zinc-400 font-mono">
-                        {isEditing ? t('itemModal.editSubtitle') : 'Almacenamiento Zero-Knowledge AES-GCM 256-bit'}
+                      <Dialog.Description className="text-xs text-zinc-400 font-mono truncate">
+                        {isEditing
+                          ? t('itemModal.editSubtitle')
+                          : isEn
+                            ? 'Zero-Knowledge AES-GCM 256-bit Storage'
+                            : 'Almacenamiento Zero-Knowledge AES-GCM 256-bit'}
                       </Dialog.Description>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    {isEditing && itemType === 'totp' && item?.secret && (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {isEditing && (item?.secret || item?.login_data?.totp_seed) && (
                       <button
                         type="button"
                         onClick={() => setShowQrModal(true)}
                         className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-blue-300 bg-blue-500/10 hover:bg-blue-500/20 hover:text-blue-200 border border-blue-500/20 transition-all"
                       >
                         <QrCode className="w-3.5 h-3.5 text-blue-400" />
-                        <span>Ver QR</span>
+                        <span>{isEn ? 'Show QR' : 'Ver QR'}</span>
                       </button>
                     )}
                     <Dialog.Close asChild>
                       <button
                         type="button"
+                        aria-label={isEn ? 'Close' : 'Cerrar'}
                         className="p-1.5 rounded-md text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors"
                       >
                         <X className="w-4 h-4" />
@@ -478,120 +648,177 @@ function EditAccountModalInner({
                   </div>
                 </div>
 
-                {/* TYPE SELECTOR TABS (Only shown in creation mode) */}
-                {!isEditing && (
-                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 mt-4 p-1 rounded-xl bg-[#08090a] border border-white/[0.06]">
-                    <button
-                      type="button"
-                      onClick={() => setItemType('login')}
-                      className={`py-2 px-1.5 rounded-lg text-xs font-medium flex flex-col items-center gap-1 transition-all ${
-                        itemType === 'login'
-                          ? 'bg-[#16181d] text-white border border-white/[0.1] shadow-sm'
-                          : 'text-zinc-400 hover:text-zinc-200'
-                      }`}
-                    >
-                      <Key className="w-3.5 h-3.5 text-blue-400" />
-                      <span className="text-[11px]">Login</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setItemType('totp')}
-                      className={`py-2 px-1.5 rounded-lg text-xs font-medium flex flex-col items-center gap-1 transition-all ${
-                        itemType === 'totp'
-                          ? 'bg-[#16181d] text-white border border-white/[0.1] shadow-sm'
-                          : 'text-zinc-400 hover:text-zinc-200'
-                      }`}
-                    >
-                      <Shield className="w-3.5 h-3.5 text-emerald-400" />
-                      <span className="text-[11px]">2FA / TOTP</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setItemType('card')}
-                      className={`py-2 px-1.5 rounded-lg text-xs font-medium flex flex-col items-center gap-1 transition-all ${
-                        itemType === 'card'
-                          ? 'bg-[#16181d] text-white border border-white/[0.1] shadow-sm'
-                          : 'text-zinc-400 hover:text-zinc-200'
-                      }`}
-                    >
-                      <CreditCard className="w-3.5 h-3.5 text-amber-400" />
-                      <span className="text-[11px]">Tarjeta</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setItemType('note')}
-                      className={`py-2 px-1.5 rounded-lg text-xs font-medium flex flex-col items-center gap-1 transition-all ${
-                        itemType === 'note'
-                          ? 'bg-[#16181d] text-white border border-white/[0.1] shadow-sm'
-                          : 'text-zinc-400 hover:text-zinc-200'
-                      }`}
-                    >
-                      <FileText className="w-3.5 h-3.5 text-purple-400" />
-                      <span className="text-[11px]">Nota</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setItemType('server_key')}
-                      className={`py-2 px-1.5 rounded-lg text-xs font-medium flex flex-col items-center gap-1 transition-all ${
-                        itemType === 'server_key'
-                          ? 'bg-[#16181d] text-white border border-white/[0.1] shadow-sm'
-                          : 'text-zinc-400 hover:text-zinc-200'
-                      }`}
-                    >
-                      <Terminal className="w-3.5 h-3.5 text-indigo-400" />
-                      <span className="text-[11px]">Servidor</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setItemType('identity')}
-                      className={`py-2 px-1.5 rounded-lg text-xs font-medium flex flex-col items-center gap-1 transition-all ${
-                        itemType === 'identity'
-                          ? 'bg-[#16181d] text-white border border-white/[0.1] shadow-sm'
-                          : 'text-zinc-400 hover:text-zinc-200'
-                      }`}
-                    >
-                      <User className="w-3.5 h-3.5 text-rose-400" />
-                      <span className="text-[11px]">Identidad</span>
-                    </button>
-                  </div>
-                )}
-
-                {/* Quick QR Scanner button for TOTP in creation mode */}
-                {!isEditing && itemType === 'totp' && onOpenQrScanner && (
-                  <div className="mt-3 p-3 rounded-xl bg-emerald-950/20 border border-emerald-500/20 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2.5 text-emerald-300 text-xs">
-                      <QrCode className="w-4 h-4 text-emerald-400 shrink-0" />
-                      <span>¿Tienes un código QR de 2FA? Puedes escanearlo directamente con la cámara.</span>
+                {/* Scrollable Body */}
+                <form
+                  id="edit-account-form"
+                  onSubmit={handleSubmit}
+                  className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4 custom-scrollbar"
+                >
+                  {isReadOnlyShared && (
+                    <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-300 text-xs flex items-center gap-2">
+                      <Lock className="w-4 h-4 shrink-0" />
+                      <span>
+                        {isEn
+                          ? `Shared by @${item?.shared_meta?.owner_username} with read-only permissions. You can inspect values here, but edits are disabled.`
+                          : `Compartido por @${item?.shared_meta?.owner_username} con permisos de solo lectura. Puedes consultar los valores aquí, pero la edición está deshabilitada.`}
+                      </span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        onOpenQrScanner();
-                      }}
-                      className="px-3 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-black font-semibold rounded-lg text-xs shrink-0 transition-colors"
-                    >
-                      Escanear QR
-                    </button>
-                  </div>
-                )}
+                  )}
 
-                <form onSubmit={handleSubmit} className="mt-4 space-y-4">
-                  {/* COMMON: TITLE / SERVICE NAME */}
-                  <div>
-                    <label className="text-xs font-medium text-zinc-300 mb-1 flex items-center gap-1.5">
-                      <Building className="w-3.5 h-3.5 text-zinc-500" />
-                      <span>{itemType === 'note' ? 'Título de la Nota' : itemType === 'identity' ? 'Nombre de la Identidad' : itemType === 'card' ? 'Nombre de la Tarjeta' : itemType === 'server_key' ? 'Nombre del Servidor' : t('itemModal.issuerLabel')}</span>
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={issuer}
-                      onChange={(e) => setIssuer(e.target.value)}
-                      placeholder={itemType === 'note' ? 'ej. Frase de recuperación Ledger' : itemType === 'card' ? 'ej. Visa Santander Platinum' : itemType === 'server_key' ? 'ej. Bastion Producción AWS' : itemType === 'identity' ? 'ej. Documento Nacional / Pasaporte' : t('itemModal.issuerPlaceholder')}
-                      className="w-full bg-[#08090a] border border-white/[0.08] rounded-lg px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-white/30 transition-colors"
-                    />
-                  </div>
+                  {/* TYPE SELECTOR TABS (Only shown in creation mode) */}
+                  {!isEditing && (
+                    <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 p-1 rounded-xl bg-[#08090a] border border-white/[0.06]">
+                      <button
+                        type="button"
+                        onClick={() => setItemType('login')}
+                        className={`py-2 px-1.5 rounded-lg text-xs font-medium flex flex-col items-center gap-1 transition-all ${
+                          itemType === 'login'
+                            ? 'bg-[#16181d] text-white border border-white/[0.1] shadow-sm'
+                            : 'text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        <Key className="w-3.5 h-3.5 text-blue-400" />
+                        <span className="text-[11px]">Login</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setItemType('totp')}
+                        className={`py-2 px-1.5 rounded-lg text-xs font-medium flex flex-col items-center gap-1 transition-all ${
+                          itemType === 'totp'
+                            ? 'bg-[#16181d] text-white border border-white/[0.1] shadow-sm'
+                            : 'text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        <Shield className="w-3.5 h-3.5 text-emerald-400" />
+                        <span className="text-[11px]">2FA / TOTP</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setItemType('card')}
+                        className={`py-2 px-1.5 rounded-lg text-xs font-medium flex flex-col items-center gap-1 transition-all ${
+                          itemType === 'card'
+                            ? 'bg-[#16181d] text-white border border-white/[0.1] shadow-sm'
+                            : 'text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        <CreditCard className="w-3.5 h-3.5 text-amber-400" />
+                        <span className="text-[11px]">{isEn ? 'Card' : 'Tarjeta'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setItemType('note')}
+                        className={`py-2 px-1.5 rounded-lg text-xs font-medium flex flex-col items-center gap-1 transition-all ${
+                          itemType === 'note'
+                            ? 'bg-[#16181d] text-white border border-white/[0.1] shadow-sm'
+                            : 'text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        <FileText className="w-3.5 h-3.5 text-purple-400" />
+                        <span className="text-[11px]">{isEn ? 'Note' : 'Nota'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setItemType('server_key')}
+                        className={`py-2 px-1.5 rounded-lg text-xs font-medium flex flex-col items-center gap-1 transition-all ${
+                          itemType === 'server_key'
+                            ? 'bg-[#16181d] text-white border border-white/[0.1] shadow-sm'
+                            : 'text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        <Terminal className="w-3.5 h-3.5 text-indigo-400" />
+                        <span className="text-[11px]">{isEn ? 'Server' : 'Servidor'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setItemType('identity')}
+                        className={`py-2 px-1.5 rounded-lg text-xs font-medium flex flex-col items-center gap-1 transition-all ${
+                          itemType === 'identity'
+                            ? 'bg-[#16181d] text-white border border-white/[0.1] shadow-sm'
+                            : 'text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        <User className="w-3.5 h-3.5 text-rose-400" />
+                        <span className="text-[11px]">{isEn ? 'Identity' : 'Identidad'}</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Quick QR Scanner button for TOTP in creation mode */}
+                  {!isEditing && itemType === 'totp' && onOpenQrScanner && (
+                    <div className="p-3 rounded-xl bg-emerald-950/20 border border-emerald-500/20 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5 text-emerald-300 text-xs">
+                        <QrCode className="w-4 h-4 text-emerald-400 shrink-0" />
+                        <span>
+                          {isEn
+                            ? 'Have a 2FA QR code? You can scan it directly with your camera or image.'
+                            : '¿Tienes un código QR de 2FA? Puedes escanearlo directamente con la cámara.'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onOpenQrScanner();
+                        }}
+                        className="px-3 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-black font-semibold rounded-lg text-xs shrink-0 transition-colors"
+                      >
+                        {isEn ? 'Scan QR' : 'Escanear QR'}
+                      </button>
+                    </div>
+                  )}
+
+                  <fieldset disabled={isReadOnlyShared} className="space-y-4 disabled:opacity-80">
+                    {/* COMMON: TITLE / SERVICE NAME */}
+                    <div>
+                      <label className="text-xs font-medium text-zinc-300 mb-1 flex items-center gap-1.5">
+                        <Building className="w-3.5 h-3.5 text-zinc-500" />
+                        <span>
+                          {itemType === 'note'
+                            ? isEn
+                              ? 'Note Title'
+                              : 'Título de la Nota'
+                            : itemType === 'identity'
+                              ? isEn
+                                ? 'Identity Name'
+                                : 'Nombre de la Identidad'
+                              : itemType === 'card'
+                                ? isEn
+                                  ? 'Card Name'
+                                  : 'Nombre de la Tarjeta'
+                                : itemType === 'server_key'
+                                  ? isEn
+                                    ? 'Server Name'
+                                    : 'Nombre del Servidor'
+                                  : t('itemModal.issuerLabel')}
+                        </span>
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={issuer}
+                        onChange={(e) => setIssuer(e.target.value)}
+                        placeholder={
+                          itemType === 'note'
+                            ? isEn
+                              ? 'e.g. Ledger Recovery Phrase'
+                              : 'ej. Frase de recuperación Ledger'
+                            : itemType === 'card'
+                              ? isEn
+                                ? 'e.g. Visa Platinum'
+                                : 'ej. Visa Santander Platinum'
+                              : itemType === 'server_key'
+                                ? isEn
+                                  ? 'e.g. Production AWS Bastion'
+                                  : 'ej. Bastion Producción AWS'
+                                : itemType === 'identity'
+                                  ? isEn
+                                    ? 'e.g. National ID / Passport'
+                                    : 'ej. Documento Nacional / Pasaporte'
+                                  : t('itemModal.issuerPlaceholder')
+                        }
+                        className="w-full bg-[#08090a] border border-white/[0.08] rounded-lg px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-white/30 transition-colors"
+                      />
+                    </div>
 
                   {/* -------------------------------------------------------- */}
                   {/* TYPE-SPECIFIC FIELDS                                     */}
@@ -604,13 +831,13 @@ function EditAccountModalInner({
                         <div>
                           <label className="text-xs font-medium text-zinc-300 mb-1 flex items-center gap-1.5">
                             <User className="w-3.5 h-3.5 text-zinc-500" />
-                            <span>Usuario o Correo</span>
+                            <span>{isEn ? 'Username or Email' : 'Usuario o Correo'}</span>
                           </label>
                           <input
                             type="text"
                             value={account}
                             onChange={(e) => setAccount(e.target.value)}
-                            placeholder="usuario@dominio.com"
+                            placeholder={isEn ? 'user@domain.com' : 'usuario@dominio.com'}
                             className="w-full bg-[#08090a] border border-white/[0.08] rounded-lg px-3 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-white/30 transition-colors"
                           />
                         </div>
@@ -619,7 +846,7 @@ function EditAccountModalInner({
                           <div className="flex items-center justify-between mb-1">
                             <label className="text-xs font-medium text-zinc-300 flex items-center gap-1.5">
                               <Lock className="w-3.5 h-3.5 text-zinc-500" />
-                              <span>Contraseña</span>
+                              <span>{isEn ? 'Password' : 'Contraseña'}</span>
                             </label>
                             <button
                               type="button"
@@ -627,7 +854,7 @@ function EditAccountModalInner({
                               className="text-[11px] text-blue-400 hover:text-blue-300 flex items-center gap-1 transition-colors"
                             >
                               <Sparkles className="w-3 h-3" />
-                              <span>Generar</span>
+                              <span>{isEn ? 'Generate' : 'Generar'}</span>
                             </button>
                           </div>
                           <div className="relative">
@@ -641,6 +868,7 @@ function EditAccountModalInner({
                             <button
                               type="button"
                               onClick={() => setShowPassword(!showPassword)}
+                              aria-label={isEn ? 'Toggle password visibility' : 'Mostrar u ocultar contraseña'}
                               className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300 p-1"
                             >
                               {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
@@ -653,13 +881,13 @@ function EditAccountModalInner({
                         <div>
                           <label className="text-xs font-medium text-zinc-300 mb-1 flex items-center gap-1.5">
                             <Globe className="w-3.5 h-3.5 text-zinc-500" />
-                            <span>URL del Sitio Web</span>
+                            <span>{isEn ? 'Website URL' : 'URL del Sitio Web'}</span>
                           </label>
                           <input
                             type="url"
                             value={websiteUrl}
                             onChange={(e) => setWebsiteUrl(e.target.value)}
-                            placeholder="https://app.ejemplo.com"
+                            placeholder="https://app.example.com"
                             className="w-full bg-[#08090a] border border-white/[0.08] rounded-lg px-3 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-white/30 transition-colors"
                           />
                         </div>
@@ -667,17 +895,153 @@ function EditAccountModalInner({
                         <div>
                           <label className="text-xs font-medium text-zinc-300 mb-1 flex items-center gap-1.5">
                             <Shield className="w-3.5 h-3.5 text-zinc-500" />
-                            <span>Clave 2FA / TOTP Integrada (Opcional)</span>
+                            <span>
+                              {isEn
+                                ? 'Integrated 2FA / TOTP Seed (Optional)'
+                                : 'Clave 2FA / TOTP Integrada (Opcional)'}
+                            </span>
                           </label>
                           <input
                             type="text"
                             value={totpSeed}
-                            onChange={(e) => setTotpSeed(e.target.value)}
-                            placeholder="JBSWY3DPEHPK3PXP..."
+                            onChange={(e) => handleSecretInputChange(e.target.value, 'login')}
+                            placeholder="JBSWY3DPEHPK3PXP... / otpauth://..."
                             className="w-full bg-[#08090a] border border-white/[0.08] rounded-lg px-3 py-1.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-white/30 transition-colors"
                           />
                         </div>
                       </div>
+
+                      {/* Custom Fields Section (Login) */}
+                      <div className="pt-2 border-t border-white/[0.04] space-y-2">
+                        <span className="text-[11px] font-semibold text-zinc-300 block">
+                          {isEn ? 'Custom Fields (Optional)' : 'Campos Personalizados (Opcional)'}
+                        </span>
+                        {customFields.length > 0 && (
+                          <div className="space-y-1.5">
+                            {customFields.map((cf, idx) => (
+                              <div
+                                key={cf.id || `${cf.name}-${idx}`}
+                                className="flex items-center gap-2 p-1.5 rounded-lg bg-[#08090a] border border-white/[0.06] text-xs"
+                              >
+                                <span className="text-zinc-400 font-medium truncate max-w-[35%]">
+                                  {cf.name}:
+                                </span>
+                                <span className="font-mono text-zinc-200 truncate flex-1">
+                                  {cf.is_secret ? '••••••••' : cf.value}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveCustomField(idx)}
+                                  className="p-1 text-zinc-500 hover:text-rose-400"
+                                  aria-label={isEn ? 'Remove field' : 'Eliminar campo'}
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-1.5 items-center">
+                          <input
+                            type="text"
+                            value={newCustomLabel}
+                            onChange={(e) => setNewCustomLabel(e.target.value)}
+                            placeholder={isEn ? 'Field name (e.g. Tenant ID)' : 'Nombre (ej. Tenant ID)'}
+                            className="bg-[#08090a] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-white/30"
+                          />
+                          <input
+                            type={newCustomHidden ? 'password' : 'text'}
+                            value={newCustomValue}
+                            onChange={(e) => setNewCustomValue(e.target.value)}
+                            placeholder={isEn ? 'Value' : 'Valor'}
+                            className="bg-[#08090a] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-white/30"
+                          />
+                          <div className="flex items-center gap-1.5">
+                            <label className="flex items-center gap-1 text-[10px] text-zinc-400 cursor-pointer shrink-0">
+                              <input
+                                type="checkbox"
+                                checked={newCustomHidden}
+                                onChange={(e) => setNewCustomHidden(e.target.checked)}
+                                className="rounded bg-[#08090a] border-white/20"
+                              />
+                              <span>{isEn ? 'Secret' : 'Oculto'}</span>
+                            </label>
+                            <button
+                              type="button"
+                              onClick={handleAddCustomField}
+                              disabled={!newCustomLabel.trim() || !newCustomValue.trim()}
+                              className="px-2.5 py-1.5 rounded-lg bg-[#16181d] hover:bg-[#1c1f24] text-zinc-200 border border-white/[0.08] text-xs font-medium disabled:opacity-40"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Login Recovery Codes (when 2FA seed or codes exist) */}
+                      {(totpSeed.trim() || recoveryCodes.length > 0) && (
+                        <div className="pt-2 border-t border-white/[0.04] space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-semibold text-zinc-200">
+                              {t('itemModal.recoveryCodesTitle')}
+                            </span>
+                            {recoveryCodes.length > 0 && (
+                              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20">
+                                {availableCount} · {usedCount}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex gap-2">
+                            <textarea
+                              rows={2}
+                              placeholder={t('itemModal.recoveryCodePlaceholder')}
+                              value={codeInput}
+                              onChange={(e) => setCodeInput(e.target.value)}
+                              className="flex-1 bg-[#08090a] border border-white/[0.08] rounded-lg px-3 py-1.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-white/30 resize-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={handleAddCodes}
+                              disabled={!codeInput.trim()}
+                              className="px-3 bg-[#16181d] hover:bg-[#1c1f24] text-zinc-200 border border-white/[0.08] rounded-lg text-xs font-medium flex items-center gap-1 disabled:opacity-40 shrink-0"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>{t('itemModal.addCodeButton')}</span>
+                            </button>
+                          </div>
+                          {recoveryCodes.length > 0 && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-28 overflow-y-auto pr-1 custom-scrollbar">
+                              {recoveryCodes.map((rc, idx) => (
+                                <div
+                                  key={idx}
+                                  className={`flex items-center justify-between p-1.5 rounded-lg text-xs font-mono border ${
+                                    rc.used
+                                      ? 'bg-transparent border-white/[0.04] text-zinc-600 line-through'
+                                      : 'bg-[#08090a] border-white/[0.08] text-zinc-200'
+                                  }`}
+                                >
+                                  <span className="truncate mr-2 select-all">{rc.code}</span>
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    <input
+                                      type="checkbox"
+                                      checked={rc.used}
+                                      onChange={() => handleToggleCodeUsed(idx)}
+                                      className="rounded bg-[#08090a] border-white/20 cursor-pointer"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRemoveCode(idx)}
+                                      className="p-0.5 text-zinc-500 hover:text-rose-400"
+                                    >
+                                      <Trash2 className="w-3 h-3" />
+                                    </button>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
 
                       {/* Password History Drawer (If present) */}
                       {passwordHistory.length > 0 && (
@@ -688,7 +1052,11 @@ function EditAccountModalInner({
                             className="flex items-center gap-1.5 text-xs text-blue-400 hover:text-blue-300 transition-colors"
                           >
                             <History className="w-3.5 h-3.5" />
-                            <span>Historial de Contraseñas ({passwordHistory.length})</span>
+                            <span>
+                              {isEn
+                                ? `Password History (${passwordHistory.length})`
+                                : `Historial de Contraseñas (${passwordHistory.length})`}
+                            </span>
                           </button>
 
                           {showPasswordHistory && (
@@ -704,8 +1072,8 @@ function EditAccountModalInner({
                                     <button
                                       type="button"
                                       onClick={() => {
-                                        copyToClipboardSecurely(ph.password, 45000);
-                                        toast.success('Contraseña copiada');
+                                        void copyToClipboardSecurely(ph.password, clipboardClearMs);
+                                        toast.success(isEn ? 'Password copied' : 'Contraseña copiada');
                                       }}
                                       className="p-1 hover:text-zinc-300"
                                     >
@@ -815,7 +1183,9 @@ function EditAccountModalInner({
                         </div>
 
                         <div>
-                          <label className="text-xs font-medium text-zinc-300 mb-1 block">PIN (Cajero)</label>
+                          <label className="text-xs font-medium text-zinc-300 mb-1 block">
+                            {isEn ? 'PIN (ATM)' : 'PIN (Cajero)'}
+                          </label>
                           <div className="relative">
                             <input
                               type={showPin ? 'text' : 'password'}
@@ -834,6 +1204,19 @@ function EditAccountModalInner({
                             </button>
                           </div>
                         </div>
+                      </div>
+
+                      <div>
+                        <label className="text-xs font-medium text-zinc-300 mb-1 block">
+                          {isEn ? 'Billing ZIP / Postal Code' : 'Código Postal de Facturación'}
+                        </label>
+                        <input
+                          type="text"
+                          value={zipCode}
+                          onChange={(e) => setZipCode(e.target.value)}
+                          placeholder={isEn ? 'e.g. 90210' : 'ej. C1000'}
+                          className="w-full sm:w-1/2 bg-[#08090a] border border-white/[0.08] rounded-lg px-3 py-1.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-white/30"
+                        />
                       </div>
                     </div>
                   )}
@@ -938,21 +1321,46 @@ function EditAccountModalInner({
 
                       <div>
                         <div className="flex items-center justify-between mb-1">
-                          <label className="text-xs font-medium text-zinc-300 block">Frase de Contraseña (Passphrase)</label>
+                          <label className="text-xs font-medium text-zinc-300 block">
+                            {isEn ? 'Passphrase' : 'Frase de Contraseña (Passphrase)'}
+                          </label>
                           <button
                             type="button"
                             onClick={() => setShowPassphrase(!showPassphrase)}
                             className="text-[11px] text-zinc-400 hover:text-zinc-200 flex items-center gap-1"
                           >
                             {showPassphrase ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
-                            <span>{showPassphrase ? 'Ocultar' : 'Revelar'}</span>
+                            <span>{showPassphrase ? (isEn ? 'Hide' : 'Ocultar') : isEn ? 'Reveal' : 'Revelar'}</span>
                           </button>
                         </div>
                         <input
                           type={showPassphrase ? 'text' : 'password'}
                           value={passphrase}
                           onChange={(e) => setPassphrase(e.target.value)}
-                          placeholder="Passphrase opcional para la clave"
+                          placeholder={isEn ? 'Optional key passphrase' : 'Passphrase opcional para la clave'}
+                          className="w-full bg-[#08090a] border border-white/[0.08] rounded-lg px-3 py-1.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-white/30"
+                        />
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="text-xs font-medium text-zinc-300 block">
+                            {isEn ? 'API Token / Secret Key (Optional)' : 'API Token / Clave Secreta (Opcional)'}
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => setShowApiToken(!showApiToken)}
+                            className="text-[11px] text-zinc-400 hover:text-zinc-200 flex items-center gap-1"
+                          >
+                            {showApiToken ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                            <span>{showApiToken ? (isEn ? 'Hide' : 'Ocultar') : isEn ? 'Reveal' : 'Revelar'}</span>
+                          </button>
+                        </div>
+                        <input
+                          type={showApiToken ? 'text' : 'password'}
+                          value={apiToken}
+                          onChange={(e) => setApiToken(e.target.value)}
+                          placeholder="sk_live_... / ghp_... / cf_..."
                           className="w-full bg-[#08090a] border border-white/[0.08] rounded-lg px-3 py-1.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-white/30"
                         />
                       </div>
@@ -1030,16 +1438,58 @@ function EditAccountModalInner({
                         </div>
                       </div>
 
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className="text-xs font-medium text-zinc-300 mb-1 block">
+                            {isEn ? 'Passport Number' : 'N° de Pasaporte'}
+                          </label>
+                          <input
+                            type="text"
+                            value={passportNumber}
+                            onChange={(e) => setPassportNumber(e.target.value)}
+                            placeholder="AA123456"
+                            className="w-full bg-[#08090a] border border-white/[0.08] rounded-lg px-3 py-1.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-white/30"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-xs font-medium text-zinc-300 mb-1 block">
+                            {isEn ? 'Driver License' : 'Licencia de Conducir'}
+                          </label>
+                          <input
+                            type="text"
+                            value={licenseNumber}
+                            onChange={(e) => setLicenseNumber(e.target.value)}
+                            placeholder="DL-987654"
+                            className="w-full bg-[#08090a] border border-white/[0.08] rounded-lg px-3 py-1.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-white/30"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-xs font-medium text-zinc-300 mb-1 block">
+                            {isEn ? 'Birthdate' : 'Fecha de Nacimiento'}
+                          </label>
+                          <input
+                            type="date"
+                            value={birthdate}
+                            onChange={(e) => setBirthdate(e.target.value)}
+                            className="w-full bg-[#08090a] border border-white/[0.08] rounded-lg px-3 py-1.5 text-xs font-mono text-zinc-100 focus:outline-none focus:border-white/30"
+                          />
+                        </div>
+                      </div>
+
                       <div>
                         <label className="text-xs font-medium text-zinc-300 mb-1 flex items-center gap-1">
                           <MapPin className="w-3 h-3 text-zinc-500" />
-                          <span>Dirección Completa</span>
+                          <span>{isEn ? 'Full Address' : 'Dirección Completa'}</span>
                         </label>
                         <input
                           type="text"
                           value={address}
                           onChange={(e) => setAddress(e.target.value)}
-                          placeholder="Calle 123, Ciudad, Provincia, Código Postal"
+                          placeholder={
+                            isEn
+                              ? '123 Main St, City, State, Postal Code'
+                              : 'Calle 123, Ciudad, Provincia, Código Postal'
+                          }
                           className="w-full bg-[#08090a] border border-white/[0.08] rounded-lg px-3 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-white/30"
                         />
                       </div>
@@ -1067,14 +1517,14 @@ function EditAccountModalInner({
                         <div>
                           <label className="text-xs font-medium text-zinc-300 mb-1 flex items-center gap-1.5">
                             <Key className="w-3.5 h-3.5 text-zinc-500" />
-                            <span>Secreto Base32</span>
+                            <span>{isEn ? 'Base32 Secret' : 'Secreto Base32'}</span>
                           </label>
                           <input
                             type="text"
                             required
                             value={secret}
-                            onChange={(e) => setSecret(e.target.value)}
-                            placeholder="JBSWY3DPEHPK3PXP..."
+                            onChange={(e) => handleSecretInputChange(e.target.value, 'totp')}
+                            placeholder="JBSWY3DPEHPK3PXP... / otpauth://..."
                             className="w-full bg-[#08090a] border border-white/[0.08] rounded-lg px-3 py-1.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-white/30"
                           />
                         </div>
@@ -1082,18 +1532,22 @@ function EditAccountModalInner({
 
                       <div className="grid grid-cols-3 gap-2 pt-1">
                         <div>
-                          <label className="text-[11px] text-zinc-400 block mb-1">Dígitos</label>
+                          <label className="text-[11px] text-zinc-400 block mb-1">
+                            {isEn ? 'Digits' : 'Dígitos'}
+                          </label>
                           <select
                             value={digits}
                             onChange={(e) => setDigits(Number(e.target.value) as 6 | 8)}
                             className="w-full bg-[#08090a] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-white/30"
                           >
-                            <option value={6}>6 dígitos</option>
-                            <option value={8}>8 dígitos</option>
+                            <option value={6}>{isEn ? '6 digits' : '6 dígitos'}</option>
+                            <option value={8}>{isEn ? '8 digits' : '8 dígitos'}</option>
                           </select>
                         </div>
                         <div>
-                          <label className="text-[11px] text-zinc-400 block mb-1">Período</label>
+                          <label className="text-[11px] text-zinc-400 block mb-1">
+                            {isEn ? 'Period (s)' : 'Período'}
+                          </label>
                           <input
                             type="number"
                             value={period}
@@ -1103,7 +1557,9 @@ function EditAccountModalInner({
                           />
                         </div>
                         <div>
-                          <label className="text-[11px] text-zinc-400 block mb-1">Algoritmo</label>
+                          <label className="text-[11px] text-zinc-400 block mb-1">
+                            {isEn ? 'Algorithm' : 'Algoritmo'}
+                          </label>
                           <select
                             value={algorithm}
                             onChange={(e) => setAlgorithm(e.target.value as TotpAlgorithm)}
@@ -1111,6 +1567,7 @@ function EditAccountModalInner({
                           >
                             <option value="SHA1">SHA-1</option>
                             <option value="SHA256">SHA-256</option>
+                            <option value="SHA512">SHA-512</option>
                           </select>
                         </div>
                       </div>
@@ -1263,12 +1720,12 @@ function EditAccountModalInner({
                     </div>
                   )}
 
-                  {/* COMMON: FOLDER */}
-                  {(folders.length > 0 || onCreateFolder) && (
+                  {/* COMMON: FOLDER (Hidden for received shared items) */}
+                  {!isReceivedShared && (folders.length > 0 || onCreateFolder) && (
                     <div>
                       <label className="text-xs font-medium text-zinc-300 mb-1 flex items-center gap-1.5">
                         <FolderIcon className="w-3.5 h-3.5 text-zinc-500" />
-                        <span>Carpeta</span>
+                        <span>{isEn ? 'Folder' : 'Carpeta'}</span>
                       </label>
                       <div className="flex items-center gap-2">
                         <select
@@ -1276,7 +1733,7 @@ function EditAccountModalInner({
                           onChange={(e) => setFolderId(e.target.value)}
                           className="flex-1 bg-[#08090a] border border-white/[0.08] rounded-lg px-3 py-1.5 text-xs text-zinc-100 focus:outline-none focus:border-white/30 transition-colors"
                         >
-                          <option value="">Sin carpeta</option>
+                          <option value="">{isEn ? 'No folder' : 'Sin carpeta'}</option>
                           {folders.map((folder) => (
                             <option key={folder.id} value={folder.id}>
                               {folder.name}
@@ -1289,7 +1746,7 @@ function EditAccountModalInner({
                             onClick={() => setIsAddingFolder((prev) => !prev)}
                             className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#16181d] border border-white/[0.08] text-zinc-300 hover:text-white hover:border-white/20 transition-colors shrink-0"
                           >
-                            + Nueva
+                            {isEn ? '+ New' : '+ Nueva'}
                           </button>
                         )}
                       </div>
@@ -1299,7 +1756,7 @@ function EditAccountModalInner({
                             type="text"
                             value={newFolderName}
                             onChange={(e) => setNewFolderName(e.target.value)}
-                            placeholder="Nombre de la carpeta..."
+                            placeholder={isEn ? 'Folder name...' : 'Nombre de la carpeta...'}
                             maxLength={50}
                             className="flex-1 bg-[#08090a] border border-white/[0.12] rounded-lg px-3 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-white/30"
                           />
@@ -1309,7 +1766,7 @@ function EditAccountModalInner({
                             onClick={() => void handleQuickCreateFolder()}
                             className="px-3 py-1.5 rounded-lg bg-white text-black text-xs font-semibold disabled:opacity-50"
                           >
-                            {isCreatingFolder ? '...' : 'Crear'}
+                            {isCreatingFolder ? '...' : isEn ? 'Create' : 'Crear'}
                           </button>
                         </div>
                       )}
@@ -1348,42 +1805,55 @@ function EditAccountModalInner({
                     </div>
                   )}
 
-                  {/* BOTTOM ACTION BUTTONS */}
-                  <div className="flex items-center justify-between gap-2.5 pt-3 border-t border-white/[0.08]">
-                    <div>
-                      {isEditing && item && onShare && !item.shared_meta?.is_received && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onClose();
-                            onShare(item);
-                          }}
-                          className="px-3 py-1.5 text-xs font-medium text-indigo-300 bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/30 rounded-lg flex items-center gap-1.5 transition-colors"
-                        >
-                          <Share2 className="w-3.5 h-3.5 text-indigo-400" />
-                          <span>Compartir con...</span>
-                        </button>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2.5">
+                  </fieldset>
+                </form>
+
+                {/* Sticky Footer Action Buttons */}
+                <div className="flex items-center justify-between gap-2.5 px-4 sm:px-6 py-3.5 border-t border-white/[0.08] bg-[#0f1013] shrink-0">
+                  <div>
+                    {isEditing && item && onShare && !item.shared_meta?.is_received && (
                       <button
                         type="button"
-                        onClick={onClose}
-                        className="px-3.5 py-1.5 text-xs font-medium text-zinc-400 hover:text-white rounded-lg hover:bg-white/[0.06] transition-colors"
+                        onClick={() => {
+                          onClose();
+                          onShare(item);
+                        }}
+                        className="px-3 py-1.5 text-xs font-medium text-indigo-300 bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/30 rounded-lg flex items-center gap-1.5 transition-colors"
                       >
-                        {t('common.cancel')}
+                        <Share2 className="w-3.5 h-3.5 text-indigo-400" />
+                        <span>{isEn ? 'Share with...' : 'Compartir con...'}</span>
                       </button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className="px-3.5 py-1.5 text-xs font-medium text-zinc-400 hover:text-white rounded-lg hover:bg-white/[0.06] transition-colors"
+                    >
+                      {isReadOnlyShared ? t('common.close') : t('common.cancel')}
+                    </button>
+                    {!isReadOnlyShared && (
                       <button
                         type="submit"
+                        form="edit-account-form"
                         disabled={isSaving}
                         className="px-4 py-1.5 bg-white text-black font-semibold hover:bg-zinc-200 active:scale-[0.99] rounded-lg text-xs shadow-sm flex items-center gap-1.5 transition-all disabled:opacity-50"
                       >
                         <CheckCircle2 className="w-3.5 h-3.5 text-black" />
-                        <span>{isSaving ? t('common.loading') : (isEditing ? t('itemModal.saveChangesButton') : 'Crear Secreto')}</span>
+                        <span>
+                          {isSaving
+                            ? t('common.loading')
+                            : isEditing
+                              ? t('itemModal.saveChangesButton')
+                              : isEn
+                                ? 'Create Secret'
+                                : 'Crear Secreto'}
+                        </span>
                       </button>
-                    </div>
+                    )}
                   </div>
-                </form>
+                </div>
               </motion.div>
             </Dialog.Content>
           </Dialog.Portal>
@@ -1394,6 +1864,7 @@ function EditAccountModalInner({
             isOpen={showQrModal}
             onClose={() => setShowQrModal(false)}
             item={item}
+            clipboardClearMs={clipboardClearMs}
           />
         </Suspense>
       )}

@@ -48,13 +48,15 @@ function sanitizeKeychainToken(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9._:@-]/g, '_');
 }
 
+function encodePowerShellCommand(script: string): string {
+  return Buffer.from(script, 'utf16le').toString('base64');
+}
+
 function buildWindowsCredManagerScript(mode: 'set' | 'get' | 'delete', targetName: string): string {
   const safeTarget = targetName.replace(/'/g, "''");
-  const csharp = `
-using System;
+  const csharp = `using System;
 using System.Runtime.InteropServices;
 using System.Text;
-
 public static class RevoltCredMan {
   [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
   private struct CREDENTIAL {
@@ -71,31 +73,26 @@ public static class RevoltCredMan {
     public string TargetAlias;
     public string UserName;
   }
-
   [DllImport("Advapi32.dll", EntryPoint = "CredWriteW", CharSet = CharSet.Unicode, SetLastError = true)]
   private static extern bool CredWrite([In] ref CREDENTIAL userCredential, [In] uint flags);
-
   [DllImport("Advapi32.dll", EntryPoint = "CredReadW", CharSet = CharSet.Unicode, SetLastError = true)]
   private static extern bool CredRead(string target, uint type, uint reservedFlag, out IntPtr credentialPtr);
-
   [DllImport("Advapi32.dll", EntryPoint = "CredDeleteW", CharSet = CharSet.Unicode, SetLastError = true)]
   private static extern bool CredDelete(string target, uint type, uint flags);
-
   [DllImport("Advapi32.dll", SetLastError = true)]
   private static extern void CredFree([In] IntPtr cred);
-
   public static void Write(string target, string secret) {
     byte[] blob = Encoding.UTF8.GetBytes(secret);
     IntPtr ptr = Marshal.AllocCoTaskMem(blob.Length);
     try {
       Marshal.Copy(blob, 0, ptr, blob.Length);
       CREDENTIAL cred = new CREDENTIAL();
-      cred.Type = 1; // CRED_TYPE_GENERIC
+      cred.Type = 1;
       cred.TargetName = target;
       cred.UserName = "rpctl";
       cred.CredentialBlob = ptr;
       cred.CredentialBlobSize = (uint)blob.Length;
-      cred.Persist = 2; // CRED_PERSIST_LOCAL_MACHINE
+      cred.Persist = 2;
       if (!CredWrite(ref cred, 0)) {
         throw new InvalidOperationException("CredWriteW failed with Win32 error " + Marshal.GetLastWin32Error());
       }
@@ -104,7 +101,6 @@ public static class RevoltCredMan {
       Marshal.FreeCoTaskMem(ptr);
     }
   }
-
   public static string Read(string target) {
     IntPtr credPtr;
     if (!CredRead(target, 1, 0, out credPtr)) {
@@ -124,37 +120,39 @@ public static class RevoltCredMan {
       CredFree(credPtr);
     }
   }
-
   public static bool Delete(string target) {
     return CredDelete(target, 1, 0);
   }
-}
-`;
+}`;
+
+  const preamble = [
+    `$ErrorActionPreference = 'Stop'`,
+    `$ProgressPreference = 'SilentlyContinue'`,
+    `[Console]::InputEncoding = [System.Text.Encoding]::UTF8`,
+    `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8`,
+    `$code = @'\n${csharp}\n'@`,
+    `Add-Type -TypeDefinition $code -Language CSharp`,
+  ];
 
   if (mode === 'set') {
     return [
-      `$ErrorActionPreference = 'Stop'`,
-      `$code = @'\n${csharp}\n'@`,
-      `Add-Type -TypeDefinition $code -Language CSharp`,
-      `$secret = $env:RPCTL_WIN_CRED_SECRET`,
+      ...preamble,
+      `$secret = [Console]::In.ReadToEnd()`,
       `[RevoltCredMan]::Write('${safeTarget}', $secret)`,
+      `[Console]::Out.Write('OK')`,
     ].join('\n');
   }
 
   if (mode === 'get') {
     return [
-      `$ErrorActionPreference = 'Stop'`,
-      `$code = @'\n${csharp}\n'@`,
-      `Add-Type -TypeDefinition $code -Language CSharp`,
+      ...preamble,
       `$val = [RevoltCredMan]::Read('${safeTarget}')`,
       `if ($null -ne $val) { [Console]::Out.Write($val) }`,
     ].join('\n');
   }
 
   return [
-    `$ErrorActionPreference = 'Stop'`,
-    `$code = @'\n${csharp}\n'@`,
-    `Add-Type -TypeDefinition $code -Language CSharp`,
+    ...preamble,
     `$deleted = [RevoltCredMan]::Delete('${safeTarget}')`,
     `if ($deleted) { [Console]::Out.Write('1') } else { [Console]::Out.Write('0') }`,
   ].join('\n');
@@ -185,15 +183,20 @@ export class OsKeychainAdapter implements KeychainAdapter {
 
     if (this.platform === 'win32') {
       const target = `${safeService}:${safeAccount}`;
-      const script = buildWindowsCredManagerScript('set', target);
-      const res = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '-'], {
-        input: script,
-        env: { ...process.env, RPCTL_WIN_CRED_SECRET: secret },
-        encoding: 'utf8',
-        windowsHide: true,
-      });
-      if (res.status !== 0) {
-        throw new Error(`Windows Credential Manager write failed: ${res.stderr?.trim() || 'unknown error'}`);
+      const encoded = encodePowerShellCommand(buildWindowsCredManagerScript('set', target));
+      const res = spawnSync(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
+        {
+          input: secret,
+          encoding: 'utf8',
+          windowsHide: true,
+        }
+      );
+      if (res.status !== 0 || res.stdout.trim() !== 'OK') {
+        throw new Error(
+          `Windows Credential Manager write failed: ${res.stderr?.trim() || res.stdout?.trim() || 'unknown error'}`
+        );
       }
       return;
     }
@@ -239,12 +242,15 @@ export class OsKeychainAdapter implements KeychainAdapter {
 
     if (this.platform === 'win32') {
       const target = `${safeService}:${safeAccount}`;
-      const script = buildWindowsCredManagerScript('get', target);
-      const res = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '-'], {
-        input: script,
-        encoding: 'utf8',
-        windowsHide: true,
-      });
+      const encoded = encodePowerShellCommand(buildWindowsCredManagerScript('get', target));
+      const res = spawnSync(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
+        {
+          encoding: 'utf8',
+          windowsHide: true,
+        }
+      );
       if (res.status !== 0 || !res.stdout) return null;
       return res.stdout;
     }
@@ -278,12 +284,15 @@ export class OsKeychainAdapter implements KeychainAdapter {
 
     if (this.platform === 'win32') {
       const target = `${safeService}:${safeAccount}`;
-      const script = buildWindowsCredManagerScript('delete', target);
-      const res = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '-'], {
-        input: script,
-        encoding: 'utf8',
-        windowsHide: true,
-      });
+      const encoded = encodePowerShellCommand(buildWindowsCredManagerScript('delete', target));
+      const res = spawnSync(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
+        {
+          encoding: 'utf8',
+          windowsHide: true,
+        }
+      );
       return res.status === 0 && res.stdout.trim() === '1';
     }
 

@@ -1,4 +1,4 @@
-﻿name: Bug Report
+name: Bug Report
 description: Reportar un error o comportamiento inesperado
 title: "[Bug]: "
 labels: ["bug", "triage"]
@@ -31,7 +31,7 @@ body:
     id: version
     attributes:
       label: Versión de Revolt Pass
-      placeholder: v2.0.1
+      placeholder: v2.6.1
     validations:
       required: true
 
@@ -46,6 +46,8 @@ body:
         - Edge
         - PWA instalada (escritorio)
         - PWA instalada (móvil)
+        - Extensión MV3 (Chrome / Firefox)
+        - CLI rpctl / SSH Agent
         - Otro
     validations:
       required: true

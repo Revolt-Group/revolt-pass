@@ -4,7 +4,7 @@
 | Metadato | Detalle |
 | :--- | :--- |
 | **Identificador de Documento** | `RP-PRD-001` |
-| **Versión** | `2.6.0-PROD` |
+| **Versión** | `2.6.1-PROD` |
 | **Estado** | Aprobado / Especificación Canónica |
 | **Organización** | Revolt Group |
 | **Dominio Productivo** | `https://<tu-dominio-o-subdominio>.workers.dev` |
@@ -44,13 +44,13 @@ El diseño y desarrollo de Revolt Pass se rige de forma inflexible por cinco pri
 
 ## 3. Alcance del Producto (Scope Management)
 
-### 3.1 In-Scope (Alcance Comprometido e Implementado v1.0 — v2.6.0)
+### 3.1 In-Scope (Alcance Comprometido e Implementado v1.0 — v2.6.1)
 * **Suite de Secretos Polimórficos (v2.0.0):** Soporte canónico completo para 6 tipos de secretos: `totp`, `login` (con usuario, contraseña, generador CSPRNG, URLs, token 2FA integrado e historial cronológico de contraseñas), `card` (tarjeta, titular, caducidad, CVV/PIN con detección automática de marca), `note` (markdown seguro), `server_key` (host, puerto, usuario, clave pública, clave privada y passphrase) e `identity` (nombres, documentos, emails, teléfonos y direcciones).
 * **Cifrado de Sobre por Elemento (`item_key`):** Cada elemento posee una clave simétrica independiente AES-256 de 32 bytes envuelta bajo la clave maestra de la bóveda, garantizando aislamiento granular de secretos y compatibilidad para compartición asimétrica (v2.5.0).
 * **Papelera de Reciclaje con Purga Criptográfica a los 30 Días:** Borrado suave con marcado `deleted_at`, visualización con cuenta regresiva de expiración, restauración en 1 clic y destrucción definitiva automática tras 30 días sin residuos en el texto cifrado.
 * **Snapshots Históricos en Cloudflare D1 y Rollback Optimista:** Almacenamiento transaccional de los últimos 5 estados de la bóveda en la tabla `vault_snapshots` de D1. Restauración en 1 clic mediante `POST /api/vault/restore/:vault_version` asignando `version = current.version + 1` para preservar la coherencia de concurrencia optimista.
 * **Emergency Kit Físico Imprimible:** Generador offline en el cliente de hoja de recuperación de alta resolución con código QR vectorial de acceso rápido (`instanceUrl`) y recuadro manuscrito para la contraseña maestra, sin llamadas a servicios de red externos (`window.print()`).
-* **Motor Criptográfico TOTP:** Soporte completo de RFC 6238 con HMAC-SHA1 y HMAC-SHA256, dígitos configurables (6 u 8), intervalos de rotación (default 30s) y decodificador Base32 puro RFC 4648 sin librerías externas obsoletas.
+* **Motor Criptográfico TOTP:** Soporte completo de RFC 6238 con HMAC-SHA1, HMAC-SHA256 y HMAC-SHA512 (`v2.6.1`), dígitos configurables (6 u 8), intervalos de rotación (default 30s) y decodificador Base32 puro RFC 4648 sin librerías externas obsoletas.
 * **Cifrado Simétrico y KDF:** Derivación de clave mediante **Argon2id (64 MB RAM, 3 rondas recomendadas por OWASP 2024)** con soporte y auto-upgrade transparente para cuentas legadas **PBKDF2-SHA256 (600,000 iteraciones)**, y cifrado autenticado de la bóveda completa vía AES-256-GCM.
 * **Alertas Proactivas Zero-Knowledge:** Notificaciones push nativas en tiempo real mediante Web Push (RFC 8291/8292 con VAPID) y notificaciones por correo bajo modelo BYOK (Resend / Cloudflare).
 * **Autenticación Biométrica / Plataforma (WebAuthn / FIDO2):**

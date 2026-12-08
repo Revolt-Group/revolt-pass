@@ -24,7 +24,7 @@ describe('English GitHub Releases Changelog Parser & Sync Script', () => {
     ]);
   });
 
-  it('parses all 15 documented versions from repository CHANGELOG.md in chronological order', () => {
+  it('parses all 16 documented versions from repository CHANGELOG.md in chronological order', () => {
     const changelogPath = path.resolve(process.cwd(), 'CHANGELOG.md');
     const markdown = fs.readFileSync(changelogPath, 'utf8');
     const entries = parseChangelogEntries(markdown);
@@ -45,6 +45,7 @@ describe('English GitHub Releases Changelog Parser & Sync Script', () => {
       'v2.5.1',
       'v2.5.2',
       'v2.6.0',
+      'v2.6.1',
     ]);
 
     for (let i = 0; i < entries.length; i++) {
@@ -77,8 +78,9 @@ describe('English GitHub Releases Changelog Parser & Sync Script', () => {
       encoding: 'utf8',
     });
 
-    expect(output).toContain('[dry-run] Parsed 15 CHANGELOG.md releases');
+    expect(output).toContain('[dry-run] Parsed 16 CHANGELOG.md releases');
     expect(output).toContain('v1.0.0');
     expect(output).toContain('v2.6.0');
+    expect(output).toContain('v2.6.1');
   });
 });

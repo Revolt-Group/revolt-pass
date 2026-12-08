@@ -151,6 +151,15 @@ export class SshWireReader {
     return slice;
   }
 
+  public readRaw(length: number): Uint8Array {
+    if (length > this.remaining) {
+      throw new Error(`Unexpected EOF reading ${length} raw bytes from SSH wire buffer (${this.remaining} remaining).`);
+    }
+    const slice = this.buffer.slice(this.offset, this.offset + length);
+    this.offset += length;
+    return slice;
+  }
+
   public readUtf8String(): string {
     return textDecoder.decode(this.readBytes());
   }

@@ -20,6 +20,23 @@ describe('Zero-Knowledge Emergency Kit Generator', () => {
     expect(html).toContain('v3');
     expect(html).toContain('<svg');
     expect(html).toContain('ANOTAR EXCLUSIVAMENTE A MANO');
-    expect(html).toContain('window.print()');
+    // Strict CSP compliance: no inline <script> tags
+    expect(html).not.toContain('<script');
+  });
+
+  it('supports English localization when lang is en', () => {
+    const html = generateEmergencyKitHtml({
+      userId: 'usr_en_1',
+      username: 'alice',
+      instanceUrl: 'https://pass.revoltgroup.com.ar',
+      vaultVersion: 4,
+      kdfAlgorithm: 'argon2id',
+      lang: 'en',
+      createdAt: 1700000000000,
+    });
+
+    expect(html).toContain('<html lang="en">');
+    expect(html).toContain('HANDWRITE ONLY');
+    expect(html).not.toContain('<script');
   });
 });

@@ -21,7 +21,12 @@ function writeClipboardSync(text: string, platform: NodeJS.Platform): void {
   if (platform === 'win32') {
     const res = spawnSync(
       'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-Command', '[Console]::In.ReadToEnd() | Set-Clipboard'],
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        '[Console]::InputEncoding = [System.Text.Encoding]::UTF8; [Console]::In.ReadToEnd() | Set-Clipboard',
+      ],
       { input: text, encoding: 'utf8', windowsHide: true }
     );
     if (res.status !== 0) {
@@ -64,7 +69,7 @@ function scheduleDetachedClipboardClear(expectedSha256: string, ttlSeconds: numb
       try {
         let current = '';
         if (platform === 'win32') {
-          const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Get-Clipboard -Raw'], { encoding: 'utf8', windowsHide: true });
+          const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-Clipboard -Raw'], { encoding: 'utf8', windowsHide: true });
           current = (r.stdout || '').replace(/\\r?\\n$/, '');
         } else if (platform === 'darwin') {
           const r = spawnSync('pbpaste', [], { encoding: 'utf8' });
@@ -78,7 +83,7 @@ function scheduleDetachedClipboardClear(expectedSha256: string, ttlSeconds: numb
         const actual = crypto.createHash('sha256').update(current, 'utf8').digest('hex');
         if (actual === expected) {
           if (platform === 'win32') {
-            spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Set-Clipboard -Value ""'], { windowsHide: true });
+            spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Set-Clipboard -Value $null'], { windowsHide: true });
           } else if (platform === 'darwin') {
             spawnSync('pbcopy', [], { input: '' });
           } else {

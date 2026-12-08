@@ -9,7 +9,7 @@
  *     int32 batch_id = 5;
  *   }
  */
-import { decodeBase32 } from '../crypto/base32';
+import { decodeBase32, sanitizeBase32 } from '../crypto/base32';
 import type { VaultItem } from '../../types/vault';
 
 /**
@@ -64,7 +64,7 @@ export function encodeOtpParameters(item: VaultItem): Uint8Array {
   const fields: Uint8Array[] = [];
 
   // Field 1: secret (raw bytes decoded from Base32)
-  const rawSecret = (item.secret || item.login_data?.totp_seed || '').replace(/\s+/g, '');
+  const rawSecret = sanitizeBase32(item.secret || item.login_data?.totp_seed || '');
   const secretBytes = decodeBase32(rawSecret);
   fields.push(encodeLengthDelimited(1, secretBytes));
 
@@ -182,8 +182,8 @@ export function buildOtpAuthUri(item: VaultItem): string {
   const label = issuerPart ? `${issuerPart}:${accountPart}` : accountPart;
 
   const params = new URLSearchParams();
-  const rawSecret = (item.secret || item.login_data?.totp_seed || '').replace(/\s+/g, '');
-  params.set('secret', rawSecret.toUpperCase());
+  const rawSecret = sanitizeBase32(item.secret || item.login_data?.totp_seed || '');
+  params.set('secret', rawSecret);
 
   if (item.issuer) {
     params.set('issuer', item.issuer);

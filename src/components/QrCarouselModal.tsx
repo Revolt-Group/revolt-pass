@@ -27,22 +27,34 @@ interface QrCarouselModalProps {
   isOpen: boolean;
   onClose: () => void;
   items: VaultItem[];
+  clipboardClearMs?: number;
 }
 
 const EMPTY_BATCH: VaultItem[] = [];
 
-export function QrCarouselModal({ isOpen, onClose, items }: QrCarouselModalProps) {
-  const { t } = useTranslation();
+export function QrCarouselModal({
+  isOpen,
+  onClose,
+  items,
+  clipboardClearMs = 45000,
+}: QrCarouselModalProps) {
+  const { t, lang } = useTranslation();
+  const isEn = lang === 'en';
   const [currentBatchIndex, setCurrentBatchIndex] = useState(0);
   const [copiedUri, setCopiedUri] = useState(false);
 
   // Stable batch ID per modal open session
   const [batchId, setBatchId] = useState(() => Math.floor(Math.random() * 1000000));
 
-  // Split items into chunks of 7 accounts per QR code
+  // Split TOTP-capable items into chunks of 7 accounts per QR code
   const batches = useMemo(() => chunkAccountsForMigration(items, 7), [items]);
+  const totpAccountCount = useMemo(
+    () => batches.reduce((sum, batch) => sum + batch.length, 0),
+    [batches]
+  );
   const totalBatches = Math.max(1, batches.length);
-  const activeBatch = batches[currentBatchIndex] ?? EMPTY_BATCH;
+  const safeBatchIndex = Math.min(currentBatchIndex, totalBatches - 1);
+  const activeBatch = batches[safeBatchIndex] ?? EMPTY_BATCH;
 
   const handleOpenChange = (open: boolean) => {
     if (!open) {
@@ -56,8 +68,8 @@ export function QrCarouselModal({ isOpen, onClose, items }: QrCarouselModalProps
   // Compute current batch migration URI
   const currentMigrationUri = useMemo(() => {
     if (!isOpen || activeBatch.length === 0) return '';
-    return encodeMigrationPayload(activeBatch, currentBatchIndex, totalBatches, batchId);
-  }, [isOpen, activeBatch, currentBatchIndex, totalBatches, batchId]);
+    return encodeMigrationPayload(activeBatch, safeBatchIndex, totalBatches, batchId);
+  }, [isOpen, activeBatch, safeBatchIndex, totalBatches, batchId]);
 
   // Keyboard navigation (ArrowLeft, ArrowRight)
   useEffect(() => {
@@ -75,9 +87,9 @@ export function QrCarouselModal({ isOpen, onClose, items }: QrCarouselModalProps
 
   const handleCopyUri = async () => {
     if (!currentMigrationUri) return;
-    await copyToClipboardSecurely(currentMigrationUri);
+    await copyToClipboardSecurely(currentMigrationUri, clipboardClearMs);
     setCopiedUri(true);
-    toast.success('Enlace de migración copiado');
+    toast.success(isEn ? 'Migration link copied' : 'Enlace de migración copiado');
     setTimeout(() => setCopiedUri(false), 2000);
   };
 
@@ -106,6 +118,7 @@ export function QrCarouselModal({ isOpen, onClose, items }: QrCarouselModalProps
             <Dialog.Close asChild>
               <button
                 type="button"
+                aria-label={isEn ? 'Close' : 'Cerrar'}
                 className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60 transition-colors"
               >
                 <X className="w-5 h-5" />
@@ -113,176 +126,243 @@ export function QrCarouselModal({ isOpen, onClose, items }: QrCarouselModalProps
             </Dialog.Close>
           </div>
 
-          {/* Privacy & Instructions Notice */}
-          <div className="mt-4 p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-start gap-2.5 text-xs text-amber-300/90">
-            <ShieldAlert className="w-4 h-4 shrink-0 text-amber-400 mt-0.5" />
-            <div>
-              <span className="font-semibold text-amber-200">
-                {t('backup.qrCarouselWarning') || 'Asegúrate de estar en un entorno privado.'}
-              </span>{' '}
-              Abre Google Authenticator en tu teléfono, ve a{' '}
-              <strong className="text-white">Transferir cuentas &gt; Importar cuentas</strong> y escanea
-              cada código.
-            </div>
-          </div>
-
-          {/* Carousel Step Bar */}
-          <div className="mt-4 flex items-center justify-between px-2">
-            <span className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
-              <Layers className="w-3.5 h-3.5 text-blue-400" />
-              Código {currentBatchIndex + 1} de {totalBatches}
-            </span>
-            <span className="text-xs text-zinc-400">
-              {items.length} cuentas en total
-            </span>
-          </div>
-
-          {/* Segmented Progress Indicator */}
-          {totalBatches > 1 && (
-            <div className="mt-2 grid gap-1.5" style={{ gridTemplateColumns: `repeat(${totalBatches}, 1fr)` }}>
-              {batches.map((_, idx) => (
-                <button
-                  key={idx}
-                  type="button"
-                  onClick={() => setCurrentBatchIndex(idx)}
-                  className={`h-1.5 rounded-full transition-all ${
-                    idx === currentBatchIndex
-                      ? 'bg-blue-500'
-                      : idx < currentBatchIndex
-                      ? 'bg-zinc-600'
-                      : 'bg-zinc-800'
-                  }`}
-                  title={`Ir al código ${idx + 1}`}
-                />
-              ))}
-            </div>
-          )}
-
-          {/* QR Code Container with Navigation Arrows */}
-          <div className="mt-4 relative flex items-center justify-center p-5 rounded-2xl bg-zinc-900/60 border border-zinc-800/80">
-            {totalBatches > 1 && (
+          {batches.length === 0 ? (
+            <div className="py-10 text-center space-y-3">
+              <div className="mx-auto w-12 h-12 rounded-xl bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-500">
+                <QrCode className="w-6 h-6" />
+              </div>
+              <div className="space-y-1">
+                <h4 className="text-sm font-semibold text-zinc-200">
+                  {isEn ? 'No 2FA / TOTP accounts to transfer' : 'No hay cuentas 2FA / TOTP para transferir'}
+                </h4>
+                <p className="text-xs text-zinc-400 max-w-sm mx-auto">
+                  {isEn
+                    ? 'Google Authenticator QR migration only includes accounts with a Base32 TOTP secret.'
+                    : 'La migración QR de Google Authenticator solo incluye cuentas con un secreto TOTP Base32.'}
+                </p>
+              </div>
               <button
                 type="button"
-                disabled={currentBatchIndex === 0}
-                onClick={() => setCurrentBatchIndex((prev) => Math.max(0, prev - 1))}
-                className="absolute left-2 top-1/2 -translate-y-1/2 p-2 rounded-xl bg-zinc-800/90 hover:bg-zinc-700 text-zinc-200 disabled:opacity-30 disabled:pointer-events-none transition-all shadow-md z-10"
-                title="Código anterior"
+                onClick={onClose}
+                className="mt-2 px-4 py-2 text-xs font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-200 rounded-xl transition-colors"
               >
-                <ChevronLeft className="w-5 h-5" />
+                {t('common.close') || (isEn ? 'Close' : 'Cerrar')}
               </button>
-            )}
+            </div>
+          ) : (
+            <>
+              {/* Privacy & Instructions Notice */}
+              <div className="mt-4 p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-start gap-2.5 text-xs text-amber-300/90">
+                <ShieldAlert className="w-4 h-4 shrink-0 text-amber-400 mt-0.5" />
+                <div>
+                  <span className="font-semibold text-amber-200">
+                    {t('backup.qrCarouselWarning') ||
+                      (isEn
+                        ? 'Make sure you are in a private environment.'
+                        : 'Asegúrate de estar en un entorno privado.')}
+                  </span>{' '}
+                  {isEn ? (
+                    <>
+                      Open Google Authenticator on your phone, go to{' '}
+                      <strong className="text-white">Transfer accounts &gt; Import accounts</strong>{' '}
+                      and scan each code.
+                    </>
+                  ) : (
+                    <>
+                      Abre Google Authenticator en tu teléfono, ve a{' '}
+                      <strong className="text-white">Transferir cuentas &gt; Importar cuentas</strong>{' '}
+                      y escanea cada código.
+                    </>
+                  )}
+                </div>
+              </div>
 
-            <div className="flex flex-col items-center justify-center w-full min-h-[270px]">
-              <QrCodeView
-                value={currentMigrationUri}
-                size={260}
-                margin={3}
-                alt={`Código QR lote ${currentBatchIndex + 1} de ${totalBatches}`}
-              />
-              <div className="mt-3 flex items-center gap-2 text-xs text-zinc-400">
-                <Smartphone className="w-4 h-4 text-emerald-400" />
-                <span>
-                  Lote actual: <strong className="text-zinc-200">{activeBatch.length} cuentas</strong>
+              {/* Carousel Step Bar */}
+              <div className="mt-4 flex items-center justify-between px-2">
+                <span className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
+                  <Layers className="w-3.5 h-3.5 text-blue-400" />
+                  {isEn
+                    ? `Code ${safeBatchIndex + 1} of ${totalBatches}`
+                    : `Código ${safeBatchIndex + 1} de ${totalBatches}`}
+                </span>
+                <span className="text-xs text-zinc-400">
+                  {isEn
+                    ? `${totpAccountCount} TOTP accounts total`
+                    : `${totpAccountCount} cuentas TOTP en total`}
                 </span>
               </div>
-            </div>
 
-            {totalBatches > 1 && (
-              <button
-                type="button"
-                disabled={currentBatchIndex === totalBatches - 1}
-                onClick={() => setCurrentBatchIndex((prev) => Math.min(totalBatches - 1, prev + 1))}
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-2 rounded-xl bg-zinc-800/90 hover:bg-zinc-700 text-zinc-200 disabled:opacity-30 disabled:pointer-events-none transition-all shadow-md z-10"
-                title="Siguiente código"
-              >
-                <ChevronRight className="w-5 h-5" />
-              </button>
-            )}
-          </div>
-
-          {/* Accounts In This Batch (Preview) */}
-          <div className="mt-4">
-            <div className="flex items-center justify-between mb-2">
-              <h5 className="text-xs font-semibold text-zinc-300">
-                {t('backup.qrCarouselAccountsInBatch', { count: activeBatch.length }) ||
-                  `Cuentas en este código (${activeBatch.length})`}
-              </h5>
-              <button
-                type="button"
-                onClick={handleCopyUri}
-                className="text-[11px] text-blue-400 hover:text-blue-300 flex items-center gap-1 transition-colors"
-              >
-                {copiedUri ? (
-                  <>
-                    <Check className="w-3 h-3 text-emerald-400" />
-                    <span>Copiado</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3 h-3" />
-                    <span>Copiar URI del lote</span>
-                  </>
-                )}
-              </button>
-            </div>
-
-            <div className="max-h-36 overflow-y-auto space-y-1.5 p-2 rounded-xl bg-zinc-900/40 border border-zinc-800/60 divide-y divide-zinc-800/40">
-              {activeBatch.map((acc) => (
-                <div key={acc.id} className="pt-1.5 first:pt-0 flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <BrandIcon
-                      issuer={acc.issuer}
-                      iconUrl={acc.icon_url}
-                      size={20}
-                      className="rounded shrink-0"
+              {/* Segmented Progress Indicator */}
+              {totalBatches > 1 && (
+                <div
+                  className="mt-2 grid gap-1.5"
+                  style={{ gridTemplateColumns: `repeat(${totalBatches}, 1fr)` }}
+                >
+                  {batches.map((_, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => setCurrentBatchIndex(idx)}
+                      className={`h-1.5 rounded-full transition-all ${
+                        idx === safeBatchIndex
+                          ? 'bg-blue-500'
+                          : idx < safeBatchIndex
+                            ? 'bg-zinc-600'
+                            : 'bg-zinc-800'
+                      }`}
+                      title={isEn ? `Go to code ${idx + 1}` : `Ir al código ${idx + 1}`}
+                      aria-label={isEn ? `Go to code ${idx + 1}` : `Ir al código ${idx + 1}`}
                     />
-                    <span className="font-medium text-zinc-200 truncate">{acc.issuer}</span>
-                    <span className="text-zinc-500 truncate">({acc.account})</span>
-                  </div>
-                  <span className="text-[10px] text-zinc-400 font-mono shrink-0">
-                    {acc.digits}d · {acc.algorithm}
-                  </span>
+                  ))}
                 </div>
-              ))}
-            </div>
-          </div>
+              )}
 
-          {/* Footer Controls */}
-          <div className="mt-5 pt-3 border-t border-zinc-800/80 flex items-center justify-between gap-3">
-            {totalBatches > 1 ? (
-              <div className="flex items-center gap-2">
+              {/* QR Code Container with Navigation Arrows (arrows hidden on < sm to avoid overlapping QR) */}
+              <div className="mt-4 relative flex items-center justify-center p-4 sm:p-5 rounded-2xl bg-zinc-900/60 border border-zinc-800/80">
+                {totalBatches > 1 && (
+                  <button
+                    type="button"
+                    disabled={safeBatchIndex === 0}
+                    onClick={() => setCurrentBatchIndex((prev) => Math.max(0, prev - 1))}
+                    className="hidden sm:flex absolute left-2 top-1/2 -translate-y-1/2 p-2 rounded-xl bg-zinc-800/90 hover:bg-zinc-700 text-zinc-200 disabled:opacity-30 disabled:pointer-events-none transition-all shadow-md z-10"
+                    title={isEn ? 'Previous code' : 'Código anterior'}
+                    aria-label={isEn ? 'Previous code' : 'Código anterior'}
+                  >
+                    <ChevronLeft className="w-5 h-5" />
+                  </button>
+                )}
+
+                <div className="flex flex-col items-center justify-center w-full min-h-[270px]">
+                  <QrCodeView
+                    value={currentMigrationUri}
+                    size={248}
+                    margin={3}
+                    alt={
+                      isEn
+                        ? `QR code batch ${safeBatchIndex + 1} of ${totalBatches}`
+                        : `Código QR lote ${safeBatchIndex + 1} de ${totalBatches}`
+                    }
+                  />
+                  <div className="mt-3 flex items-center gap-2 text-xs text-zinc-400">
+                    <Smartphone className="w-4 h-4 text-emerald-400" />
+                    <span>
+                      {isEn ? 'Current batch: ' : 'Lote actual: '}
+                      <strong className="text-zinc-200">
+                        {isEn
+                          ? `${activeBatch.length} accounts`
+                          : `${activeBatch.length} cuentas`}
+                      </strong>
+                    </span>
+                  </div>
+                </div>
+
+                {totalBatches > 1 && (
+                  <button
+                    type="button"
+                    disabled={safeBatchIndex === totalBatches - 1}
+                    onClick={() => setCurrentBatchIndex((prev) => Math.min(totalBatches - 1, prev + 1))}
+                    className="hidden sm:flex absolute right-2 top-1/2 -translate-y-1/2 p-2 rounded-xl bg-zinc-800/90 hover:bg-zinc-700 text-zinc-200 disabled:opacity-30 disabled:pointer-events-none transition-all shadow-md z-10"
+                    title={isEn ? 'Next code' : 'Siguiente código'}
+                    aria-label={isEn ? 'Next code' : 'Siguiente código'}
+                  >
+                    <ChevronRight className="w-5 h-5" />
+                  </button>
+                )}
+              </div>
+
+              {/* Accounts In This Batch (Preview) */}
+              <div className="mt-4">
+                <div className="flex items-center justify-between mb-2">
+                  <h5 className="text-xs font-semibold text-zinc-300">
+                    {t('backup.qrCarouselAccountsInBatch', { count: activeBatch.length }) ||
+                      (isEn
+                        ? `Accounts in this code (${activeBatch.length})`
+                        : `Cuentas en este código (${activeBatch.length})`)}
+                  </h5>
+                  <button
+                    type="button"
+                    onClick={handleCopyUri}
+                    className="text-[11px] text-blue-400 hover:text-blue-300 flex items-center gap-1 transition-colors"
+                  >
+                    {copiedUri ? (
+                      <>
+                        <Check className="w-3 h-3 text-emerald-400" />
+                        <span>{isEn ? 'Copied' : 'Copiado'}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" />
+                        <span>{isEn ? 'Copy batch URI' : 'Copiar URI del lote'}</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                <div className="max-h-36 overflow-y-auto space-y-1.5 p-2 rounded-xl bg-zinc-900/40 border border-zinc-800/60 divide-y divide-zinc-800/40 custom-scrollbar">
+                  {activeBatch.map((acc) => (
+                    <div key={acc.id} className="pt-1.5 first:pt-0 flex items-center justify-between text-xs">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <BrandIcon
+                          issuer={acc.issuer}
+                          iconUrl={acc.icon_url}
+                          size={20}
+                          className="rounded shrink-0"
+                        />
+                        <span className="font-medium text-zinc-200 truncate">{acc.issuer}</span>
+                        <span className="text-zinc-500 truncate">({acc.account})</span>
+                      </div>
+                      <span className="text-[10px] text-zinc-400 font-mono shrink-0">
+                        {acc.digits}d · {acc.algorithm}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Footer Controls */}
+              <div className="mt-5 pt-3 border-t border-zinc-800/80 flex items-center justify-between gap-3">
+                {totalBatches > 1 ? (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={safeBatchIndex === 0}
+                      onClick={() => setCurrentBatchIndex((prev) => Math.max(0, prev - 1))}
+                      className="px-3 py-2 text-xs font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-200 disabled:opacity-40 rounded-xl transition-colors"
+                    >
+                      {isEn ? 'Previous' : 'Anterior'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={safeBatchIndex === totalBatches - 1}
+                      onClick={() => setCurrentBatchIndex((prev) => Math.min(totalBatches - 1, prev + 1))}
+                      className="px-3 py-2 text-xs font-medium bg-blue-600 hover:bg-blue-500 text-white disabled:opacity-40 rounded-xl transition-colors"
+                    >
+                      {isEn
+                        ? `Next (${safeBatchIndex + 1}/${totalBatches})`
+                        : `Siguiente (${safeBatchIndex + 1}/${totalBatches})`}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-1.5 text-xs text-emerald-400">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>
+                      {isEn
+                        ? 'All TOTP accounts fit in this single code'
+                        : 'Todas las cuentas TOTP caben en este código único'}
+                    </span>
+                  </div>
+                )}
+
                 <button
                   type="button"
-                  disabled={currentBatchIndex === 0}
-                  onClick={() => setCurrentBatchIndex((prev) => Math.max(0, prev - 1))}
-                  className="px-3 py-2 text-xs font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-200 disabled:opacity-40 rounded-xl transition-colors"
+                  onClick={onClose}
+                  className="px-4 py-2 text-xs font-medium bg-zinc-800/60 hover:bg-zinc-800 text-zinc-300 rounded-xl transition-colors ml-auto"
                 >
-                  Anterior
-                </button>
-                <button
-                  type="button"
-                  disabled={currentBatchIndex === totalBatches - 1}
-                  onClick={() => setCurrentBatchIndex((prev) => Math.min(totalBatches - 1, prev + 1))}
-                  className="px-3 py-2 text-xs font-medium bg-blue-600 hover:bg-blue-500 text-white disabled:opacity-40 rounded-xl transition-colors"
-                >
-                  Siguiente ({currentBatchIndex + 1}/{totalBatches})
+                  {t('common.close') || (isEn ? 'Close' : 'Cerrar')}
                 </button>
               </div>
-            ) : (
-              <div className="flex items-center gap-1.5 text-xs text-emerald-400">
-                <CheckCircle2 className="w-4 h-4" />
-                <span>Bóveda completa en este código único</span>
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 text-xs font-medium bg-zinc-800/60 hover:bg-zinc-800 text-zinc-300 rounded-xl transition-colors ml-auto"
-            >
-              {t('common.close') || 'Cerrar'}
-            </button>
-          </div>
+            </>
+          )}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

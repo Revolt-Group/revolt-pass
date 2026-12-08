@@ -29,7 +29,8 @@ const MULTI_PART_SLDS = new Set([
   'gob.mx',
   'com.uy',
   'gub.uy',
-  'cl',
+  'gob.cl',
+  'gov.cl',
   'com.co',
   'gov.co',
   'com.pe',
@@ -45,6 +46,28 @@ const MULTI_PART_SLDS = new Set([
   'co.nz',
   'co.za',
   'co.in',
+]);
+
+/**
+ * Multi-tenant hosting public suffixes where subdomains belong to independent tenants.
+ * Treating them as multi-part public suffixes guarantees `attacker.workers.dev` never
+ * matches credentials belonging to `victim.workers.dev`.
+ */
+const MULTI_TENANT_PUBLIC_SUFFIXES = new Set([
+  'workers.dev',
+  'pages.dev',
+  'github.io',
+  'gitlab.io',
+  'vercel.app',
+  'netlify.app',
+  'herokuapp.com',
+  'onrender.com',
+  'fly.dev',
+  'web.app',
+  'firebaseapp.com',
+  'supabase.co',
+  'azurewebsites.net',
+  'cloudfront.net',
 ]);
 
 export type MatchConfidence = 'exact_host' | 'etld_plus_one' | 'issuer_exact';
@@ -109,7 +132,7 @@ export function extractRegistrableDomain(hostname: string): string {
   }
 
   const lastTwo = `${parts[parts.length - 2]}.${parts[parts.length - 1]}`;
-  if (MULTI_PART_SLDS.has(lastTwo) && parts.length >= 3) {
+  if ((MULTI_PART_SLDS.has(lastTwo) || MULTI_TENANT_PUBLIC_SUFFIXES.has(lastTwo)) && parts.length >= 3) {
     return `${parts[parts.length - 3]}.${lastTwo}`;
   }
 
@@ -207,6 +230,7 @@ export function matchVaultItemsForTabUrl(
             bestMatch = { confidence: 'issuer_exact' };
           }
         } else if (
+          itemType === 'totp' &&
           normalizedIssuer.replace(/[^a-z0-9]/g, '') === tabBrand.replace(/[^a-z0-9]/g, '') &&
           tabBrand.length >= 3
         ) {

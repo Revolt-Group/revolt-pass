@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.6.1] - 2026-12-08
+
+### Security & Backend Hardening
+- **Strict CSP & Dynamic Open Graph Rewriting (`src/worker/index.ts`):** Added `'wasm-unsafe-eval'` to `script-src` and `worker-src 'self'` to guarantee Argon2id WASM execution across strict browsers; added dynamic edge rewriting of `og:url`, `og:image`, and `twitter:image` using `env.APP_DOMAIN || url.origin`.
+- **CORS Headers & Race-Free Sliding Session Rotation (`src/worker/api.ts`, `src/lib/sync/syncEngine.ts`):** Exposed `Access-Control-Expose-Headers: X-New-Session-Token, ETag`; deferred session token rotation until *after* `400`/`404`/`409` validation in `PUT /api/vault` and `POST /api/vault/restore/:v` (eliminating `409 Conflict` token races); added `decryptVault` verification before overwriting local IndexedDB vault state.
+- **Session & Passkey Isolation:** Scoped `POST /api/auth/session` lookup by `AND device_name = ?` so Chrome PWA and the MV3 browser extension no longer overwrite each other's sessions; filtered `GET /api/sessions` with `AND expires_at > unixepoch()`; rejected resurrection of revoked passkeys in `POST /api/passkeys` with HTTP `403 PASSKEY_REVOKED`; enforced `userVerification: 'required'` in `verifyPlatformPasskey`.
+- **SSRF & XSS Defenses:** Enforced strict anti-SSRF HTTPS validation in `POST /api/notifications/push-subscribe` (with per-user ownership verification) and server-side proxying of `webhook_url` in `POST /api/security/duress-alert`; added full HTML escaping in `src/worker/email.ts` and `clear_resend_api_key: true` support.
+- **Atomic KDF Upgrade, RFC 6238 `SHA512` & Reconciliation Integrity:** Added `rewrapVaultItemKeys`, atomic folder re-encryption (`folders`), and pruning of stale pre-upgrade `vault_snapshots` during `POST /api/auth/upgrade-kdf`; added end-to-end RFC 6238 `SHA512` TOTP support; updated `reconcileItems.ts` to preserve unpinning and note/folder clearing on newer edits of the same item ID; enabled owner toggling of `read` ↔ `write` permissions in `PUT /api/shared-items/:id`.
+- **Portability, Cross-Salt Backups & CSP-Safe Emergency Kit:** Added cross-salt encrypted backup restoration using the backup's password (`BACKUP_PASSWORD_REQUIRED` fallback), preserved folders/custom fields/URLs/cards/identities/keys across exporters and importers, and rebuilt the printable Emergency Kit with zero inline `<script>` tags (CSP-safe) and full ES/EN bilingual support.
+- **Supply-Chain Overrides (`package.json`):** Added `ws >= 8.23.0` and `terser >= 5.51.3` overrides, maintaining **0 known vulnerabilities** in `pnpm audit --audit-level=moderate`.
+
+### MV3 Browser Extension (`extension/` & `src/lib/extension/`)
+- **Popup Isolation & Argon2id Hang Fixes:** Fixed critical `CROSS_ORIGIN_MISMATCH` in extension popup via `isExtensionUiSender(sender)`, fixed Argon2id MV3 hang (passing `3` iterations instead of `600000`), aligned `device_name`, and extracted Worker-free `src/lib/crypto/kdfCore.ts` eliminating dead `kdf.worker.js` bundles.
+- **Multi-Tenant PaaS Isolation, PIN Lockout & 2-Step Autofill:** Isolated multi-tenant PaaS public suffixes (`workers.dev`, `pages.dev`, `github.io`, `vercel.app`, `netlify.app`), enforced PIN lockout after 5 failed attempts (`PIN_LOCKED_OUT`), and added 2-step login form + SPA 2FA `MutationObserver` support.
+- **Monochrome Popup Redesign & Packaging:** Rebuilt popup UI (`#08090a`/`#0f1013`) with ES/EN toggle, global vault search, 1-click refresh, copy username/password/TOTP + autofill controls, live auto-lock countdown, and PIN drawer; added exact `16/32/48/128` PNG icons via `sharp`, `homepage_url`, and `gecko.id: "extension@revoltgroup.com.ar"` in `extension/manifest.json`.
+
+### CLI (`rpctl`) & OpenSSH Agent (`cli/` & `src/lib/cli/`)
+- **Windows Keychain, Hidden TTY & Pure TS `bcrypt_pbkdf`:** Fixed Windows Credential Manager integration (`-EncodedCommand` UTF-16LE + safe `stdin` reading), added hidden raw-TTY password prompts, and implemented pure TypeScript `bcrypt_pbkdf` + AES-CTR/CBC/GCM decryption for passphrase-protected `OPENSSH PRIVATE KEY` files.
+- **Agent Hardening & New CLI Capabilities:** Preserved `--ttl` across `SSH_AGENTC_LOCK`, added sequential IPC frame queuing, introduced the `rpctl gen` password generator command, `--url` alias, `--fingerprint` verification in `rpctl share`, `.cmd`/`.bat` resolution on Windows, and sliding-buffer `--mask` redaction.
+
+### PWA UX, Modals, Accessibility & CI Hygiene
+- **Session Lifecycle, Duress Isolation & Shared Edits (`src/App.tsx`):** Eliminated infinite `refreshFolders` loop, centralized `purgeSessionAndLock` (wiping RAM, modals, and clipboard), added clean network listener teardown, enforced strict Duress mode isolation, propagated owner edits automatically to active shared items, and wired multi-account QR migration (`revolt:open-import-migration`).
+- **UI, Accessibility & i18n Polish:** Fixed all 9 modals plus `VaultList`, `TotpCard`, `PolymorphicItemCard`, `CommandPalette`, and `BrandIcon` — notification/trigger toggles remain visible when email is disabled, fixed Unix timestamps in Snapshots (no more 1970 dates), replaced all `window.confirm` dialogs with inline 2-step confirmations, exposed all 6 polymorphic type fields (`api_token`, `custom_fields`, `zip_code`, `passport_number`, `license_number`, `birthdate`, `SHA512`), eliminated 375px layout overlaps, enabled accessible mobile zoom (WCAG 1.4.4), and verified full ES/EN i18n parity.
+- **Repo Hygiene, Testing & Release Safety:** Removed orphan files (`public/icons.svg`, `src/assets/hero.png`, `functions/api/[[route]].ts`), stripped UTF-8 BOMs, fixed GitHub Issue template links, added `github-actions` to Dependabot, expanded CI (`typecheck`, `test:coverage`, `release:dry-run`), split Vitest 5 environments (`node`/`dom`) with `tsconfig.test.json` (zero `ECONNREFUSED` noise), and guarded `scripts/sync-github-releases.mjs` against ever overwriting assets of prior releases.
+- **Full Verification:** Bumped version to **`2.6.1`** across `package.json`, `src/constants/version.ts`, and `extension/manifest.json`; verified `0` vulnerabilities (`pnpm audit --audit-level=moderate`), `0` errors/warnings (`oxlint` 132 files, `tsc -b --noEmit` incl. `tsconfig.test.json`), **233/233 passing tests across 31 test files** (V8 coverage: `67.03%` Stmts / `56.50%` Branch / `75.47%` Funcs / `68.81%` Lines), clean PWA (`36` precache entries), MV3 extension (`background.js` `61.58 kB`, `popup.js` `19.67 kB`, `contentScript.js` `3.93 kB`), and CLI (`dist-cli/rpctl.mjs`, `200.30 kB`).
+
+---
+
 ## [2.6.0] - 2026-12-01
 
 ### Added

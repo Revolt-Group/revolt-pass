@@ -1,4 +1,4 @@
-﻿import path from 'node:path';
+import path from 'node:path';
 import sharp from 'sharp';
 
 const width = 1200;

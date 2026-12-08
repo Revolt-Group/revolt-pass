@@ -11,7 +11,7 @@ export interface TotpOptions {
   timeDriftOffsetMs?: number; // Server clock drift compensation in ms
   period?: number; // Rotation interval in seconds (default: 30)
   digits?: 6 | 8; // Number of generated digits (default: 6)
-  algorithm?: TotpAlgorithm; // Hash algorithm: 'SHA1' or 'SHA256' (default: 'SHA1')
+  algorithm?: TotpAlgorithm; // Hash algorithm: 'SHA1', 'SHA256', or 'SHA512' (default: 'SHA1')
 }
 
 /**
@@ -23,6 +23,8 @@ function getSubtleHashName(algorithm: TotpAlgorithm): string {
       return 'SHA-1';
     case 'SHA256':
       return 'SHA-256';
+    case 'SHA512':
+      return 'SHA-512';
     default:
       throw new Error(`Unsupported hash algorithm: ${algorithm}`);
   }
@@ -173,8 +175,9 @@ export function parseOtpAuthUri(uri: string): Partial<VaultItem> {
   const periodParam = parsedUrl.searchParams.get('period');
   const period = periodParam ? parseInt(periodParam, 10) : 30;
 
-  const algorithmParam = parsedUrl.searchParams.get('algorithm')?.toUpperCase();
-  const algorithm: TotpAlgorithm = algorithmParam === 'SHA256' ? 'SHA256' : 'SHA1';
+  const algorithmParam = parsedUrl.searchParams.get('algorithm')?.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const algorithm: TotpAlgorithm =
+    algorithmParam === 'SHA256' ? 'SHA256' : algorithmParam === 'SHA512' ? 'SHA512' : 'SHA1';
 
   return {
     type: 'totp',
