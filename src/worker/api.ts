@@ -880,37 +880,30 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
         return errorResponse('UNAUTHORIZED', 'Usuario no encontrado o no autorizado', 401, undefined, env);
       }
 
-      const hasVerifier = Boolean(userRecord.auth_verifier_hash);
-      if (hasVerifier && userRecord.auth_verifier_hash) {
-        const providedAuthKey = body.auth_key?.trim();
-        if (!providedAuthKey) {
-          return errorResponse(
-            'INVALID_CREDENTIALS',
-            'Se requiere verificación criptográfica (auth_key) para iniciar sesión.',
-            401,
-            undefined,
-            env
-          );
-        }
-        const candidateHash = await hashToken(providedAuthKey);
-        if (!constantTimeEqual(candidateHash, userRecord.auth_verifier_hash)) {
-          return errorResponse(
-            'INVALID_CREDENTIALS',
-            'Credenciales maestras inválidas.',
-            401,
-            undefined,
-            env
-          );
-        }
+      const providedAuthKey = body.auth_key?.trim();
+      if (!providedAuthKey) {
+        return errorResponse(
+          'INVALID_CREDENTIALS',
+          'Se requiere verificación criptográfica (auth_key) para iniciar sesión.',
+          401,
+          undefined,
+          env
+        );
+      }
+      const candidateHash = await hashToken(providedAuthKey);
+      if (!userRecord.auth_verifier_hash || !constantTimeEqual(candidateHash, userRecord.auth_verifier_hash)) {
+        return errorResponse(
+          'INVALID_CREDENTIALS',
+          'Credenciales maestras inválidas.',
+          401,
+          undefined,
+          env
+        );
       }
 
-      // If legacy account has no verifier yet, issue a short-lived (5m) bootstrap session
-      // and do NOT overwrite any existing active session by User-Agent.
-      const effectiveExpiresAt = hasVerifier ? sessionExpiresAt : nowEpoch + 300;
-
-      // 2b. Only reuse an existing session by User-Agent + device_name when auth_verifier_hash is verified
+      // 2b. Only reuse an existing session by User-Agent + device_name
       // Prevents Chrome PWA and MV3 Browser Extension (same User-Agent, different device_name) from clobbering each other
-      if (hasVerifier && userAgent) {
+      if (userAgent) {
         const existingDeviceSession = await env.DB.prepare(
           `SELECT id, user_id, device_name, user_agent, ip_country, last_active_at, created_at, expires_at, is_revoked
            FROM sessions 
@@ -931,7 +924,7 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
               `UPDATE sessions 
                SET prev_token_hash = token_hash, token_hash = ?, last_active_at = unixepoch(), expires_at = ?, device_name = ?, ip_country = ?
                WHERE id = ?`
-            ).bind(tokenHash, effectiveExpiresAt, updatedDeviceName, ipCountry, existingDeviceSession.id),
+            ).bind(tokenHash, sessionExpiresAt, updatedDeviceName, ipCountry, existingDeviceSession.id),
           ];
 
           if (body.passkey_id) {
@@ -954,7 +947,7 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
                 device_name: updatedDeviceName,
                 ip_country: ipCountry,
                 last_active_at: nowEpoch,
-                expires_at: effectiveExpiresAt,
+                expires_at: sessionExpiresAt,
                 is_current: true,
               },
             },
@@ -982,7 +975,7 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
         env.DB.prepare(
           `INSERT INTO sessions (id, user_id, token_hash, device_name, user_agent, ip_country, last_active_at, created_at, expires_at, is_revoked)
            VALUES (?, ?, ?, ?, ?, ?, unixepoch(), unixepoch(), ?, 0)`
-        ).bind(sessionId, targetUserId, tokenHash, resolvedDeviceName, userAgent, ipCountry, effectiveExpiresAt),
+        ).bind(sessionId, targetUserId, tokenHash, resolvedDeviceName, userAgent, ipCountry, sessionExpiresAt),
         env.DB.prepare(
           `INSERT INTO audit_logs (user_id, event_type, device_name, ip_country, metadata, created_at)
            VALUES (?, 'LOGIN', ?, ?, ?, unixepoch())`
@@ -1027,7 +1020,7 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
         success: true,
         data: {
           session_token: sessionToken,
-          verifier_enrolled: hasVerifier,
+          verifier_enrolled: true,
           session: {
             id: sessionId,
             user_id: targetUserId,
@@ -1036,7 +1029,7 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
             ip_country: ipCountry,
             last_active_at: nowEpoch,
             created_at: nowEpoch,
-            expires_at: effectiveExpiresAt,
+            expires_at: sessionExpiresAt,
             is_revoked: 0,
             is_current: true,
           },
