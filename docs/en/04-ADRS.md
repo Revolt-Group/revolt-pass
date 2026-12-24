@@ -509,7 +509,7 @@ In prior releases (`v1.0`–`v2.5.0`), protected endpoints skipped session verif
 1. **HKDF-SHA256 Authentication Key Derivation:** On the client, `deriveAuthKey` (`src/lib/crypto/kdf.ts`) derives an isolated 256-bit Base64 authentication secret from the vault `MasterKey` (`salt = "revolt-pass-zk-auth-v1"`, `info = "revolt-pass-auth-verifier"`). Neither the Master Password nor the vault AES encryption key ever crosses the wire.
 2. **Hashed Verifier in D1 (`auth_verifier_hash`):** Cloudflare D1 persists only the **SHA-256** digest of `auth_key` in `users.auth_verifier_hash` and checks incoming requests in constant time inside `POST /api/auth/session`, blocking unauthenticated `User-Agent` session hijacking.
 3. **Mandatory `X-Session-Token` Enforcement:** `checkSessionValidity()` rejects any protected API call missing `X-Session-Token` with HTTP `401 MISSING_SESSION_TOKEN`.
-4. **Safe Legacy Account Auto-Enrollment:** Accounts created before `v2.5.1` (`auth_verifier_hash IS NULL`) receive a short-lived 5-minute bootstrap token without displacing active sessions; the client decrypts the vault first and only then transmits `enroll_verifier: true`, preventing accidental lockouts from password typos.
+4. **Verifier Always Required:** `POST /api/auth/session` opens a new session only when `auth_key` matches the stored `auth_verifier_hash`. The verifier is stored at registration.
 
 ---
 

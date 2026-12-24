@@ -1076,14 +1076,24 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
     };
   });
 
-  const createLegacyBootstrapSession = async (userId: string): Promise<string> => {
+  const TEST_AUTH_KEY = 'c'.repeat(64);
+
+  /** Gives a fixture account the verifier that every registered account has. */
+  const enrollVerifier = async (userId: string): Promise<void> => {
+    const user = mockDb.users.get(userId);
+    if (!user) throw new Error(`Unknown fixture user: ${userId}`);
+    user.auth_verifier_hash = await hashToken(TEST_AUTH_KEY);
+  };
+
+  const createSession = async (userId: string): Promise<string> => {
+    await enrollVerifier(userId);
     const req = new Request('https://pass.example.com/api/auth/session', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'X-User-Id': userId,
       },
-      body: JSON.stringify({ user_id: userId }),
+      body: JSON.stringify({ user_id: userId, auth_key: TEST_AUTH_KEY }),
     });
     const res = await handleApiRequest(req, env);
     expect(res.status).toBe(200);
@@ -1230,7 +1240,7 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
     const missingTokenJson = (await resMissingToken.json()) as ApiResponse;
     expect(missingTokenJson.error?.code).toBe('MISSING_SESSION_TOKEN');
 
-    let sessionToken = await createLegacyBootstrapSession(userId);
+    let sessionToken = await createSession(userId);
 
     const reqOk = new Request('https://pass.example.com/api/vault', {
       method: 'GET',
@@ -1269,7 +1279,7 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
       iv: 'iv_inicial',
       version: 2,
     });
-    let sessionToken = await createLegacyBootstrapSession(userId);
+    let sessionToken = await createSession(userId);
 
     // Attempt 1: Send version 4 (skipping 3) -> 409 Conflict
     const reqConflict = new Request('https://pass.example.com/api/vault', {
@@ -1338,7 +1348,7 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
       iv: 'iv_v1',
       version: 1,
     });
-    let sessionToken = await createLegacyBootstrapSession(userId);
+    let sessionToken = await createSession(userId);
 
     // 1. Update from v1 to v2 -> v1 should be archived into vault_snapshots
     const putV2 = new Request('https://pass.example.com/api/vault', {
@@ -1461,6 +1471,8 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
     mockDb.addUser({ id: userId, username: 'sessionuser', kdf_salt: 'salt1' });
     mockDb.addVault({ user_id: userId, encrypted_blob: 'blob', iv: 'iv', version: 1 });
 
+    await enrollVerifier(userId);
+
     // 1. Create Device 1 Session (e.g. Windows PC)
     const reqSession1 = new Request('https://pass.example.com/api/auth/session', {
       method: 'POST',
@@ -1469,7 +1481,7 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
         'X-User-Id': userId,
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0',
       },
-      body: JSON.stringify({ device_name: 'Windows 11 · PC Principal' }),
+      body: JSON.stringify({ device_name: 'Windows 11 · PC Principal', auth_key: TEST_AUTH_KEY }),
     });
     const resSession1 = await handleApiRequest(reqSession1, env);
     expect(resSession1.status).toBe(200);
@@ -1486,7 +1498,7 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
         'X-User-Id': userId,
         'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605.1.15',
       },
-      body: JSON.stringify({ device_name: 'macOS · Oficina' }),
+      body: JSON.stringify({ device_name: 'macOS · Oficina', auth_key: TEST_AUTH_KEY }),
     });
     const resSession2 = await handleApiRequest(reqSession2, env);
     expect(resSession2.status).toBe(200);
@@ -1592,7 +1604,7 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
   it('registers, lists, and revokes passkeys', async () => {
     const userId = 'usr_passkey_test';
     mockDb.addUser({ id: userId, username: 'passkeyuser', kdf_salt: 'salt3' });
-    const sessionToken = await createLegacyBootstrapSession(userId);
+    const sessionToken = await createSession(userId);
 
     // 1. Register new passkey
     const reqAdd = new Request('https://pass.example.com/api/passkeys', {
@@ -1645,7 +1657,7 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
   it('retrieves security event audit logs with GET /api/audit', async () => {
     const userId = 'usr_audit_user';
     mockDb.addUser({ id: userId, username: 'audituser', kdf_salt: 'salt4' });
-    const sessionToken = await createLegacyBootstrapSession(userId);
+    const sessionToken = await createSession(userId);
     mockDb.auditLogs.length = 0;
     mockDb.auditLogs.push(
       {
@@ -1685,6 +1697,8 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
     const userId = 'usr_dedup_test';
     mockDb.addUser({ id: userId, username: 'dedupuser', kdf_salt: 'salt_dedup' });
 
+    await enrollVerifier(userId);
+
     // 1. First login creates session
     const req1 = new Request('https://pass.example.com/api/auth/session', {
       method: 'POST',
@@ -1693,7 +1707,7 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
         'X-User-Id': userId,
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/133.0.0.0',
       },
-      body: JSON.stringify({ device_name: 'Windows · Chrome' }),
+      body: JSON.stringify({ device_name: 'Windows · Chrome', auth_key: TEST_AUTH_KEY }),
     });
     const res1 = await handleApiRequest(req1, env);
     expect(res1.status).toBe(200);
@@ -1731,7 +1745,7 @@ describe('API REST Cloudflare Workers & D1 Integration Tests', () => {
       kdf_salt: 'salt_leg',
       passkey_credential_id: 'cred_legacy_windows_hello',
     });
-    const sessionToken = await createLegacyBootstrapSession(userId);
+    const sessionToken = await createSession(userId);
 
     expect(mockDb.passkeys.size).toBe(0);
 
@@ -2882,7 +2896,7 @@ describe('Milestone v2.5.1 — Hardening, Cross-Device ECDH, Duress D1 & Encrypt
     };
   });
 
-  it('enforces ADR-020 auth_key verification on POST /api/auth/session, blocks User-Agent hijacking, and supports legacy bootstrap + auto-enroll', async () => {
+  it('enforces ADR-020 auth_key verification on POST /api/auth/session, blocks User-Agent hijacking, and always requires an enrolled verifier', async () => {
     const authKey = 'a'.repeat(64);
     const wrongAuthKey = 'b'.repeat(64);
 
@@ -2970,56 +2984,27 @@ describe('Milestone v2.5.1 — Hardening, Cross-Device ECDH, Duress D1 & Encrypt
     }>;
     expect(requireData(validLoginJson).verifier_enrolled).toBe(true);
 
-    // 5. Legacy null-verifier user receives 5m bootstrap session and enrolls verifier after unlock
+    // 5. An account without an enrolled verifier never gets a session, with or without auth_key
     mockDb.addUser({
-      id: 'usr_legacy_null',
-      username: 'legacy_null',
+      id: 'usr_no_verifier',
+      username: 'no_verifier',
       kdf_salt: 'salt_leg',
     });
-    const bootstrapRes = await handleApiRequest(
-      new Request('https://pass.example.com/api/auth/session', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          user_id: 'usr_legacy_null',
-          auth_key: authKey,
+    const sessionsBefore = mockDb.sessions.size;
+    for (const extra of [{}, { auth_key: authKey }, { auth_key: authKey, enroll_verifier: true }, { auth_key: ' ' }]) {
+      const res = await handleApiRequest(
+        new Request('https://pass.example.com/api/auth/session', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ user_id: 'usr_no_verifier', ...extra }),
         }),
-      }),
-      env
-    );
-    expect(bootstrapRes.status).toBe(200);
-    const bootstrapData = requireData(
-      (await bootstrapRes.json()) as ApiResponse<{
-        session_token: string;
-        verifier_enrolled: boolean;
-        session: SessionItem;
-      }>
-    );
-    expect(bootstrapData.verifier_enrolled).toBe(false);
-    const durationSec = bootstrapData.session.expires_at - bootstrapData.session.created_at;
-    expect(durationSec).toBeLessThanOrEqual(305);
-
-    const enrollRes = await handleApiRequest(
-      new Request('https://pass.example.com/api/auth/session', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-User-Id': 'usr_legacy_null',
-          'X-Session-Token': bootstrapData.session_token,
-        },
-        body: JSON.stringify({
-          user_id: 'usr_legacy_null',
-          session_token: bootstrapData.session_token,
-          auth_key: authKey,
-          enroll_verifier: true,
-        }),
-      }),
-      env
-    );
-    expect(enrollRes.status).toBe(200);
-    const enrollJson = (await enrollRes.json()) as ApiResponse<{ verifier_enrolled: boolean }>;
-    expect(requireData(enrollJson).verifier_enrolled).toBe(true);
-    expect(mockDb.users.get('usr_legacy_null')?.auth_verifier_hash).toBe(await hashToken(authKey));
+        env
+      );
+      expect(res.status).toBe(401);
+      expect(((await res.json()) as ApiResponse).error?.code).toBe('INVALID_CREDENTIALS');
+    }
+    expect(mockDb.sessions.size).toBe(sessionsBefore);
+    expect(mockDb.users.get('usr_no_verifier')?.auth_verifier_hash ?? null).toBeNull();
   });
 
   it('persists wrapped ECDH private key via GET/POST /api/users/me/ecdh-key and rotates it on /api/auth/upgrade-kdf', async () => {

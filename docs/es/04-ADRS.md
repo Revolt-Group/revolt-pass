@@ -509,7 +509,7 @@ En versiones anteriores (`v1.0`–`v2.5.0`), las rutas autenticadas degradaban l
 1. **Separación de Clave de Autenticación por HKDF-SHA256:** A partir de la `MasterKey` derivada en cliente (Argon2id/PBKDF2), `deriveAuthKey` (`src/lib/crypto/kdf.ts`) computa una clave de autenticación independiente de 256 bits en Base64 (`salt = "revolt-pass-zk-auth-v1"`, `info = "revolt-pass-auth-verifier"`). Ni la Contraseña Maestra ni la clave AES de cifrado viajan jamás por la red.
 2. **Almacenamiento Hasheado en Servidor (`auth_verifier_hash`):** Cloudflare D1 almacena únicamente el hash **SHA-256** de `auth_key` en `users.auth_verifier_hash` y lo verifica en tiempo constante en `POST /api/auth/session`, eliminando cualquier reutilización de sesión basada únicamente en `User-Agent`.
 3. **Token de Sesión Obligatorio:** `checkSessionValidity()` rechaza cualquier solicitud a endpoints protegidos sin un `X-Session-Token` válido con HTTP `401 MISSING_SESSION_TOKEN`.
-4. **Compatibilidad Regresiva Segura para Cuentas Legadas:** Las cuentas existentes con `auth_verifier_hash IS NULL` reciben un token bootstrap de corta duración (5 minutos) sin sobreescribir sesiones activas ni revelar éxito criptográfico previo; el cliente primero descifra la bóveda localmente y solo entonces envía `enroll_verifier: true` para sellar el verificador sin riesgo de bloqueo por error tipográfico.
+4. **Verificador Siempre Obligatorio:** `POST /api/auth/session` solo abre una sesión nueva si la `auth_key` coincide con el `auth_verifier_hash` guardado. El verificador se guarda al registrar la cuenta.
 
 ---
 
